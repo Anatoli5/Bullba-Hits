@@ -2,6 +2,10 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## Unreleased
+
+- **Hit archive:** Bullba Hits now keeps a compact archive of every hit that can show where a vehicle's internal modules sit - penetrations, HE hits that did not penetrate, and every hit with a damaged module, injured crew, a fire or an ammo-rack effect - with the module and crew it damaged where the game reported them. It is kept for good in `archive\` beside your recorded battles (about 32 bytes a hit, outside the replay limit). After the update, your battles already recorded are added once in the background, oldest first.
+
 ## 1.35 (2026-11-24)
 
 - **Client 2.4.2.0:** the mod is built for World of Tanks PC NA 2.4.2.0 and installs into `mods\2.4.2.0`; your recorded battles are kept. On this client the recorder writes every battle in full until its replays are checked against the live records.

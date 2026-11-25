@@ -326,6 +326,9 @@ def job_key(kind, payload):
         return ('pbvehicles', str((payload or {}).get('battleId') or ''))
     if kind == 'replayfiles':
         return ('replayfiles', '')
+    # 'hitarchive' (the hit archive's battles to take, Exporter.queue_hit_archive): one job, its list in the exporter.
+    if kind == 'hitarchive':
+        return ('hitarchive', '')
     # 'vehicle', 'ttx' (the characteristics file of a type) and 'extras' (Exporter.type_extras) are one job per type each.
     return (kind, str((payload or {}).get('vehicleType') or ''))
 
@@ -4000,6 +4003,9 @@ class Exporter(object):
         # The replay streams collected and never consumed (the game closed first): queued again (replay_setup).
         try: self.replay_setup()
         except Exception: LOG.exception('Replay streams left from the last session not looked for; they stay on disk')
+        # The hit archive (BACKLOG 139): every published battle it has not taken yet, in the background.
+        try: self.hit_archive_setup()
+        except Exception: LOG.exception('Hit archive backfill not started this session')
         # The page's view of the replay limit (data/replays.js): the mode, which battles still have their replay.
         self.replay_library().publish()
         self.replay_defs_prepare()
@@ -4617,6 +4623,9 @@ class Exporter(object):
         work.slice_done(TTX_TIMER() - began, before, counts, probed)
         if not done: return True
         self.replay_work = None
+        # The battle as its replay published it goes into the hit archive (BACKLOG 139).
+        try: self.queue_hit_archive([name])
+        except Exception: LOG.exception('Hit archive of %s not queued', name)
         LOG.info('Replay of %s: %s in %.1f s (%.2f s of work in %d slices: %s)', name,
                  (work.outcome or ('failed',))[0], TTX_TIMER() - work.began, work.work, work.slices,
                  ', '.join('%s %.2f s' % kv for kv in sorted(work.times.items())))
@@ -4702,6 +4711,87 @@ class Exporter(object):
             self.replay_hold = None
             LOG.info('Replay of %s goes on after waiting %.1f s (last for %s)', hold[0], time.time() - hold[2], hold[1])
         return False
+
+    # THE HIT ARCHIVE (BACKLOG 139, 25.11): hit_archive.py owns the format; here only when and which battle.
+    def hit_archive_store(self):
+        """The session's hit_archive.Archive in CFG/archive, or None when it cannot be read (logged once; nothing written)."""
+        store = getattr(self, 'hit_archive', None)
+        if store is None:
+            from .hit_archive import Archive
+            try:
+                store = Archive(os.path.join(self.folder, 'archive'))
+                if getattr(store, 'cut', 0): LOG.warning('Hit archive: %d bytes of an unfinished append cut', store.cut)
+            except Exception:
+                LOG.exception('Hit archive unreadable; nothing is archived this session')
+                store = False
+            self.hit_archive = store
+        return store or None
+
+    def queue_hit_archive(self, names, backfill=False):
+        """Battles (published ids) for the archive job; one job takes them in order."""
+        pending = getattr(self, 'hit_archive_pending', None)
+        if pending is None: pending = self.hit_archive_pending = []
+        for name in names:
+            if name and name not in pending: pending.append(name)
+        if backfill:
+            self.hit_archive_backfill = {'battles':0, 'records':0, 'total':len(names), 'names':set(names), 'began':time.time()}
+        if pending: self.queue_job(JOB_BULK, 'hitarchive', {})
+
+    def hit_archive_setup(self):
+        """The one-time backfill (and, later, a battle missed before): every published battle the archive lacks, oldest
+        first; a battle whose replay job is queued is left to it."""
+        store = self.hit_archive_store()
+        if store is None: return
+        folder = os.path.join(self.folder, 'data', 'battles')
+        if not os.path.isdir(folder): return
+        names = []
+        for entry in os.listdir(folder):
+            if not entry.endswith('.js'): continue
+            name = entry[:-3]
+            if store.has(name) or ('replay', name) in self.job_index: continue
+            try: names.append((os.path.getmtime(os.path.join(folder, entry)), name))
+            except OSError: pass
+        names = [name for _, name in sorted(names)]
+        if not names: return
+        LOG.info('hit archive backfill: %d battles to take (%d battles, %d records in the archive)', len(names),
+                 len(store.tables['battles']), store.records)
+        self.queue_hit_archive(names, backfill=True)
+
+    def run_hit_archive_job(self):
+        """One battle into the hit archive; True while more wait. A battle that cannot be read is left for the next start."""
+        pending = getattr(self, 'hit_archive_pending', None) or []
+        store = self.hit_archive_store()
+        if store is None or not pending:
+            self.hit_archive_pending = []
+            return False
+        name = pending.pop(0)
+        added, skipped = 0, {}
+        path = os.path.join(self.folder, 'data', 'battles', name + '.js')
+        try:
+            if not store.has(name) and os.path.isfile(path):
+                added, skipped = store.add_battle(read_data_file(path))
+        except Exception:
+            LOG.exception('Hit archive: battle %s not taken', name)
+        backfill = getattr(self, 'hit_archive_backfill', None)
+        if backfill is not None and name in backfill['names']:
+            backfill['battles'] += 1
+            backfill['records'] += added
+            if backfill['battles'] % 100 == 0:
+                LOG.info('hit archive backfill: %d of %d battles, %d records', backfill['battles'], backfill['total'],
+                         backfill['records'])
+        elif added or skipped:
+            LOG.info('Hit archive: %s, %d records (%s)', name, added,
+                     ', '.join('%s %d' % kv for kv in sorted(skipped.items())) or 'nothing left out')
+        done = not pending
+        if store.unsaved and (done or store.unsaved >= 20 or backfill is None):
+            try: store.save()
+            except Exception: LOG.exception('Hit archive tables not written; the next start takes those battles again')
+        if backfill is not None and not (backfill['names'] & set(pending)):
+            LOG.info('hit archive backfill: %d battles, %d records (%.0f s; the archive %d battles, %d records)',
+                     backfill['battles'], backfill['records'], time.time() - backfill['began'], len(store.tables['battles']),
+                     store.records)
+            self.hit_archive_backfill = None
+        return not done
 
     def replay_consumed(self, name, status, notes, message, info, kept_bytes):
         """The battle's replay is consumed: its index entry says how (used, cut, failed), with its warnings."""
@@ -7157,6 +7247,8 @@ class Exporter(object):
             # The replay viewer's list of replay files and its vehicles without a file (19.11).
             elif job[2] == 'replayfiles': more = self.run_replay_files_job(job[3])
             elif job[2] == 'pbvehicles': self.run_playback_vehicles_job(job[3])
+            # The hit archive (BACKLOG 139): one published battle a call, the backfill and each battle after its replay.
+            elif job[2] == 'hitarchive': more = self.run_hit_archive_job()
             else: self.run_vehicle_job(job[3], page)
         except Exception as error:
             LOG.exception('Deferred %s job failed (%s: %s); the rest of the queue continues', job[2], type(error).__name__, error)
@@ -7179,7 +7271,7 @@ class Exporter(object):
             rest = max(min(rest, BATTLE_SLICE), rest * self.replay_speed)
         # A slice of a saved battle of setup's backlog (27.09) is no extraction either: the game's share after it, all of it
         # (review of 4b1c8c8 #4: a 1 s cap left the work 85-95 % of the time when a battle took seconds in one go).
-        self.job_rest = rest if job[2] in ('battle', 'replay', 'definitions', 'playback', 'mapraw') else min(SWEEP_REST_MAX, rest) if job[2] == 'ttx' else PACE
+        self.job_rest = rest if job[2] in ('battle', 'replay', 'definitions', 'playback', 'mapraw', 'hitarchive') else min(SWEEP_REST_MAX, rest) if job[2] == 'ttx' else PACE
         return True
 
     def run_model_job(self, payload):
