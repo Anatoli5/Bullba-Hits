@@ -110,10 +110,10 @@ try {
         if ((Get-Sha256 $source) -ne $entry.sha256) { throw ('A file of the package does not match its hash: payload\' + $entry.path) }
     }
 
-    # 7. Battle records, extracted models and other mods are hashed now and verified again at the end.
+    # 7. Battle records, extracted models, the hit archive and other mods are hashed now and verified again at the end.
     $configRoot = Join-Path $game 'mods\configs\local.armor_inspector'
     $guard = @{}
-    foreach ($folder in @('battles', 'data')) {
+    foreach ($folder in @('battles', 'data', 'archive')) {
         $dir = Join-Path $configRoot $folder
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
         foreach ($file in Get-ChildItem -LiteralPath $dir -File -Recurse) {
