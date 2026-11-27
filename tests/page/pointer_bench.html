@@ -1,0 +1,628 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Стенд: предсказание указателя</title>
+<!-- 26.11.2026, NOTEBOOK S1. A developer's bench for the owner, hence Russian. Three separate screens:
+     RECORDING - the page records the real hand and holds every candidate (tests/page/pointer_bench.js) against it;
+     BY EYE    - the system cursor hidden, ONE candidate draws the cursor; four figures to lead it round, the mode named
+                 large, stepped by arrows / the wheel; the truth (where the mouse is) and the cursor's trail are drawn
+                 too. Nothing is measured: the owner says what he sees;
+     MEASURED  - the same cursor, a task: drag an object from A into a ring at B, again and again; Space starts and
+                 stops a run, each run is a row (time, excess path, departure from the straight line, drop error).
+     The two live screens share nothing but the list of modes and the conditions (the user 26.11: keep them apart). -->
+<style>
+  html, body { margin: 0; height: 100%; background: #14161a; color: #e6e6e6; font: 13px/1.4 "Segoe UI", sans-serif; overflow: hidden; }
+  canvas { position: fixed; left: 0; top: 0; width: 100%; height: 100%; user-select: none; }
+  #panel { position: fixed; left: 10px; top: 10px; background: rgba(24, 27, 33, .94); border: 1px solid #333a45; border-radius: 6px; padding: 10px 12px; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  table { border-collapse: collapse; margin-top: 8px; }
+  th, td { padding: 3px 9px; text-align: right; white-space: nowrap; }
+  th { font-weight: 600; color: #aab2c0; border-bottom: 1px solid #333a45; vertical-align: bottom; }
+  td:first-child, th:first-child { text-align: left; }
+  .best { color: #7ee787; font-weight: 600; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 6px 0 4px; }
+  select, button { background: #222733; color: #e6e6e6; border: 1px solid #3a4250; border-radius: 4px; padding: 3px 8px; font: inherit; }
+  button:hover { background: #2b3242; }
+  button.main { background: #1f6f3a; border-color: #2e9a52; font-weight: 600; padding: 5px 12px; }
+  button.main:hover { background: #26864a; }
+  #manual { display: none; width: 100%; height: 70px; margin-top: 6px; background: #101216; color: #e6e6e6; border: 1px solid #3a4250; }
+  .dim { color: #8b93a1; }
+  .warn { color: #f0b72f; }
+  .row { margin-top: 6px; }
+  label { margin-right: 12px; }
+  /* a live screen: a narrow column of choices on the left, the rest is the field; the measured one has its results along the bottom */
+  #livepanel, #liveres { display: none; }
+  body.live #rec { display: none; }
+  body.live #livepanel { display: block; }
+  body.live #panel { width: 350px; top: 10px; bottom: 10px; overflow-y: auto; box-sizing: border-box; }
+  body.meas #liveres { display: block; position: fixed; left: 370px; right: 10px; bottom: 10px; height: 170px; overflow: auto; background: rgba(24, 27, 33, .94); border: 1px solid #333a45; border-radius: 6px; padding: 4px 10px; box-sizing: border-box; }
+  body.live canvas { cursor: none; }
+  body.feel .only-meas, body.meas .only-feel { display: none !important; }
+  #livepanel h2 { font-size: 13px; margin: 10px 0 3px; color: #aab2c0; }
+  #livepanel select { width: 100%; }
+  #algs label { display: block; margin: 0; padding: 2px 4px; border-radius: 4px; white-space: normal; }
+  #algs label.on { background: #2b3a55; font-weight: 600; }
+  #now { margin: 6px 0; padding: 6px 8px; background: #101216; border: 1px solid #3a4250; border-radius: 4px; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="panel">
+  <div id="rec">
+    <h1>Стенд: где рисовать указатель, чтобы совпасть с рукой</h1>
+    <div class="row">
+      <button id="feel" class="main">Проба на глаз: листать режимы и смотреть</button>
+      <button id="meas" class="main">Замер: перетаскивание из точки в точку</button>
+    </div>
+    <div class="dim row">Ниже — третье, отдельное: запись руки. Она идёт сама с открытия страницы. Двигай мышью по окну 20–30 секунд, потом нажми «Закончить» и вставь скопированное в чат.<br>
+      Считаются всегда все алгоритмы; галочка в строке только рисует его точки поверх белого следа руки.<br>
+      След на экране — снимок: он перерисовывается раз в 0,3 секунды и потому отстаёт. Это отрисовка стенда, в расчёт она не входит.</div>
+    <div class="row">
+      <label>Как приходят положения
+        <select id="feed">
+          <option value="game">как в игре (имитация по логу игры)</option>
+          <option value="raw">как даёт этот браузер</option>
+        </select>
+      </label>
+      <label>От начала кадра до экрана
+        <select id="delay">
+          <option value="0">0 мс</option><option value="8">8 мс</option><option value="17" selected>17 мс</option>
+          <option value="25">25 мс</option><option value="33">33 мс</option><option value="50">50 мс</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <button id="finish">Закончить запись: скопировать результаты и сохранить запись</button>
+      <button id="reset">Начать запись заново</button>
+    </div>
+    <div class="row" id="status"></div>
+    <textarea id="manual" readonly></textarea>
+    <table id="tbl"></table>
+    <div class="row dim" id="note"></div>
+  </div>
+  <div id="livepanel">
+    <h1 class="only-feel">Проба на глаз</h1>
+    <h1 class="only-meas">Замер: перетаскивание</h1>
+    <div class="dim only-feel">Здесь ничего не измеряется. Курсор Windows над полем скрыт, голубой курсор рисует выбранный режим. Обводи фигуры сам или включи скрипт, который обводит их за тебя (клавиша A); смотри и говори, что видишь, называя номер режима.</div>
+    <div class="dim only-meas">Курсор Windows над полем скрыт, голубой курсор рисует выбранный режим. Задание: навести курсор на светлый диск, зажать левую кнопку, перетащить диск в пурпурное кольцо и отпустить. Потом следующий диск.</div>
+    <div id="now"></div>
+    <div class="only-meas"><button id="start" class="main">Старт заезда (пробел)</button></div>
+    <div class="only-feel">
+      <button id="lprev">◀ Предыдущий режим (←)</button> <button id="lnext" class="main">Следующий режим (→)</button>
+      <div class="row"><button id="lref">Скрыть настоящую мышь и след (H)</button></div>
+      <h2>Кто ведёт мышь (клавиша A)</h2>
+      <select id="lauto">
+        <option value="">я сам, рукой</option>
+        <option value="hand">скрипт, похоже на руку: в углах тормозит, чуть дрожит</option>
+        <option value="rails">скрипт, как по рельсам: одна скорость, углы мгновенно</option>
+      </select>
+      <select id="lautov" class="row">
+        <option value="400">скрипт ведёт медленно, 400 px/с</option><option value="800" selected>скрипт ведёт средне, 800 px/с</option><option value="1400">скрипт ведёт быстро, 1400 px/с</option>
+      </select>
+      <div class="dim">Скрипт сам обводит четыре фигуры по кругу, по два раза каждую; твоя мышь в это время не участвует. Белое колечко — где «мышь» скрипта, голубой курсор — что из этого рисует режим. Листай режимы и смотри.</div>
+      <div class="dim row">Белое колечко и тонкая белая линия — где мышь на самом деле. Голубой курсор с рисками и голубые точки за ним — что рисует режим, по точке на кадр. Зазор между колечком и курсором — отставание; ровные точки — плавно, сбитые в кучки и растянутые — рывки.<br>
+        Режим листают стрелки ← →, колёсико мыши или кнопки выше. Пробел здесь ничего не делает.</div>
+    </div>
+    <div class="row"><button id="liveoff">Выйти (Esc)</button></div>
+    <h2 class="only-feel">Режим — работает один, отмеченный</h2>
+    <h2 class="only-meas">Режим — работает один, отмеченный; выбирается щелчком</h2>
+    <div id="algs"></div>
+    <h2>Условия — достаточно выбрать готовый набор</h2>
+    <select id="lpreset">
+      <option value="game60" selected>Как в игре сейчас</option>
+      <option value="game30">Как в игре, но 30 кадров в секунду</option>
+      <option value="game15">Как в игре, но 15 кадров в секунду</option>
+      <option value="ideal">Идеал для сравнения: без потерь и задержек</option>
+      <option value="own">Свои значения (три списка ниже)</option>
+    </select>
+    <div class="dim">Набор сам выставляет три списка ниже. Трогать их по отдельности не обязательно.</div>
+    <h2>1. Как часто перерисовывается курсор</h2>
+    <select id="lfps"><option value="15">15 раз в секунду</option><option value="30">30 раз в секунду</option><option value="60" selected>60 раз в секунду — так рисует страница в игре</option><option value="0">так часто, как может монитор</option></select>
+    <div class="dim">Это частота кадров картинки. Меньше — курсор движется скачками.</div>
+    <h2>2. Через сколько нарисованное попадает на экран</h2>
+    <select id="ldelay"><option value="0">сразу, 0 мс</option><option value="17" selected>через 17 мс — оценка для игры</option><option value="33">через 33 мс</option><option value="50">через 50 мс</option><option value="100">через 100 мс</option></select>
+    <div class="dim">Игра показывает кадр страницы не мгновенно. Курсор появляется с этим опозданием; алгоритмы с предсказанием пытаются его упредить.</div>
+    <h2>3. Как часто алгоритм узнаёт, где мышь</h2>
+    <select id="lfeed"><option value="game">как в игре: раз в 16–30 мс, неровно</option><option value="raw">каждую миллисекунду, как даёт сама мышь</option></select>
+    <div class="dim">Игра передаёт странице положение мыши редко и неровно — отсюда рывки. Второй вариант — мышь без этой потери.</div>
+    <div class="only-meas">
+      <div class="row"><button id="lcopy">Скопировать результаты заездов</button></div>
+      <div class="row"><button id="lsave">Сохранить движения руки из заездов в файл</button></div>
+      <div class="dim">Файл нужен, чтобы пересчитать на твоих заездах все алгоритмы сразу, а не только тот, с которым ты работал.</div>
+    </div>
+  </div>
+</div>
+<div id="liveres"><table id="livestat"></table></div>
+<script src="../../web/frame.js"></script>
+<script src="pointer_bench.js"></script>
+<script>
+(function () {
+  'use strict';
+  var B = window.PointerBench, MAX_MS = 180000;
+  var raw, frames, breaks, trace, pend, full, dirty, last = null, ended = '';   // ended: what "Закончить" did, for the status line
+  var live = null, runs = [], runHands = [];   // runHands[i]: the hand's own samples and the frames of runs[i]
+  var shown = {newest: true, track: true, rs5b: true};
+  var $ = function (id) { return document.getElementById(id); };
+  var cv = $('cv'), g = cv.getContext('2d');
+  function hyp(x, y) { return Math.sqrt(x * x + y * y); }
+  function pct(a, p) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }); return Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))] * 10) / 10; }
+  function fit() {
+    var dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.globalAlpha = 1; g.clearRect(0, 0, w, h);
+  }
+
+  // ---- the recording ----------------------------------------------------------------------------------------------------
+  function reset() {
+    raw = {t: [], x: [], y: [], a: []}; frames = []; breaks = []; pend = 0; full = false; dirty = true; last = null; ended = '';
+    $('manual').style.display = 'none';
+    trace = {raw: raw, frames: frames, breaks: breaks, end: 0};
+  }
+  reset();
+  function brk() { breaks.push(performance.now()); dirty = true; }
+  function stampOf(s, now) { return s.timeStamp > 0 && s.timeStamp <= now ? s.timeStamp : now; }
+
+  window.addEventListener('pointermove', function (e) {
+    if (full && !live) return;
+    var list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null, now = performance.now();
+    if (!list || !list.length) list = [e];
+    if (live) { liveTake(list, now); return; }
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i], t = stampOf(s, now), n = raw.t.length;
+      if (n && t < raw.t[n - 1]) t = raw.t[n - 1];
+      raw.t.push(t); raw.x.push(s.clientX); raw.y.push(s.clientY); raw.a.push(-1);   // usable from the next frame: set there
+    }
+    dirty = true;
+  }, {passive: true});
+  document.documentElement.addEventListener('pointerleave', brk);
+  document.documentElement.addEventListener('pointerenter', brk);
+  document.addEventListener('visibilitychange', brk);
+  window.addEventListener('blur', brk);
+
+  function tick(ts) {
+    if (live) liveTick(ts);
+    else if (!full) {
+      for (; pend < raw.t.length; pend++) raw.a[pend] = ts;
+      frames.push(ts); trace.end = ts;
+      if (raw.t.length && ts - raw.t[raw.t.length - 1] < 800) dirty = true;   // the last frames of a move count once 100 ms have passed
+      if (ts - frames[0] > MAX_MS) { full = true; dirty = true; }
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  function opts() { return {feed: $('feed').value, delay: +$('delay').value, seed: 1}; }
+  function cell(v, best) { return v === null ? '<td class="dim">—</td>' : '<td' + (best ? ' class="best"' : '') + '>' + v + '</td>'; }
+  function pair(a, bestA, bestB) { return !a || a[0] === null ? '<td class="dim">—</td>' : '<td><span' + (bestA ? ' class="best"' : '') + '>' + a[0] + '</span> / <span' + (bestB ? ' class="best"' : '') + '>' + a[1] + '</span></td>'; }
+  function least(rows, get) { var m = null; rows.forEach(function (r) { var v = get(r); if (v !== null && (m === null || v < m)) m = v; }); return m; }
+
+  function render(res) {
+    var secs = frames.length ? Math.round((trace.end - frames[0]) / 1000) : 0, f = res.feed;
+    $('status').innerHTML = (ended ? '<b class="best">' + ended + '</b> ' : full ? '' : '<b>Идёт запись.</b> ') + 'Записано ' + secs + ' с из ' + MAX_MS / 1000 + ', движение в ' + res.frames + ' кадрах, резких остановок ' + res.stops +
+      '. Мышь в этом браузере: положение каждые ' + res.rawStepMs + ' мс' +
+      (res.rawStepMs > 6 ? ' <span class="warn">— редко, запись руки грубая</span>' : '') + '; кадр в расчёте ' + res.frameMs + ' мс.' +
+      (full && !ended ? ' <span class="warn">Три минуты записаны, дальше не пишется — нажми «Закончить».</span>' : '');
+    var rows = res.rows, m = {
+      e0: least(rows, function (r) { return r.err[0]; }), e1: least(rows, function (r) { return r.err[1]; }),
+      l: least(rows, function (r) { return r.lag === null ? null : Math.abs(r.lag); }),
+      s0: least(rows, function (r) { return r.even[0]; }), s1: least(rows, function (r) { return r.even[1]; }),
+      o0: least(rows, function (r) { return r.over[0]; }), o1: least(rows, function (r) { return r.over[1]; })
+    };
+    var h = '<tr><th>Алгоритм</th><th>Отставание, мс<br>(минус — впереди руки)</th><th>Мимо пути руки, px<br>обычно / худшие 5 %</th>' +
+      '<th>До руки в момент показа, px<br>(задержка × скорость + мимо пути)<br>обычно / худшие 5 %</th>' +
+      '<th>Рывки шага, %<br>(своя задержка вычтена)<br>обычные / худшие 5 %</th><th>Проскок при торможении, px<br>обычный / наибольший</th></tr>';
+    rows.forEach(function (r) {
+      h += '<tr><td><label><input type="checkbox" data-id="' + r.id + '"' + (shown[r.id] ? ' checked' : '') + '><span class="sw" style="background:' + r.color + '"></span>' + r.no + '. ' + r.name + '</label></td>' +
+        cell(r.lag, r.lag !== null && Math.abs(r.lag) === m.l) + pair(r.off, false, false) + pair(r.err, r.err[0] === m.e0, r.err[1] === m.e1) +
+        pair(r.even, r.even[0] === m.s0, r.even[1] === m.s1) + pair(r.over, r.over[0] === m.o0, r.over[1] === m.o1) + '</tr>';
+    });
+    $('tbl').innerHTML = h;
+    $('note').innerHTML = f.mode === 'game'
+      ? 'Кадры считаются как в игре, 60 в секунду. Имитация подачи: положение раз в ' + f.every[0] + ' мс (в 5 % случаев реже ' + f.every[1] + '), к кадру ему ' + f.age[0] + ' мс (до ' + f.age[1] + '). В игре 25.11 измерено: раз в 15–19 мс (реже 25–30), к кадру 11–13 мс (до 16).'
+      : 'Подача этого браузера: положение раз в ' + f.every[0] + ' мс (в 5 % случаев реже ' + f.every[1] + '), к кадру ему ' + f.age[0] + ' мс (до ' + f.age[1] + ').';
+  }
+
+  function draw(res) {
+    fit();
+    var p = res ? res.plot : [], i;
+    if (!p.length) return;
+    g.lineWidth = 1.5; g.strokeStyle = '#ffffff'; g.beginPath();
+    for (i = 0; i < p.length; i++) { if (i && p[i].T - p[i - 1].T < 40) g.lineTo(p[i].x, p[i].y); else g.moveTo(p[i].x, p[i].y); }
+    g.stroke();
+    g.fillStyle = '#ffffff'; for (i = 0; i < p.length; i++) { g.beginPath(); g.arc(p[i].x, p[i].y, 2, 0, 6.2832); g.fill(); }
+    res.rows.forEach(function (r, c) {
+      if (!shown[r.id]) return;
+      g.strokeStyle = r.color; g.fillStyle = r.color; g.lineWidth = 1; g.globalAlpha = 0.45; g.beginPath();
+      for (i = 0; i < p.length; i++) { g.moveTo(p[i].x, p[i].y); g.lineTo(p[i].o[c].x, p[i].o[c].y); }
+      g.stroke(); g.globalAlpha = 1;
+      for (i = 0; i < p.length; i++) { g.beginPath(); g.arc(p[i].o[c].x, p[i].o[c].y, 2.5, 0, 6.2832); g.fill(); }
+    });
+  }
+
+  function refresh() {
+    if (dirty && !live) { dirty = false; last = B.evaluate(trace, opts()); render(last); draw(last); }
+    setTimeout(refresh, 300);
+  }
+  refresh();
+
+  // ---- the live screens: the hand steers by what it SEES -----------------------------------------------------------------
+  // Shared by both: the system cursor is hidden over the field; ONE candidate draws the cursor. It is fed the way the
+  // game feeds its browser (the same imitation, in real time) or with the mouse's own samples, on the chosen frame rate,
+  // and its answer is shown `delay` later. (This monitor and browser add their own delay on top, the same for every
+  // candidate.) `live.kind` is 'feel' or 'meas'; everything else of the two screens is kept apart - their own panels,
+  // keys and drawing.
+  function liveCfg() { return {alg: live ? live.id : null, fps: +$('lfps').value, delay: +$('ldelay').value, feed: $('lfeed').value}; }
+  function field() { var w = cv.clientWidth, h = cv.clientHeight; return {l: 380, r: w - 20, t: 20, b: h - (live && live.kind === 'meas' ? 200 : 20)}; }
+  function liveTake(list, now) {
+    var L = live;
+    if (L.kind === 'feel' && auto) return;   // the script leads: the real mouse takes no part
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i], t = stampOf(s, now), n = L.t.length;
+      if (n && t < L.t[n - 1]) t = L.t[n - 1];
+      L.t.push(t); L.x.push(s.clientX); L.y.push(s.clientY);
+    }
+    if (!L.run && L.t.length > 6000) { L.t.splice(0, 3000); L.x.splice(0, 3000); L.y.splice(0, 3000); L.fedTo = Math.max(0, L.fedTo - 3000); }
+  }
+  function livePos(L, s, out) {   // the hand at the moment s
+    var t = L.t, n = t.length, j = n - 1;
+    if (!n) return false;
+    while (j > 0 && t[j] > s) j--;
+    var f = j === n - 1 || t[j] > s || t[j + 1] - t[j] > 40 ? 0 : (s - t[j]) / (t[j + 1] - t[j]), k = f ? j + 1 : j;
+    out.x = L.x[j] + (L.x[k] - L.x[j]) * f; out.y = L.y[j] + (L.y[k] - L.y[j]) * f;
+    return true;
+  }
+  // A fresh candidate and an empty pipeline: on entering, on any change of a choice, at the start of a run.
+  function liveFresh() {
+    var L = live, def = B.candidates.filter(function (c) { return c.id === L.id; })[0];
+    L.name = def.name; L.color = def.color; L.cand = def.make();
+    L.pend = []; L.queue = []; L.nextS = null; L.nextF = null; L.sent = null; L.fed = false; L.fedTo = L.t.length; L.rand = B.mulberry(11); L.trail = [];
+  }
+  function liveOn(kind) {
+    if (live) return;
+    brk();
+    var id = (document.querySelector('#algs input:checked') || {}).value || 'newest';
+    live = {kind: kind, id: id, t: [], x: [], y: [], mark: null, run: null};
+    liveFresh(); document.body.classList.add('live'); document.body.classList.add(kind); liveNow(); liveTable();
+  }
+  function liveOff() { if (!live) return; document.body.classList.remove('live'); document.body.classList.remove(live.kind); live = null; brk(); dirty = true; }
+  function liveChange() {
+    if (!live) return;
+    live.id = (document.querySelector('#algs input:checked') || {}).value || live.id; live.run = null; liveFresh(); startLabel(); liveNow();
+    Array.prototype.forEach.call(document.querySelectorAll('#algs label'), function (l) { l.className = l.firstChild.checked ? 'on' : ''; });
+    var a = document.activeElement; if (a && a !== document.body && a.blur) a.blur();   // a focused list or button must not take the next key
+  }
+  // i: the place of the ticked mode in the shown list (for stepping); no: its fixed number (what is printed); n: how many are shown
+  function modeNo() { var ins = document.querySelectorAll('#algs input'), i = 0; for (var k = 0; k < ins.length; k++) if (ins[k].checked) i = k; return {i: i + 1, no: ins.length ? +ins[i].getAttribute('data-no') : 0, n: ins.length}; }
+  function liveNow(extra) {
+    var mo = modeNo(), run = live.run;
+    $('now').innerHTML = 'Сейчас работает: <b style="color:#ffd54f">режим ' + mo.no + ' — ' + live.name + '</b> <span class="dim">(в списке ' + mo.n + ')</span><br>' +
+      'Условия: ' + $('lpreset').options[$('lpreset').selectedIndex].text + '.' +
+      (live.kind === 'meas' ? '<br><span class="' + (run ? 'warn' : 'dim') + '">' + (extra || (run ? 'Идёт заезд.' : 'Заезд не идёт. Пробел начинает заезд, второй пробел останавливает его и записывает результат строкой в таблицу внизу. Перетаскивай сколько хочешь. Неудачный заезд убирается кнопкой «✕ убрать» в его строке или клавишей Delete (последний).')) + '</span>' : '');
+  }
+  // The pipeline of one animation frame: the game's samples, the emulated frames, what is shown now.
+  function livePipe(ts) {
+    var L = live, c = liveCfg(), D = c.delay, R = L.run, p = {x: 0, y: 0}, n = L.t.length, T, s, o, i;
+    if (!n) return;
+    if (L.nextS === null || ts - L.nextF > 500) { L.nextS = L.nextF = ts; L.pend.length = 0; L.fedTo = n; }   // the start, or the page was hidden
+    if (c.feed === 'raw') { for (i = L.fedTo; i < n; i++) L.pend.push({t: L.t[i], x: L.x[i], y: L.y[i], a: L.t[i]}); L.fedTo = n; }
+    else for (; L.nextS <= ts; L.nextS += B.gameStep(L.rand)) {         // the game takes the cursor at its own pace
+      livePos(L, L.nextS, p);
+      var x = Math.round(p.x), y = Math.round(p.y);
+      if (L.sent && L.sent.x === x && L.sent.y === y) continue;         // a cursor that did not move sends nothing
+      L.sent = {x: x, y: y}; L.pend.push({t: L.nextS, x: x, y: y, a: L.nextS + B.params.DELIVERY});
+    }
+    var step = c.fps ? 1000 / c.fps : 0;
+    if (!step) L.nextF = ts;
+    for (; L.nextF <= ts; L.nextF += step || 1e9) {                      // the emulated frame
+      T = L.nextF;
+      while (L.pend.length && L.pend[0].a <= T) {
+        s = L.pend.shift(); L.cand.push(s.t, s.x, s.y); L.fed = true;
+        if (R) { R.feed.t.push(s.t); R.feed.x.push(s.x); R.feed.y.push(s.y); R.feed.avail.push(s.a); }
+      }
+      if (R) R.frames.push(T);
+      if (!L.fed) continue;
+      o = L.cand.at(T, T + D, {x: 0, y: 0}); L.queue.push({show: T + D, x: o.x, y: o.y});
+    }
+    while (L.queue.length && L.queue[0].show <= ts) { L.mark = L.queue.shift(); L.trail.push(L.mark); if (L.trail.length > 45) L.trail.shift(); }
+  }
+  function liveTick(ts) {
+    if (live.kind === 'feel' && auto) autoFeed(live, ts);
+    livePipe(ts); fit();
+    if (live.kind === 'feel') feelDraw(ts); else measDraw(ts);
+    if (live && live.mark) cursor(live.mark.x, live.mark.y);
+  }
+  // The marks must never be taken for each other (the user 26.11: with a bright dot and a thin ring his mind swapped
+  // them once they met). The CURSOR is the bright solid one - a filled cyan disc with a white rim and four ticks; a GOAL
+  // is an empty magenta ring, dimmer and larger, so the cursor sits inside it.
+  function goal(x, y, r) {
+    g.globalAlpha = 0.75; g.lineWidth = 2; g.strokeStyle = '#ff4fd8'; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); g.globalAlpha = 1;
+  }
+  function cursor(x, y) {
+    g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.beginPath();
+    g.moveTo(x - 13, y); g.lineTo(x - 7, y); g.moveTo(x + 7, y); g.lineTo(x + 13, y); g.moveTo(x, y - 13); g.lineTo(x, y - 7); g.moveTo(x, y + 7); g.lineTo(x, y + 13); g.stroke();
+    g.fillStyle = '#00e5ff'; g.beginPath(); g.arc(x, y, 5.5, 0, 6.2832); g.fill();
+    g.lineWidth = 1.5; g.beginPath(); g.arc(x, y, 5.5, 0, 6.2832); g.stroke();
+  }
+  function banner(sub) {
+    var F = field(), mo = modeNo(), x = (F.l + F.r) / 2;
+    g.textAlign = 'center'; g.fillStyle = '#ffd54f'; g.font = '600 26px "Segoe UI", sans-serif';
+    g.fillText('Режим ' + mo.no + ': ' + live.name, x, F.t + 28);
+    g.fillStyle = '#8b93a1'; g.font = '14px "Segoe UI", sans-serif';
+    g.fillText($('lpreset').options[$('lpreset').selectedIndex].text + '  ·  ' + sub, x, F.t + 52);
+    g.textAlign = 'start';
+  }
+
+  // ---- BY EYE (the user 26.11): nothing measured, four figures, the mode named large, one step to the next mode --------
+  // Without something to compare with, one moving cursor looks the same in every mode (he: "I feel no difference" - while
+  // the cursor measured 6 to 56 ms behind the hand depending on the mode, tests/page/pointer_modes_differ.cjs). So the
+  // truth is drawn too: the hand's own path of the last 0.6 s as a thin white line ending in a small white ring where
+  // the mouse really is, and the cursor's last 45 frames as cyan dots - even dots are a smooth picture, bunched and
+  // stretched ones a jerky one; the gap between the ring and the cursor is the delay.
+  var showRef = true, figCache = null, wheelAt = 0;
+  function modeStep(d) {
+    if (!live || live.kind !== 'feel') return;
+    var ins = document.querySelectorAll('#algs input'), mo = modeNo(), k = (mo.i - 1 + d + ins.length) % ins.length;
+    ins[k].checked = true; liveChange();
+    if (ins[k].parentNode.scrollIntoView) ins[k].parentNode.scrollIntoView({block: 'nearest'});
+  }
+  function figGeom() {
+    var F = field(), w = F.r - F.l, h = F.b - F.t - 70, key = w + 'x' + h;
+    if (!figCache || figCache.key !== key) {
+      var r = Math.max(60, Math.min(w / 4 - 40, h / 4 - 24));
+      var c = [[0.25, 0.27], [0.75, 0.27], [0.25, 0.76], [0.75, 0.76]].map(function (q) { return [F.l + w * q[0], F.t + 70 + h * q[1]]; });
+      figCache = {key: key, r: r, figs: B.figures4(c, r)};
+    }
+    return figCache;
+  }
+  function figures() {
+    g.lineWidth = 2; g.strokeStyle = '#5b6472';
+    figGeom().figs.forEach(function (f) { g.beginPath(); f.pts.forEach(function (q, k) { if (k) g.lineTo(q[0], q[1]); else g.moveTo(q[0], q[1]); }); g.closePath(); g.stroke(); });
+  }
+  // The script's hand (the user 26.11: leading the cursor along the lines by hand is tiring): PointerBench.scriptedHand
+  // goes round the four figures and its place, a sample every millisecond in whole pixels as a mouse gives it, is fed
+  // into the same pipeline in place of the real mouse. Nothing else differs, so what is seen is the mode's own work.
+  var auto = null;
+  function autoSet() {
+    var st = $('lauto').value;
+    auto = st ? {style: st, speed: +$('lautov').value, key: '', hand: null, t0: 0, next: null} : null;
+    if (live && live.kind === 'feel') { live.t.length = live.x.length = live.y.length = 0; live.mark = null; liveFresh(); }
+  }
+  function autoFeed(L, ts) {
+    var fc = figGeom(), key = fc.key + auto.style + auto.speed, p = {x: 0, y: 0}, n;
+    if (auto.key !== key) { auto.hand = B.scriptedHand(fc.figs, {speed: auto.speed, style: auto.style, laps: 2, rref: fc.r}); auto.key = key; auto.t0 = ts; auto.next = null; }
+    if (auto.next === null || ts - auto.next > 500) auto.next = ts;       // the start, or the page was hidden
+    for (; auto.next <= ts; auto.next += 1) {
+      auto.hand.at(auto.next - auto.t0, p); var x = Math.round(p.x), y = Math.round(p.y); n = L.t.length;
+      if (n && L.x[n - 1] === x && L.y[n - 1] === y) continue;
+      L.t.push(auto.next); L.x.push(x); L.y.push(y);
+    }
+    if (L.t.length > 6000) { L.t.splice(0, 3000); L.x.splice(0, 3000); L.y.splice(0, 3000); L.fedTo = Math.max(0, L.fedTo - 3000); }
+  }
+  function autoStep() { var o = $('lauto'); o.selectedIndex = (o.selectedIndex + 1) % o.options.length; autoSet(); }
+  function reference(L, ts) {
+    var n = L.t.length, i;
+    if (!n) return;
+    g.lineWidth = 1; g.strokeStyle = 'rgba(255,255,255,.45)'; g.beginPath();
+    for (i = n - 1; i >= 0 && ts - L.t[i] < 600; i--) { if (i === n - 1) g.moveTo(L.x[i], L.y[i]); else g.lineTo(L.x[i], L.y[i]); }
+    g.stroke();
+    g.fillStyle = '#00e5ff'; g.globalAlpha = 0.6;
+    for (i = 0; i < L.trail.length - 1; i++) { g.beginPath(); g.arc(L.trail[i].x, L.trail[i].y, 2.2, 0, 6.2832); g.fill(); }
+    g.globalAlpha = 1; g.lineWidth = 1.5; g.strokeStyle = '#ffffff'; g.beginPath(); g.arc(L.x[n - 1], L.y[n - 1], 4, 0, 6.2832); g.stroke();
+  }
+  function refToggle() { showRef = !showRef; $('lref').textContent = showRef ? 'Скрыть настоящую мышь и след (H)' : 'Показать настоящую мышь и след (H)'; }
+  function feelDraw(ts) { figures(); banner((auto ? 'мышь ведёт скрипт (A — сменить)' : 'мышь ведёшь ты (A — пусть ведёт скрипт)') + '  ·  ← → или колёсико — другой режим'); if (showRef) reference(live, ts); }
+  cv.addEventListener('wheel', function (e) {
+    if (!live) return;
+    e.preventDefault();
+    var now = performance.now(); if (live.kind !== 'feel' || now - wheelAt < 180) return;
+    wheelAt = now; modeStep(e.deltaY > 0 ? 1 : -1);
+  }, {passive: false});
+
+  // ---- MEASURED (the user 26.11): a task instead of chasing a moving mark - drag an object from A into a ring at B -------
+  // A light disc lies at A, a magenta ring at B (the distance cycles 260 / 480 / 760 px, the direction is random). The
+  // user brings the cursor onto the disc, presses the left button, carries the disc into the ring and lets go; a new
+  // pair follows. The disc rides on the candidate's cursor - on what he sees. Space starts a run and Space stops it; the
+  // run's row: drags done, the time of one, how much longer than the straight line its path was, how far it left that
+  // line, how far from the ring's centre it was let go, presses beside the disc, drops outside the ring. Every run is
+  // also replayed through PointerBench.evaluate with the very samples and frames it used (the candidate's lag, its
+  // distance from the hand's path, the jerking of its steps in that run).
+  var OBJ_R = 30, GOAL_R = 38, DIST = [260, 480, 760];
+  function task(R) {
+    var F = field(), pad = 70, d = DIST[R.n % DIST.length], tries = 0, a, b, ang;
+    do {
+      a = {x: F.l + pad + Math.random() * (F.r - F.l - 2 * pad), y: F.t + pad + 40 + Math.random() * (F.b - F.t - 2 * pad - 40)};
+      ang = Math.random() * 2 * Math.PI; b = {x: a.x + d * Math.cos(ang), y: a.y + d * Math.sin(ang)};
+      if (++tries > 80) { d *= 0.85; tries = 0; }
+    } while (b.x < F.l + pad || b.x > F.r - pad || b.y < F.t + pad + 40 || b.y > F.b - pad);
+    R.task = {ax: a.x, ay: a.y, bx: b.x, by: b.y, ox: a.x, oy: a.y, held: false, gx: 0, gy: 0, t0: null, path: 0, dev: 0, regrab: 0};
+  }
+  // Space and the button: start a run, or stop the running one and write its row. Esc drops a run unrecorded.
+  function runToggle() { if (!live || live.kind !== 'meas') return; if (live.run) runEnd(true); else runStart(); }
+  function startLabel() { $('start').textContent = live && live.run ? 'Стоп и записать результат (пробел)' : 'Старт заезда (пробел)'; }
+  function runStart() {
+    var L = live, c = liveCfg();
+    liveFresh();
+    L.run = {cfg: c, t0: null, el: 0, n: 0, i0: L.t.length, feed: {t: [], x: [], y: [], avail: []}, frames: [], done: [], grabMiss: 0, dropMiss: 0, task: null};
+    task(L.run); startLabel();
+    liveNow('Заезд: наведи курсор на светлый диск, зажми левую кнопку, перетащи диск в пурпурное кольцо и отпусти. Пробел — стоп и запись результата, Esc — бросить без записи.');
+  }
+  function runEnd(done) {
+    var L = live, R = L.run; L.run = null; startLabel();
+    if (!done) { liveNow('Заезд брошен, в таблицу не записан.'); return; }
+    if (R.done.length < 3) { liveNow('Меньше трёх перетаскиваний — в таблицу не записан.'); return; }
+    var c = R.cfg, col = function (k) { return R.done.map(function (d) { return d[k]; }); };
+    var row = {alg: L.id, mode: modeNo().no + '. ', name: L.name, fps: c.fps, delay: c.delay, feed: c.feed, drags: R.done.length, seconds: Math.round(R.el * 10) / 10,
+      ms: Math.round(pct(col('ms'), 0.5)), extra: [pct(col('extra'), 0.5), pct(col('extra'), 0.95)], dev: [pct(col('dev'), 0.5), pct(col('dev'), 0.95)],
+      drop: [pct(col('drop'), 0.5), pct(col('drop'), 0.95)], grabMiss: R.grabMiss, dropMiss: R.dropMiss};
+    // the same run through the bench's own scoring: the samples and frames exactly as the candidate got them
+    var tr = {raw: {t: L.t.slice(R.i0), x: L.x.slice(R.i0), y: L.y.slice(R.i0)}, frames: R.frames, breaks: [], end: R.frames.length ? R.frames[R.frames.length - 1] : 0};
+    var ev = B.evaluate(tr, {given: {feed: R.feed}, only: L.id, delay: c.delay}).rows[0];
+    if (ev) { row.lag = ev.lag; row.off = ev.off; row.even = ev.even; }
+    var r2 = function (v) { return Math.round(v * 100) / 100; };
+    runHands.push({alg: L.id, cfg: c, raw: {t: tr.raw.t.map(r2), x: tr.raw.x, y: tr.raw.y}, frames: tr.frames.map(r2), end: r2(tr.end), drags: R.done});
+    runs.push(row); liveTable(); liveNow('Заезд записан в таблицу. Меняй режим или условия и жми пробел снова.');
+  }
+  function measDraw(ts) {
+    var L = live, R = L.run, k;
+    banner(R ? 'идёт заезд: перетаскивай диск в кольцо' : 'пробел — начать заезд');
+    if (!R) return;
+    if (R.t0 === null) R.t0 = ts;
+    R.el = (ts - R.t0) / 1000;
+    k = R.task;
+    if (k.held && L.mark) {           // the disc rides on the drawn cursor; its path and its departure from the straight line A-B
+      var nx = L.mark.x + k.gx, ny = L.mark.y + k.gy, sx = k.bx - k.ax, sy = k.by - k.ay, s2 = sx * sx + sy * sy;
+      k.path += hyp(nx - k.ox, ny - k.oy); k.ox = nx; k.oy = ny;
+      var f = Math.max(0, Math.min(1, ((nx - k.ax) * sx + (ny - k.ay) * sy) / s2)), dv = hyp(k.ax + sx * f - nx, k.ay + sy * f - ny);
+      if (dv > k.dev) k.dev = dv;
+    }
+    goal(k.bx, k.by, GOAL_R);
+    g.fillStyle = k.held ? 'rgba(230,230,230,.38)' : 'rgba(230,230,230,.20)'; g.beginPath(); g.arc(k.ox, k.oy, OBJ_R, 0, 6.2832); g.fill();
+    g.lineWidth = 2; g.strokeStyle = k.held ? '#ffffff' : '#c9ced6'; g.beginPath(); g.arc(k.ox, k.oy, OBJ_R, 0, 6.2832); g.stroke();
+    g.fillStyle = '#8b93a1'; g.font = '14px "Segoe UI", sans-serif'; g.fillText('перетащено: ' + R.done.length, field().l + 10, field().b - 8);
+  }
+  cv.addEventListener('pointerdown', function (e) {
+    var L = live, R = L && L.run, k = R && R.task;
+    if (!k || e.button !== 0 || !L.mark) return;
+    e.preventDefault();
+    if (hyp(L.mark.x - k.ox, L.mark.y - k.oy) > OBJ_R) { R.grabMiss++; return; }
+    k.held = true; k.gx = k.ox - L.mark.x; k.gy = k.oy - L.mark.y;
+    if (k.t0 === null) k.t0 = performance.now(); else k.regrab++;
+  });
+  window.addEventListener('pointerup', function (e) {
+    var L = live, R = L && L.run, k = R && R.task;
+    if (!k || !k.held || e.button !== 0) return;
+    k.held = false;
+    var miss = hyp(k.ox - k.bx, k.oy - k.by), straight = hyp(k.bx - k.ax, k.by - k.ay);
+    if (miss > GOAL_R) { R.dropMiss++; return; }                 // let go outside the ring: the disc stays there, to be taken again
+    R.done.push({ms: performance.now() - k.t0, straight: Math.round(straight), extra: (k.path / straight - 1) * 100, dev: k.dev, drop: miss, regrab: k.regrab});
+    R.n++; task(R);
+  });
+  function liveTable() {
+    var pr = function (a) { return a && a[0] !== null ? a[0] + ' / ' + a[1] : '—'; }, one = function (v) { return v === undefined || v === null ? '—' : v; };
+    var h = '<tr><th>Режим</th><th>Кадров/с</th><th>До экрана, мс</th><th>Положения</th><th>Длилось, с</th><th>Перетащено</th><th>Время одного, мс</th>' +
+      '<th>Лишний путь, %<br>обычно / худшие 5 %</th><th>Отход от прямой, px<br>обычно / худшие 5 %</th><th>Мимо центра кольца, px<br>обычно / худшие 5 %</th>' +
+      '<th>Захват мимо</th><th>Бросок мимо</th><th>Задержка, мс</th><th>Рывки шага, %</th><th></th></tr>';
+    if (!runs.length) h += '<tr><td class="dim" colspan="15">Заездов пока нет. Результат каждого заезда появится здесь строкой.</td></tr>';
+    runs.forEach(function (r, i) {
+      h += '<tr><td>' + (r.mode || '') + r.name + '</td><td>' + (r.fps || 'монитор') + '</td><td>' + r.delay + '</td><td>' + (r.feed === 'game' ? 'как в игре' : 'мышь') + '</td><td>' + one(r.seconds) + '</td><td>' + one(r.drags) + '</td><td>' + one(r.ms) + '</td><td>' +
+        pr(r.extra) + '</td><td>' + pr(r.dev) + '</td><td>' + pr(r.drop) + '</td><td>' + one(r.grabMiss) + '</td><td>' + one(r.dropMiss) + '</td><td>' + one(r.lag) + '</td><td>' + pr(r.even) +
+        '</td><td><button data-del="' + i + '" title="Заезд не удался: убрать его из таблицы и из результатов">✕ убрать</button></td></tr>';
+    });
+    $('livestat').innerHTML = h;
+  }
+  // A run the user spoiled (looked away, slipped) is his to throw out: the row's button, or Delete for the last row.
+  // Only the rows left in the table are handed over.
+  function runDrop(i) { if (i >= 0 && i < runs.length) { runs.splice(i, 1); runHands.splice(i, 1); liveTable(); if (live && !live.run) liveNow('Заезд убран из таблицы.'); } }
+  $('livestat').addEventListener('click', function (e) { var d = e.target && e.target.getAttribute('data-del'); if (d !== null && d !== undefined) runDrop(+d); });
+
+  // ---- the choices shared by the two live screens ------------------------------------------------------------------------
+  B.candidates.forEach(function (c) {
+    if (c.out || (c.needs && !c.needs())) return;   // rejected modes are not listed; the others keep their own number
+    var l = document.createElement('label'), r = document.createElement('input'), sw = document.createElement('span');
+    r.type = 'radio'; r.name = 'alg'; r.value = c.id; r.checked = c.id === 'newest'; r.setAttribute('data-no', c.no); sw.className = 'sw'; sw.style.background = c.color;
+    l.appendChild(r); l.appendChild(sw); l.appendChild(document.createTextNode(c.no + '. ' + c.name)); if (r.checked) l.className = 'on';
+    $('algs').appendChild(l);
+  });
+  // Ready sets of the three conditions; changing one of the three by hand shows the set it now equals, or "own".
+  var PRESETS = {game60: [60, 17, 'game'], game30: [30, 17, 'game'], game15: [15, 17, 'game'], ideal: [0, 0, 'raw']};
+  function presetSync() {
+    var cur = [+$('lfps').value, +$('ldelay').value, $('lfeed').value], hit = 'own';
+    Object.keys(PRESETS).forEach(function (k) { var p = PRESETS[k]; if (p[0] === cur[0] && p[1] === cur[1] && p[2] === cur[2]) hit = k; });
+    $('lpreset').value = hit;
+  }
+  $('lpreset').addEventListener('change', function () {
+    var p = PRESETS[this.value];
+    if (p) { $('lfps').value = p[0]; $('ldelay').value = p[1]; $('lfeed').value = p[2]; }
+    liveChange();
+  });
+  $('algs').addEventListener('change', liveChange);
+  ['lfps', 'ldelay', 'lfeed'].forEach(function (id) { $(id).addEventListener('change', function () { presetSync(); liveChange(); }); });
+  $('feel').addEventListener('click', function () { liveOn('feel'); this.blur(); });
+  $('meas').addEventListener('click', function () { liveOn('meas'); this.blur(); });
+  $('liveoff').addEventListener('click', liveOff);
+  $('start').addEventListener('click', function () { runToggle(); this.blur(); });
+  $('lref').addEventListener('click', function () { refToggle(); this.blur(); });
+  $('lauto').addEventListener('change', function () { autoSet(); this.blur(); });
+  $('lautov').addEventListener('change', function () { autoSet(); this.blur(); });
+  $('lprev').addEventListener('click', function () { modeStep(-1); this.blur(); });
+  $('lnext').addEventListener('click', function () { modeStep(1); this.blur(); });
+  // The keys of the two screens do not overlap: BY EYE - arrows step the mode, H shows or hides the truth, A hands the mouse to the script and back, Space does
+  // nothing; MEASURED - Space starts and stops a run, Delete drops the last row, arrows do nothing. Esc leaves either.
+  window.addEventListener('keydown', function (e) {
+    if (!live) return;
+    var space = e.key === ' ' || e.code === 'Space', arrow = e.key.indexOf('Arrow') === 0;
+    if (space || arrow) e.preventDefault();
+    if (e.key === 'Escape') { if (live.run) runEnd(false); else liveOff(); }
+    else if (live.kind === 'feel') {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') modeStep(1);
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') modeStep(-1);
+      else if (e.code === 'KeyH' && !e.repeat) refToggle();
+      else if (e.code === 'KeyA' && !e.repeat) autoStep();
+    } else {
+      if (space && !e.repeat) runToggle();
+      else if (e.key === 'Delete' && !live.run) runDrop(runs.length - 1);
+    }
+  });
+
+  // ---- handing the results over -------------------------------------------------------------------------------------------
+  // Everything the bench can say: the measured runs, and the recording under both feeds and three delays.
+  function all() {
+    var out = {made: new Date().toISOString(), live: runs, browser: navigator.userAgent, seconds: frames.length ? Math.round((trace.end - frames[0]) / 1000) : 0, params: B.params, runs: []};
+    ['game', 'raw'].forEach(function (feed) { [0, 17, 33].forEach(function (delay) {
+      var r = B.evaluate(trace, {feed: feed, delay: delay, seed: 1}); delete r.plot;
+      r.rows.forEach(function (row) { delete row.color; delete row.name; });
+      out.runs.push(r);
+    }); });
+    return out;
+  }
+  function slim() { return {raw: {t: raw.t.map(function (v) { return Math.round(v * 100) / 100; }), x: raw.x, y: raw.y, a: raw.a.map(function (v) { return Math.round(v * 100) / 100; })},
+    frames: frames.map(function (v) { return Math.round(v * 100) / 100; }), breaks: breaks.map(function (v) { return Math.round(v * 100) / 100; }), end: Math.round(trace.end * 100) / 100}; }
+
+  $('feed').addEventListener('change', function () { dirty = true; });
+  $('delay').addEventListener('change', function () { dirty = true; });
+  $('reset').addEventListener('click', function () { reset(); });
+  $('tbl').addEventListener('change', function (e) { var id = e.target && e.target.getAttribute('data-id'); if (id) { shown[id] = e.target.checked; draw(last); } });
+  function copyOut(text, then) {
+    function old() {
+      var ta = document.createElement('textarea'), done = false; ta.value = text; document.body.appendChild(ta); ta.select();
+      try { done = document.execCommand('copy'); } catch (e) { /* no clipboard */ }
+      document.body.removeChild(ta); then(done);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { then(true); }, old); else old();
+  }
+  function download(name, obj) {
+    var a = document.createElement('a'), d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; };
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(obj)], {type: 'application/json'}));
+    a.download = name + '-' + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.json';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    return a.download;
+  }
+  // "Закончить": the recording stops, the results go to the clipboard (or, when the browser refuses, into a box to copy
+  // by hand) and the trace into a file in the browser's downloads folder.
+  $('finish').addEventListener('click', function () {
+    full = true;
+    var text = JSON.stringify(all()), file = download('pointer-trace', slim());
+    copyOut(text, function (done) {
+      ended = done ? 'Запись остановлена. Результаты скопированы — вставь их в чат (Ctrl+V). Запись руки сохранена в «Загрузки»: ' + file + '.'
+        : 'Запись остановлена. Скопировать не удалось: выдели текст в поле ниже (Ctrl+A, Ctrl+C) и вставь в чат. Запись руки сохранена в «Загрузки»: ' + file + '.';
+      var box = $('manual'); box.value = text; box.style.display = done ? 'none' : 'block'; if (!done) box.select();
+      dirty = true;
+    });
+  });
+  $('lcopy').addEventListener('click', function () {
+    var btn = this;
+    copyOut(JSON.stringify({made: new Date().toISOString(), live: runs}), function (done) { btn.textContent = done ? 'Скопировано — вставь в чат' : 'Не удалось скопировать'; setTimeout(function () { btn.textContent = 'Скопировать результаты заездов'; }, 2500); });
+    btn.blur();
+  });
+  $('lsave').addEventListener('click', function () {
+    var btn = this, file = download('pointer-live', {made: new Date().toISOString(), rows: runs, hands: runHands});
+    btn.textContent = 'Сохранено в «Загрузки»: ' + file; setTimeout(function () { btn.textContent = 'Сохранить движения руки из заездов в файл'; }, 4000);
+    btn.blur();
+  });
+  window.PointerBenchPage = {trace: function () { return trace; }, all: all, slim: slim, last: function () { return last; }, live: function () { return live; }, auto: function () { return auto; }, runs: function () { return runs; }, hands: function () { return runHands; }};
+}());
+</script>
+</body>
+</html>
