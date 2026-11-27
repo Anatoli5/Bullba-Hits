@@ -2902,9 +2902,12 @@
   renderer.domElement.addEventListener('pointerdown', function (e) {
     if (e.button !== 0 && e.button !== 2) { if (e.button === 1) e.preventDefault(); return; }  // the middle one: not even the browser's autoscroll
     drag = { x: e.clientX, y: e.clientY, b: e.button === 0 && e.shiftKey ? 2 : e.button, moved: 0, t0: performance.now() }; renderer.domElement.setPointerCapture(e.pointerId);
+    // Mouse smoothing (27.11): a numbered choice gets the frame loop's pointer object (web/frame.js); the frame applies it
+    if (dragDirect()) { drag.p = BullbaFrame.pointer(smoothKind()); drag.p.start(e, e.clientX, e.clientY); drag.px = e.clientX; drag.py = e.clientY; drag.pos = { x: e.clientX, y: e.clientY, more: false }; }
   });
   // 23.11 (the user): a single short left click (no drag) on a drawn vehicle follows it - the team row's path (followFromList)
   renderer.domElement.addEventListener('pointerup', function (e) {
+    if (drag && drag.p) dragFrame(null);  // a numbered choice: what its pointer still holds, applied now
     var d = drag; drag = null;
     if (!d || d.b !== 0 || d.moved > 4 || performance.now() - d.t0 > 400 || shotView) return;
     var r = pickVehicle(e.clientX, e.clientY); if (r && follow !== r) followFromList(r);
@@ -2912,9 +2915,30 @@
   renderer.domElement.addEventListener('pointermove', function (e) {
     if (!drag) return;
     var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-    if (drag.b === 0) { camGoal.yaw -= dx * 0.005; camGoal.pitch = Math.max(PITCH_MIN, Math.min(1.55, camGoal.pitch + dy * 0.005)); }
-    else { setFollow(null); var s = Math.max(camGoal.dist, PAN.floor) * 0.0015; move(-dx * s, dy * s); }  // round 5e: the ground follows the cursor; below 12 m the 12 m rate
+    if (drag.p) { drag.p.add(e); return; }  // a numbered choice: stored here, applied by the frame (dragFrame)
+    dragBy(dx, dy, false);
   });
+  // A drag's step of (dx, dy) px: the orbit 0.005 rad a pixel, the pan through move(). `direct` (a numbered Mouse smoothing
+  // choice): the camera takes the step together with its goal, so easeCam has nothing left of it; what other input (the
+  // wheel, the keys, the ground glide) left to ease stays.
+  function dragBy(dx, dy, direct) {
+    if (!dx && !dy) return;
+    if (drag.b === 0) {
+      var p0 = camGoal.pitch; camGoal.yaw -= dx * 0.005; camGoal.pitch = Math.max(PITCH_MIN, Math.min(1.55, p0 + dy * 0.005));
+      if (direct) { cam.yaw -= dx * 0.005; cam.pitch += camGoal.pitch - p0; }
+    } else {
+      setFollow(null); var s = Math.max(camGoal.dist, PAN.floor) * 0.0015, x0 = camGoal.tx, z0 = camGoal.tz;
+      move(-dx * s, dy * s);  // round 5e: the ground follows the cursor; below 12 m the 12 m rate
+      if (direct) { cam.tx += camGoal.tx - x0; cam.tz += camGoal.tz - z0; }
+    }
+  }
+  // Once a frame before the camera eases (frameBody): a numbered choice's pointer at the frame `now` (null: all it holds,
+  // the drag's end) turned into the drag's step.
+  function dragFrame(now) {
+    if (!drag || !drag.p) return;
+    var p = now === null ? drag.p.flush(drag.pos) : drag.p.at(now, drag.pos), dx = p.x - drag.px, dy = p.y - drag.py;
+    drag.px = p.x; drag.py = p.y; dragBy(dx, dy, true);
+  }
   // the drawn vehicle under a screen point: the nearest one a ray hits (its model or its marker), else the one whose centre or
   // marker lies within PICK_PX px of it; null: none. Only vehicles drawn now.
   var pickRay = null, pickNdc = null, pickV = new T.Vector3(), PICK_PX = 20;
@@ -2984,8 +3008,13 @@
     glideTarget(dt);
     easeCam(cam, camGoal, dt, smoothCam());
   }
-  // Settings' "smooth camera" (#sw-smooth-cam, on by default, remembered with the other settings)
-  function smoothCam() { var el = $('sw-smooth-cam'); return !el || el.checked; }
+  // Settings' "mouse smoothing" (#mouse-smoothing, 27.11; it replaced the "smooth camera" checkbox, remembered with the other
+  // settings): 'current' eases every move of the user's camera as before, 'off' none of them (the unchecked checkbox);
+  // a numbered choice drives the drag through the frame loop's pointer object (dragFrame) and eases the rest
+  function smoothKind() { var el = $('mouse-smoothing'); return el ? el.value : 'current'; }
+  function smoothCam() { return smoothKind() !== 'off'; }
+  function dragDirect() { var k = smoothKind(); return k !== 'off' && !!(window.BullbaFrame && BullbaFrame.pointerDirect && BullbaFrame.pointerDirect(k)); }
+  $('mouse-smoothing').onchange = function () { if (window.BullbaFrame) BullbaFrame.smoothing = this.value; };
   function setFollow(r) {
     if (follow === r) return; follow = r;
     followSmooth = false; followKey = undefined; followGlide = null; followSrcShown = undefined;
@@ -3485,6 +3514,21 @@
   function noteInput(e) { if (e && isFinite(e.timeStamp) && e.timeStamp > 0 && inputPending.length < 64) inputPending.push(e.timeStamp); }
   ['pointerdown', 'pointermove', 'wheel'].forEach(function (n) { renderer.domElement.addEventListener(n, function (e) { if (n !== 'pointermove' || e.buttons) noteInput(e); }, { passive: true }); });
   window.addEventListener('keydown', noteInput);
+  // THE POINTER FEED'S GAPS (27.11, Mouse smoothing): the intervals between the pointer samples of a drag (the coalesced
+  // ones, their own time stamps) while it moves - under 100 ms; longer means the hand stood -, how many were 25 ms and
+  // longer and 33 ms and longer, and the longest: whether the game drops samples, told with the input line
+  var feedGaps = { prev: null, n: 0, over25: 0, over33: 0, longest: 0 };
+  function noteFeed(t) {
+    var d = feedGaps.prev === null ? -1 : t - feedGaps.prev; feedGaps.prev = t;
+    if (!(d > 0 && d < 100)) return;
+    feedGaps.n++; if (d >= 25) feedGaps.over25++; if (d >= 33) feedGaps.over33++; if (d > feedGaps.longest) feedGaps.longest = d;
+  }
+  renderer.domElement.addEventListener('pointerdown', function () { feedGaps.prev = null; }, { passive: true });
+  renderer.domElement.addEventListener('pointermove', function (e) {
+    if (!e.buttons) { feedGaps.prev = null; return; }
+    var list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+    if (list && list.length) for (var i = 0; i < list.length; i++) noteFeed(list[i].timeStamp); else noteFeed(e.timeStamp);
+  }, { passive: true });
   function inputApplied(end) {
     inputPending.forEach(function (ts) { var d = end - ts; if (d >= 0 && d < 10000) { inputDelays.push(d); inputNew++; } });
     inputPending.length = 0;
@@ -3493,8 +3537,10 @@
       inputToldAt = end; inputNew = 0;
       var iv = window3s(intervals, end);
       host.send('bullba_hits', { action: 'playbackReport', report: { kind: 'input', battleId: BID, inputP50: +quant(inputDelays, 0.5).toFixed(1),
-        inputP95: +quant(inputDelays, 0.95).toFixed(1), inputs: inputDelays.length, frameP50: +quant(iv, 0.5).toFixed(1), frameP95: +quant(iv, 0.95).toFixed(1), full: fullOn() } })
+        inputP95: +quant(inputDelays, 0.95).toFixed(1), inputs: inputDelays.length, frameP50: +quant(iv, 0.5).toFixed(1), frameP95: +quant(iv, 0.95).toFixed(1), full: fullOn(),
+        gaps: feedGaps.n, gaps25: feedGaps.over25, gaps33: feedGaps.over33, gapLongest: +feedGaps.longest.toFixed(1), smoothing: smoothKind() } })
         .catch(function () {});
+      feedGaps.n = feedGaps.over25 = feedGaps.over33 = feedGaps.longest = 0;
     }
   }
   var busySentAt = 0;
@@ -3511,6 +3557,7 @@
     if (lastFrame) intervals.push([now, gap]);
     lastFrame = now;
     if (playing) { var t0 = t; t += dt * speed; if (shotView) t = shotView.clamp(t0, t); if (t >= tEnd) { t = tEnd; togglePlay(); } }
+    dragFrame(now);
     keyMove(dt);
     if (playing) sendBusy();
     var c0 = performance.now(), cq = null;
@@ -4581,13 +4628,24 @@
   $('reset-settings').onclick = function () { BullbaSettings.impact.reset(); };
   // version 4 (22.11, the user): the sky's default back to off - a remembered sky is dropped once, as for version 3
   // version 5 (23.11, the user): light 0.29 and panel opacity 0.55 by default - their remembered values dropped once
-  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 5,
-    read: function (box) {
-      var v = box && box.values && typeof box.values === 'object' ? box.values : null;
-      if (v && !(box.v >= 4)) { v = Object.assign({}, v); delete v['sw-sky']; }
-      if (v && !(box.v >= 5)) { v = Object.assign({}, v); delete v['rng-light']; delete v['rng-panel-a']; }
-      return v;
-    },
+  // version 6 (27.11, the user): the "smooth camera" checkbox became the "mouse smoothing" select - a remembered unchecked
+  // box is its 'off', a checked one 'current'; and the vehicle brightness defaults to 1.5 - the remembered 1 the old
+  // default wrote (every save writes every control) is dropped once
+  // settingsRead (tests/test_playback_settings.cjs reads it from here to the "end settingsRead" line)
+  function settingsRead(box) {
+    var v = box && box.values && typeof box.values === 'object' ? box.values : null;
+    if (v && !(box.v >= 4)) { v = Object.assign({}, v); delete v['sw-sky']; }
+    if (v && !(box.v >= 5)) { v = Object.assign({}, v); delete v['rng-light']; delete v['rng-panel-a']; }
+    if (v && !(box.v >= 6)) {
+      v = Object.assign({}, v);
+      if (typeof v['sw-smooth-cam'] === 'boolean' && !Object.prototype.hasOwnProperty.call(v, 'mouse-smoothing')) v['mouse-smoothing'] = v['sw-smooth-cam'] ? 'current' : 'off';
+      delete v['sw-smooth-cam']; delete v['rng-vbright'];
+    }
+    return v;
+  }
+  // end settingsRead
+  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 6,
+    read: settingsRead,
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
     controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-sky, #sw-flash, #speed-value, #sv-aim-circle')) });
   // Z12: the panel opacity holds from the first paint, the battle list page with no battle too (restore comes after the map)

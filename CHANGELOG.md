@@ -5,6 +5,8 @@ All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2
 ## Unreleased
 
 - **Hit archive:** Bullba Hits now keeps a compact archive of every hit that can show where a vehicle's internal modules sit - penetrations, HE hits that did not penetrate, and every hit with a damaged module, injured crew, a fire or an ammo-rack effect - with the module and crew it damaged where the game reported them. It is kept for good in `archive\` beside your recorded battles (about 32 bytes a hit, outside the replay limit). After the update, your battles already recorded are added once in the background, oldest first.
+- **Mouse smoothing (experimental):** a new setting in Hits and in Replays chooses how the camera follows the mouse while you drag the scene: Current (as before), Off, or one of five numbered trial modes that trade delay against steadiness. In Replays it replaces the "smooth camera" checkbox; your choice there is kept (on is Current, off is Off).
+- Replays: the vehicle brightness is 1.5 by default; a brightness left at the old default 1 takes the new one once.
 
 ## 1.35 (2026-11-24)
 

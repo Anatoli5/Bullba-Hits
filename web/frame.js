@@ -152,5 +152,119 @@
     out.more = false; return out;
   };
   F.Track = Track;
+
+  // ---- the drag's smoothing choices (27.11, Settings "Mouse smoothing") -------------------------------------------
+  // The owner kept five modes of the pointer bench (tests/page/pointer_bench.js, outputs/pointer-bench-modes-2026-11-26.md)
+  // by eye and compares them in the game. They live here, next to Track, behind Track's interface (start, add, push,
+  // at(T, out) with out.more, flush); BullbaFrame.pointer(kind) makes one, and the bench takes 32-35 from here.
+  //   'current' and '3': Track (the viewer itself decides whether it eases the camera on top: only 'current' does);
+  //   'off':  the newest sample as it is;
+  //   '32' / '34': Resample(12 / 5, 70, 100) - the position 12 / 5 ms before the frame, a gap in the feed carried on along
+  //               the line through the two newest samples for up to 70 ms, the hand standing only after 100 ms without one;
+  //   '33' / '35': the same in Spread(.., 40): the jump a late sample makes is spread over the frames that follow (40 ms).
+  // `smoothing`: the choice in force, written by the page's setting and read by the viewers and the host's log line.
+  var KEEP = 24, STALE = 40, SPREAD_CUT = 0.5, RS_AHEAD = 8;
+  var asMoving = false;   // set by Spread while it asks where its inner mode stood before a new sample (that sample proves the hand had not stopped)
+  function hyp(x, y) { return Math.sqrt(x * x + y * y); }
+  function keep(c, t, x, y) { c.n = (c.n || 0) + 1; c.lt = t; c.lx = x; c.ly = y; }
+  function stale(c, T, out) { if (c.n && (asMoving || T - c.lt <= (c.stale || STALE))) return false; out.x = c.lx; out.y = c.ly; return true; }
+  // The parts every mode shares with Track: a gesture's start, an event's samples (Track.add), a time never going back.
+  function feed(P) {
+    P.start = function (e, x, y) { this.reset(); this.push(stamp(e), x, y); };
+    P.add = Track.prototype.add;
+  }
+  // As it comes: the newest sample.
+  function Newest() { this.reset(); }
+  Newest.prototype.reset = function () { this.n = 0; };
+  Newest.prototype.push = function (t, x, y) { if (this.n && t < this.lt) t = this.lt; keep(this, t, x, y); };
+  Newest.prototype.at = function (T, out) { out = out || {x: 0, y: 0, more: false}; if (this.n) { out.x = this.lx; out.y = this.ly; } out.more = false; return out; };
+  Newest.prototype.flush = function (out) { return this.at(0, out); };
+  feed(Newest.prototype);
+  // The position `back` ms before the frame: between two real samples when the newest one is late enough, else carried
+  // past the newest by the line through the two newest (at least 4 ms apart), at most `ahead` ms; the hand counts as
+  // standing only after `stale` ms without a sample (then: the newest sample). The bench's Resample, unchanged.
+  function Resample(back, ahead, staleMs) { this.back = back; this.ahead = ahead || RS_AHEAD; this.stale = staleMs || 0; this.reset(); }
+  Resample.prototype.reset = function () { this.n = 0; this.bt = []; this.bx = []; this.by = []; };
+  Resample.prototype.push = function (t, x, y) {
+    if (this.n && t < this.lt) t = this.lt;
+    keep(this, t, x, y); this.bt.push(t); this.bx.push(x); this.by.push(y);
+    if (this.bt.length > KEEP) { this.bt.shift(); this.bx.shift(); this.by.shift(); }
+  };
+  Resample.prototype.at = function (T, out) {
+    out = out || {x: 0, y: 0, more: false};
+    if (!this.n) { out.more = false; return out; }
+    out.more = true;
+    if (stale(this, T, out)) { out.more = false; return out; }
+    var S = T - this.back, n = this.bt.length, j = n - 1, lim = this.stale || STALE;
+    out.x = this.lx; out.y = this.ly;
+    if (S >= this.lt) {
+      j = n - 2; while (j >= 0 && this.lt - this.bt[j] < 4) j--;
+      if (j < 0 || this.lt - this.bt[j] > lim) return out;
+      var dt = this.lt - this.bt[j], h = Math.min(S - this.lt, this.ahead);
+      out.x += (this.lx - this.bx[j]) / dt * h; out.y += (this.ly - this.by[j]) / dt * h; return out;
+    }
+    while (j > 0 && this.bt[j - 1] > S) j--;
+    if (j === 0) { out.x = this.bx[0]; out.y = this.by[0]; return out; }
+    var a = j - 1, sp = this.bt[j] - this.bt[a], f = sp > 0 && sp <= lim ? Math.max(0, (S - this.bt[a]) / sp) : 1;
+    out.x = this.bx[a] + (this.bx[j] - this.bx[a]) * f; out.y = this.by[a] + (this.by[j] - this.by[a]) * f; return out;
+  };
+  // The end of a gesture: the newest sample, and the mode at rest until the next one.
+  Resample.prototype.flush = function (out) {
+    out = out || {x: 0, y: 0, more: false};
+    if (this.n) { out.x = this.lx; out.y = this.ly; this.lt = -Infinity; }
+    out.more = false; return out;
+  };
+  feed(Resample.prototype);
+  // A miss spread over the path that follows: when new samples move the inner mode's answer for this frame from where it
+  // stood without them, that jump is kept as an offset (the drawn point does not jump) and fades with the time constant
+  // `tau`; the same when the inner mode finds the hand standing. An offset under half a pixel (a position's own rounding)
+  // is dropped, one over 300 px taken at once. The bench's Spread without its `vol` variant (no kept mode uses it).
+  function Spread(inner, tau) { this.inner = inner; this.tau = tau; this.reset(); }
+  Spread.prototype.reset = function () { this.inner.reset(); this.q = []; this.ex = this.ey = 0; this.ft = null; this.has = false; this.was = false; this.px = this.py = 0; };
+  Spread.prototype.push = function (t, x, y) { this.q.push(t, x, y); };
+  Spread.prototype.at = function (T, out) {
+    out = out || {x: 0, y: 0, more: false};
+    var q = this.q, fresh = q.length > 0, bx = 0, by = 0, i;
+    if (fresh && this.has) { asMoving = true; try { this.inner.at(T, out); } finally { asMoving = false; } bx = out.x; by = out.y; }
+    for (i = 0; i < q.length; i += 3) this.inner.push(q[i], q[i + 1], q[i + 2]);
+    q.length = 0;
+    this.inner.at(T, out);
+    if (!this.inner.n) return out;
+    var standing = T - this.inner.lt > STALE;
+    if (fresh && this.has) { this.ex += bx - out.x; this.ey += by - out.y; }
+    else if (standing && !this.was && this.ft !== null) { this.ex += this.px - out.x; this.ey += this.py - out.y; }
+    // the fading takes its share of the miss in this very frame too (a miss begins to close at once)
+    if (this.ft !== null) { var k = Math.exp(-(T - this.ft) / this.tau); this.ex *= k; this.ey *= k; }
+    var el = hyp(this.ex, this.ey);
+    if (el > 300 || el < SPREAD_CUT) this.ex = this.ey = 0;
+    if (fresh) this.has = true;
+    this.was = standing; this.px = out.x; this.py = out.y; this.ft = T;
+    out.x += this.ex; out.y += this.ey; out.more = out.more || this.ex !== 0 || this.ey !== 0;
+    return out;
+  };
+  Spread.prototype.flush = function (out) {
+    var q = this.q;
+    for (var i = 0; i < q.length; i += 3) this.inner.push(q[i], q[i + 1], q[i + 2]);
+    q.length = 0; this.ex = this.ey = 0; this.ft = null; this.has = false; this.was = false;
+    return this.inner.flush(out);
+  };
+  feed(Spread.prototype);
+  var KINDS = ['current', 'off', '3', '32', '33', '34', '35'];
+  F.pointerKinds = KINDS.slice();
+  F.smoothing = 'current';
+  // One pointer object of the given kind (an unknown kind: 'current').
+  F.pointer = function (kind) {
+    switch (String(kind)) {
+      case 'off': return new Newest();
+      case '32': return new Resample(12, 70, 100);
+      case '33': return new Spread(new Resample(12, 70, 100), 40);
+      case '34': return new Resample(5, 70, 100);
+      case '35': return new Spread(new Resample(5, 70, 100), 40);
+      default: return new Track();
+    }
+  };
+  // Whether a kind drives the drag straight (no easing of the drag on top of the pointer): every kind but 'current'.
+  F.pointerDirect = function (kind) { return KINDS.indexOf(String(kind)) > 0; };
+  F.Resample = Resample; F.Spread = Spread; F.Newest = Newest;
   root.BullbaFrame = F;
 }(typeof window !== 'undefined' ? window : this));

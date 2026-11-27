@@ -405,11 +405,14 @@
   };
   // The drag's input: its kind (pan, turret and gun, or orbit), its track from the press and the position applied so far.
   // The lag the last drag's track learnt is carried over, so a drag is even from its first frame (BullbaFrame.Track).
+  // Settings "Mouse smoothing" (27.11): the pointer object comes from BullbaFrame.pointer for the choice in force
+  // (BullbaFrame.smoothing); with any choice but 'current' the drag's orbit is applied to the camera at the frame, with
+  // no easing on top (`direct`). Only a Track learns a lag to carry over.
   Viewer.dragLag=0;
   Viewer.dragInput=function(drag){
-    var track=new window.BullbaFrame.Track();track.lag=Viewer.dragLag||0;
+    var F=window.BullbaFrame,kind=F.smoothing,track=F.pointer?F.pointer(kind):new F.Track();if(track instanceof F.Track)track.lag=Viewer.dragLag||0;
     track.start({timeStamp:drag.at},drag.x,drag.y);
-    return {track:track,x:drag.x,y:drag.y,pos:{x:drag.x,y:drag.y,more:false},pan:!!drag.pan,part:drag.part,locks:drag.locks||null};
+    return {track:track,x:drag.x,y:drag.y,pos:{x:drag.x,y:drag.y,more:false},pan:!!drag.pan,part:drag.part,locks:drag.locks||null,direct:!!(F.pointerDirect&&F.pointerDirect(kind))};
   };
   // What the drag's track gives at the frame `time` (or all of it, `flush`) turned into the camera or the pose - the same
   // arithmetic the pointer events did one by one until 28.09: the orbit 0.004 rad a pixel, the pan through the camera step's
@@ -425,14 +428,16 @@
         var tx=d.locks&&d.locks.turret?0:dx,ty=d.locks&&d.locks.gun?0:dy;
         if(this.loadedData&&(tx||ty)){var turned=tx?this.turretTo(this.turretAngle-tx*.5):null,gun=ty?this.gunTo(this.gunAngle+ty*.16):null;this.poseMoved(!!tx,!!ty);this.markPose();if(turned){if(this.onTurret)this.onTurret(turned);}else if(this.onGun)this.onGun(gun);}
       }
-      else{this.targetYaw-=dx*ORBIT_PER_PX;this.targetPitch=Math.max(-1.35,Math.min(1.35,this.targetPitch+dy*ORBIT_PER_PX));}
+      else{var tp=this.targetPitch;this.targetYaw-=dx*ORBIT_PER_PX;this.targetPitch=Math.max(-1.35,Math.min(1.35,tp+dy*ORBIT_PER_PX));
+        /* a direct choice: the camera takes the drag's step itself; what other input left to ease stays */
+        if(d.direct){this.yaw-=dx*ORBIT_PER_PX;this.pitch+=this.targetPitch-tp;}}
     }
     return !!p.more;
   };
   // The drag ends: what its track still holds is applied now (the pose is committed right after); the camera eases the rest.
   Viewer.prototype.endDrag=function(){
     var d=this.dragInput;if(!d)return;
-    this.dragStep(null,true);Viewer.dragLag=d.track.lag;this.dragInput=null;
+    this.dragStep(null,true);if(d.track instanceof window.BullbaFrame.Track)Viewer.dragLag=d.track.lag;this.dragInput=null;
     if(d.pan||!(d.part===2||d.part===3))this.startOrbit();
   };
   // THE ZOOM HAS ONE OWNER (audit VIEW-02, 24.09). With Auto frame off it is camera.zoom itself. With it on, the stored

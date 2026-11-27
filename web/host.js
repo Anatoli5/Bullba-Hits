@@ -272,6 +272,10 @@
   function r1(x){return Math.round(x*10)/10;}
   function r2(x){return Math.round(x*100)/100;}
   function sorted(a){return a.slice().sort(function(x,y){return x-y;});}
+  // The intervals between pointer samples (under 100 ms: the pointer moving, sorted): how many were 25 ms and longer, 33 ms
+  // and longer, of how many, and the longest - the feed's dropped samples (pure: tests/test_feed_gaps.cjs). null: none.
+  function feedGaps(cad){if(!cad.length)return null;var o25=0,o33=0;for(var i=0;i<cad.length;i++){if(cad[i]>=25)o25++;if(cad[i]>=33)o33++;}return {n:cad.length,over25:o25,over33:o33,longest:r1(cad[cad.length-1])};}
+  host.feedGaps=feedGaps;
   // How evenly a run of per-frame steps moves: for a frame between two moving ones, |step - mean of the neighbours| / that mean.
   function evenness(steps){
     var j=[],repeats=0,eps=1e-6;
@@ -295,7 +299,10 @@
       var text=k+' '+d.seconds+' s: '+d.fps+' frames/s, p95 '+d.p95+' ms, p99 '+d.p99+' ms, longest '+d.longest+' ms, '+d.slow+' over 25 ms';
       if(L.ev.length&&L.co.length){var ev=sorted(L.ev),co=sorted(L.co),cad=sorted(L.cad),age=sorted(L.age);
         d.input={perFrame:[ev[0],q(ev,50),ev[ev.length-1]],coalesced:[q(co,50),co[co.length-1]],cadence:cad.length?[r1(q(cad,50)),r1(q(cad,95))]:null,age:age.length?[r1(q(age,50)),r1(q(age,95))]:null};
-        text+='; input '+d.input.perFrame.join('/')+' per frame, '+d.input.coalesced[0]+' coalesced (max '+d.input.coalesced[1]+')'+(d.input.cadence?' every '+d.input.cadence[0]+' ms (p95 '+d.input.cadence[1]+')':'')+(d.input.age?', age '+d.input.age[0]+' ms (p95 '+d.input.age[1]+')':'');}
+        text+='; input '+d.input.perFrame.join('/')+' per frame, '+d.input.coalesced[0]+' coalesced (max '+d.input.coalesced[1]+')'+(d.input.cadence?' every '+d.input.cadence[0]+' ms (p95 '+d.input.cadence[1]+')':'')+(d.input.age?', age '+d.input.age[0]+' ms (p95 '+d.input.age[1]+')':'');
+        // 27.11 (Mouse smoothing): how often the feed skipped samples while the pointer moved, and the drag's mode in force
+        var g=feedGaps(cad);if(g){d.input.gaps=g;text+=', gaps 25+/33+ ms: '+g.over25+'/'+g.over33+' of '+g.n+', longest '+g.longest;}
+        if(k==='orbit'){d.input.smoothing=FL.smoothing||'current';text+=', smoothing '+d.input.smoothing;}}
       var cam=evenness(L.cam);if(cam.n||cam.repeats){d.camera=cam;text+='; camera step off '+cam.p50+' (p95 '+cam.p95+'), '+cam.repeats+' repeated';}
       var ring=evenness(L.ring);if(ring.n||ring.repeats){d.ring=ring;d.ring.radius=r1(L.rad*100);text+='; ring step off '+ring.p50+' (p95 '+ring.p95+'), '+ring.repeats+' repeated, radius step max '+d.ring.radius+' %';}
       if(L.slow.length){L.slow.sort(function(x,y){return y.dt-x.dt;});d.slowWhy=L.slow.slice(0,3).map(attribute);text+='; slow: '+d.slowWhy.join(', ');}

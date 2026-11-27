@@ -8572,6 +8572,8 @@
   if(viewer)viewer.onPin=function(){paintShotSource();shotStats();};
   $('auto-frame').onchange=function(){if(viewer)viewer.setAutoFrame(this.checked);};
   $('zoom-lock').onchange=function(){if(viewer)viewer.zoomLock=this.checked;};
+  // Mouse smoothing (27.11): the drag's pointer mode, kept by the frame loop (web/frame.js) and read by the next drag.
+  $('mouse-smoothing').onchange=function(){if(window.BullbaFrame)BullbaFrame.smoothing=this.value;};
   $('track-opacity').oninput=function(){if(viewer)viewer.setTrackOpacity(Number(this.value)/100);$('track-opacity-value').textContent=this.value+' %';};
   BullbaSettings.impact.bind($('impact-color'),function(v){
     if(viewer){viewer.setImpactOpacity(v.opacity/100);viewer.setImpactColor(v.color);}});

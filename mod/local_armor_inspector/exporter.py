@@ -5252,11 +5252,21 @@ class Exporter(object):
             return float(value) if isinstance(value, numbers.Number) and not isinstance(value, bool) else float('nan')
         if payload.get('kind') == 'input':
             # 23.11 (BACKLOG B7): the viewer's input delay - from an input event's time stamp to the frame that applied it -
-            # so a page-side delay can be told from the game's own display delay
+            # so a page-side delay can be told from the game's own display delay. 27.11 (Mouse smoothing): and the intervals
+            # between the drag's pointer samples while it moved - how many were 25 ms and longer, 33 ms and longer, of how
+            # many, the longest - with the smoothing choice in force: whether the game drops pointer samples
+            def count(key):
+                value = seconds(key)
+                return int(value) if value == value else 0
+            feed = ''
+            if seconds('gaps') == seconds('gaps'):
+                feed = '; pointer gaps 25+/33+ ms: %d/%d of %d, longest %.1f ms; smoothing %s' % (
+                    count('gaps25'), count('gaps33'), count('gaps'), seconds('gapLongest'),
+                    re.sub(r'[^0-9a-z]', '', str(payload.get('smoothing') or ''))[:12] or '?')
             LOG.info('Playback page input delay on %s: p50 %.1f ms, p95 %.1f ms over %d inputs; frame interval p50 %.1f ms, '
-                     'p95 %.1f ms; %s', str(payload.get('battleId') or '?')[:100], seconds('inputP50'), seconds('inputP95'),
-                     int(seconds('inputs')) if seconds('inputs') == seconds('inputs') else 0, seconds('frameP50'),
-                     seconds('frameP95'), 'full screen' if payload.get('full') is True else 'window')
+                     'p95 %.1f ms; %s%s', str(payload.get('battleId') or '?')[:100], seconds('inputP50'), seconds('inputP95'),
+                     count('inputs'), seconds('frameP50'), seconds('frameP95'),
+                     'full screen' if payload.get('full') is True else 'window', feed)
             return 'none'
         arena = str(payload.get('map') or '')
         raw = 'none'
