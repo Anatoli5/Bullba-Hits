@@ -8165,9 +8165,10 @@
   }
   // The pressed row of the list, without building the list again (audit APP1-08: opening a battle built it twice).
   function markHits(){var rows=$('hits').children||[];for(var i=0;i<rows.length;i++){var id=rows[i].getAttribute&&(rows[i].getAttribute('data-hit')||rows[i].getAttribute('data-event'));if(id!==null&&id!==undefined)rows[i].setAttribute('aria-pressed',String(id===String(selected)&&!poseDetached));}placeReplayLink();}
-  // THE SELECTED HIT IN THE 3D REPLAY VIEWER (21.11, BACKLOG 118): the pressed row carries the rows' link to the other page
-  // (hit-rows.js openLink - the widget the viewer's shot rows carry back here), opening the viewer on this hit's shot view;
-  // the whole-battle menu link stays independent. replayShot: the command's fields of a hit - its gameTime
+  // THE SELECTED HIT IN THE 3D REPLAY VIEWER (21.11, BACKLOG 118): the rows' link to the other page (hit-rows.js openLink -
+  // the widget the viewer's shot view carries back here), opening the viewer on this hit's shot view; the whole-battle menu
+  // link stays independent. 27.11 (the owner): the link stands in the heading's line beside the battle tile (rows.css .view-jump),
+  // not inside the pressed row, shown while a hit is selected. replayShot: the command's fields of a hit - its gameTime
   // (the viewer finds its shot by it, the attacker and the target: playback.js openShotParam), the vehicle in focus - or null.
   function replayShot(h){
     if(!current||!h||h.synthetic||h.damageEvent||!Number.isFinite(h.gameTime)||h.attackerId==null||h.targetId==null)return null;
@@ -8184,17 +8185,15 @@
     return replayShot((current.hits||[]).filter(function(h){return h.id===selected;})[0]);
   }
   function placeReplayLink(){
-    var box=$('hits');[].forEach.call(box.querySelectorAll('.hit>.sp-open'),function(e){e.remove();});
+    var old=$('hits-replay-link');if(old)old.remove();
     if(!current)return;
-    var id=current.id;
+    var id=current.id,line=$('battle-pick').parentNode.parentNode;
     (current.hits||[]).forEach(function(h){
       if(h.id!==selected||poseDetached)return;
       var route=replayShot(h);if(!route)return;
-      var row=[].find.call(box.querySelectorAll('[data-hit]'),function(n){return n.getAttribute('data-hit')===String(h.id);});
-      if(!row)return;
       var link=Rows.openLink('Open shot in Bullba Replays','Bullba Replays\nPlays this recorded shot episode from release to contact.\n• An ambiguous or missing shot is not replaced by a neighbouring shot',
-        function(){openPlayback(id,route);},'span','web/replays-icon.png');
-      link.id='hits-replay-link';row.appendChild(link);
+        function(){openPlayback(id,route);},'button','web/replays-icon.png');
+      link.id='hits-replay-link';link.classList.add('view-jump');line.appendChild(link);
     });
   }
   // ===================== THE TWO SCENES OF A HIT (11.11) =====================

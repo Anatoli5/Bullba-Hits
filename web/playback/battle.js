@@ -10,7 +10,9 @@
    effects(collector, battle, defs, info, docs) -> adds hits, marks, muzzles to the battle. */
 (function () {
   'use strict';
-  var FORMAT = 9;                 // 9, 23.11 (outputs/follow-wrecks-2026-11-23.md): a create packet's place as a position
+  var FORMAT = 10;                // 10, 27.11: the tracers' effectsIndex (shotFields 17) and the hits' effectsIndex and
+                                  // shellVelocity (hitEventFields 5, 6) - the table of shots and hits (shot-context.js pairShots)
+                                  // 9, 23.11 (outputs/follow-wrecks-2026-11-23.md): a create packet's place as a position
                                   // sample, a wreck's re-creation no new life, the arena list's minimap places and isAlive
                                   // 8, 22.11 (NOTEBOOK Y19): a ricochet's tracer apart from its shot's (the same shotID)
                                   // 7: stable recorded tracer ID for cross-window shot links
@@ -183,7 +185,7 @@
       if (a.isRicochet && this.tracers.has(key)) { do { key = a.shotID + 'r' + (++n); } while (this.tracers.has(key)); }
       var chain = this.live.get(a.shotID); if (!chain || !a.isRicochet) this.live.set(a.shotID, chain = []); chain.push(key);
       this.tracers.set(key, [t, a.shooterID, a.refStartPoint.slice(), a.velocity.slice(), a.gravity, a.isRicochet || 0,
-        a.shellTypeIdx === undefined ? -1 : a.shellTypeIdx, +(a.shellCaliber || 0)]);
+        a.shellTypeIdx === undefined ? -1 : a.shellTypeIdx, +(a.shellCaliber || 0), a.effectsIndex === undefined ? null : a.effectsIndex]);
     } else if (k === 'method' && (ev.name === 'explodeProjectile' || ev.name === 'stopTracer')) {
       a = ev.args;
       // the first tracer of this shotID's chain (the shot, then its ricochets) still without an end takes it
@@ -192,7 +194,8 @@
     } else if (k === 'method' && ent === 'Vehicle' && ev.name === 'showDamageFromShot') {
       a = ev.args;
       var points = (a.hitPoints || []).map(function (q) { return [BigInt(q.segment), +(q.caliber || 0), Math.trunc(num(q.networkID || 0)), q.shellType === undefined ? -1 : q.shellType]; });
-      this.hits.push([t, ev.id, a.attackerID === undefined ? null : a.attackerID, points, a.damage]);
+      this.hits.push([t, ev.id, a.attackerID === undefined ? null : a.attackerID, points, a.damage,
+        a.effectsIndex === undefined ? null : a.effectsIndex, Number.isFinite(a.shellVelocity) ? a.shellVelocity : null]);
     } else if (k === 'method' && ent === 'Vehicle' && ev.name === 'showShooting') {
       a = ev.args;
       this.shooting.push([t, ev.id, a.burstCount, a.shellType]);
@@ -521,20 +524,21 @@
     c.tracers.forEach(function (tr, sid) {
       var e = c.ends.get(sid);
       if (e === undefined) return;
-      shots.push([r3n(tr[0]), tr[1], tr[5]].concat(r3(tr[2]), r3(tr[3]), [Math.round(tr[4] * 1e4) / 1e4, r3n(e[0])], r3(e[1]), [tr[6], tr[7],String(sid)]));
+      shots.push([r3n(tr[0]), tr[1], tr[5]].concat(r3(tr[2]), r3(tr[3]), [Math.round(tr[4] * 1e4) / 1e4, r3n(e[0])], r3(e[1]), [tr[6], tr[7],String(sid), tr[8]]));
     });
     shots.sort(cmpArr);
     // every showDamageFromShot as the server sent it (19.11, the shots panel): the placed points of 'hits' (effects) leave
     // out a hit whose point the page cannot place; this list keeps each hit - its time, target, attacker (-1: none named),
     // damage and the effect, calibre and shell kind index (shellType of the point's params, -1 unknown) of every point
     var hitEvents = c.hits.slice().sort(function (a, b) { return a[0] - b[0]; }).map(function (h) {
-      return [r3n(h[0]), h[1], h[2] === null ? -1 : h[2], Math.trunc(num(h[4] || 0)), h[3].map(function (p) { return [Number(p[0] & 255n), Math.round(p[1] * 10) / 10, p[3]]; })];
+      return [r3n(h[0]), h[1], h[2] === null ? -1 : h[2], Math.trunc(num(h[4] || 0)), h[3].map(function (p) { return [Number(p[0] & 255n), Math.round(p[1] * 10) / 10, p[3]]; }),
+        h[5], h[6] === null ? null : Math.round(h[6] * 1000) / 1000];
     });
     var meta = { map: rec.map, gameplay: rec.gameplay, mapTitle: rec.mapTitle, dateTime: dateTime(rec.startedAt),
       periods: c.periods, end: tmax, own: own, serverStart: c.serverStart, delayOwn: DELAY_OWN, delayOther: DELAY_OTHER, id: info.id };
     return { collector: c, battle: { format: FORMAT, id: info.id, meta: meta, vehicles: vlist, shots: shots,
-      shotFields: ['t', 'shooter', 'ricochet', 'sx', 'sy', 'sz', 'vx', 'vy', 'vz', 'gravity', 'tEnd', 'ex', 'ey', 'ez', 'shellTypeIdx', 'caliber','shotId'],
-      hitEvents: hitEvents, hitEventFields: ['t', 'target', 'attacker', 'damage', 'points'], hitPointFields: ['effect', 'caliber', 'shellType'],
+      shotFields: ['t', 'shooter', 'ricochet', 'sx', 'sy', 'sz', 'vx', 'vy', 'vz', 'gravity', 'tEnd', 'ex', 'ey', 'ez', 'shellTypeIdx', 'caliber','shotId', 'effectsIndex'],
+      hitEvents: hitEvents, hitEventFields: ['t', 'target', 'attacker', 'damage', 'points', 'effectsIndex', 'shellVelocity'], hitPointFields: ['effect', 'caliber', 'shellType'],
       destroyed: c.destroyed, destroyedFields: ['t', 'initial', 'chunk', 'kind', 'tuple'],
       scenario: c.scenario, scenarioFields: ['t', 'initial', 'name', 'what'],
       nc: c.camera.length, camera: floats(c.camera, 9), cameraFields: ['t', 'qx', 'qy', 'qz', 'qw', 'ox', 'oy', 'oz', 'fov'],

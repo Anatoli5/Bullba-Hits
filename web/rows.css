@@ -99,7 +99,8 @@
 .tlist .veh.dead .veh-tile[data-side=ally]{border-left-color:rgba(104,215,190,.35)}
 .tlist .veh.dead .veh-tile[data-side=enemy]{border-left-color:rgba(251,133,128,.35)}/* A row's link to the other page (hit-rows.js openLink; moved from playback/shots-panel.css 21.11, BACKLOG 118): an arrow out
    of a box over the page's name on one 16 px line at 11 px - beside the viewer's shot rows (20.11: the row is two team lines
-   high; the panel is 300 px wide for it and for the vehicle names), inside Hits' selected hit row at its right end */
+   high; the panel is 300 px wide for it and for the vehicle names), inside Hits' selected hit row at its right end (until
+   27.11; both now stand on the screen: .view-jump below) */
 .sp-open{flex:0 0 54px;width:54px;margin-bottom:2px;min-height:0;padding:1px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
   font-size:11px;line-height:16px;white-space:nowrap;text-align:center;background:#172330;border:1px solid #35475a;border-radius:3px;color:var(--gold);cursor:pointer}
 .sp-open:hover{background:#263749}
@@ -112,8 +113,22 @@
 .sp-open.mod-link{flex:0 0 auto;width:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:transparent}
 .sp-open.mod-link:hover{background:transparent}
 .sp-open-icon.mod-icon{display:block;width:20px;height:20px;mix-blend-mode:lighten}
-.hit>.sp-open{margin:0 0 0 auto;align-self:stretch;box-sizing:border-box}
-.hit>.sp-open.mod-link{margin-left:auto;align-self:center}
+/* 27.11 (the owner): the link between the two viewers stands on the screen, not on a shot's tile - in Hits' heading line
+   beside the battle tile while a hit is selected, in the replay viewer's shot view beside its title while a shot is open
+   (.view-jump on both). A button in the page's own language, standing apart from its neighbours (a gap wider than the
+   line's: 12 px more beside the battle tile, 10 px more before the shot view's title): the icon (24 px) on its own dark square (no lighten
+   blend: the backing shows), framed 1 px in the page's accent, as tall as the line's controls (align-self:stretch) and
+   with their corner radius (Hits' battle tile 6 px, the shot view bar's buttons 4 px); the padding wears the square's
+   colour after the glyph's brightening (brightness 1.25: rgb(17,26,36) -> about rgb(21,33,45)), so button and square
+   read as one; a lighter frame on hover. */
+.sp-open.mod-link.view-jump{flex:0 0 auto;align-self:stretch;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+  padding:0 5px;border:1px solid var(--gold,#eac36e);border-radius:6px;background:#152129;cursor:pointer}
+.heading-line .sp-open.mod-link.view-jump{margin-left:12px}
+.sv-top .sp-open.mod-link.view-jump{border-radius:4px;padding:0 4px;margin-right:10px}
+.sp-open.mod-link.view-jump:hover{border-color:#f7dea0;background:#152129}
+.sp-open.mod-link.view-jump:focus-visible{outline:2px solid var(--gold,#eac36e);outline-offset:2px}
+.view-jump .sp-open-icon.mod-icon{width:24px;height:24px;mix-blend-mode:normal;filter:brightness(1.25)}
+.sv-top .view-jump .sp-open-icon.mod-icon{width:20px;height:20px}
 /* The special-mode mark (22.11, BACKLOG 129): its one style, for BullbaRows.modeMark wherever a battle is listed or headed;
    yellow, to be seen. A native <option> (BullbaRows.modeOption) holds text only, so the whole option is coloured. host.js's own list draws modeMark from the option's data-special. */
 .mode-mark{color:#f2c94c}

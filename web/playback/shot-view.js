@@ -530,6 +530,17 @@
       '• Click again: towards the target\n• From the free camera: back onto the shot’s line first\n• The aim circles and the sight are not drawn while looking back';
     back.onclick = function () { lookBack(); };
     shown(stubWarn, false); shown(shellWarn, false); shown(reconWarn, false);
+    // 27.11 (the owner): the open shot's link to Bullba Hits stands before the title (until then on each shots panel row):
+    // hit-rows.js openLink, the widget Hits' heading carries back here (rows.css .view-jump); jumpLink places it on open
+    var jump = null;
+    function jumpLink(row) {
+      if (jump) { jump.remove(); jump = null; }
+      var open = o.hits && root.BullbaRows ? o.hits(row) : null;
+      if (!open) return;
+      jump = root.BullbaRows.openLink('Bullba Hits', 'Open in Bullba Hits\nOpens this shot in the Bullba Hits window: the target’s armour from the shooter’s point of view.\n' +
+        '• Shown for a shot with a hit whose shooter the replay names, in a battle Bullba Hits recorded\n• This window closes once Bullba Hits stands', open, null, 'menu-icon.png');
+      jump.classList.add('view-jump'); top.insertBefore(jump, title);
+    }
     top.appendChild(title); top.appendChild(reconWarn); top.appendChild(stubWarn); top.appendChild(shells); top.appendChild(shellWarn);
     // U3: the option of the aim circle at the cursor (the page's control, remembered with its settings), in the bar
     var aimLabel = o.aimToggle ? o.aimToggle.closest('label') || o.aimToggle : null;
@@ -1098,6 +1109,7 @@
       S.lookLine = false;
       S.stopAt = S.arrivedAt = null; S.glided = false; S.lineEngine = null; S.lineJob = null; S.lineFig = null;
       pose.fov = S.saved ? S.saved.fov : o.camera.fov;
+      jumpLink(row);
       title.textContent = 'Shot view · ' + o.name(row.shooter,row.t) + ' → ' + (S.target == null ? 'no hit in the replay' : o.name(S.target,S.hitT||row.t)) + ' · ' + o.clock(row.t);
       say(S.view.words.charAt(0).toUpperCase() + S.view.words.slice(1)); bar.hidden = false; shown(unpin, false); syncTop(); paintShells();
       placeholder(cellA, 'Hit line', 'preparing…', HIT_TIP); fillCircle(cellA, null); placeholder(cellB, 'Pinned point', 'preparing…', PIN_TIP); fillCircle(cellB, null);

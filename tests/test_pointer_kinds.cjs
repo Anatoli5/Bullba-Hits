@@ -1,11 +1,10 @@
-// Settings "Mouse smoothing" (27.11): the drag's pointer modes of web/frame.js (BullbaFrame.pointer(kind)) on a synthetic
-// feed - samples every 16 ms of a steady straight move, frames every 16.667 ms. Checked per kind:
-// - a steady move gives frame steps equal within a small tolerance, and the expected delay (32/33 about 12 ms, 34/35
-//   about 5 ms; 3 - Track - its learnt lag; off - the newest sample's age);
-// - a 60 ms gap in the feed does not freeze 32-35 (the pointer keeps moving through it), and after 100 ms without a sample
-//   they rest on the newest one;
-// - out.more goes false once the motion is over; flush gives the newest sample;
-// - the factory's kinds, an unknown kind ('current'), and which kinds drive the drag straight (pointerDirect).
+// Settings "Mouse smoothing" (27.11): the drag's pointer modes of web/frame.js (BullbaFrame.pointer(kind)). The product
+// keeps three, Current, Off and 3 (a Track driving the drag straight, as in build 1.36); 1.36's trial modes 32-35 were
+// removed after the owner compared them in the game (their code lives on in tests/page/pointer_bench.js). Checked:
+// - the factory's kinds, the default, which kinds drive the drag straight (pointerDirect);
+// - 3 is a Track driving the drag straight; 32-35 and an unknown kind give Current's object (Track) and are eased like it;
+// - Off on a synthetic feed (samples every 16 ms of a steady straight move, frames every 16.667 ms): the newest sample's
+//   age as its delay, out.more always false, flush gives the newest sample; its start and add (coalesced samples).
 'use strict';
 const fs = require('fs'), path = require('path'), assert = require('assert'), vm = require('vm');
 const box = { performance: { now: () => 0 }, setTimeout };
@@ -16,73 +15,47 @@ let checks = 0;
 function ok(cond, what, detail) { assert.ok(cond, what + (detail === undefined ? '' : ': ' + JSON.stringify(detail))); checks++; }
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
-ok(Array.isArray(F.pointerKinds) && F.pointerKinds.join() === 'current,off,3,32,33,34,35', 'the kinds in the setting\'s order', F.pointerKinds);
-ok(F.smoothing === 'current', 'the default choice is current');
-ok(F.pointer('current') instanceof F.Track && F.pointer('3') instanceof F.Track && F.pointer('nonsense') instanceof F.Track, 'current, 3 and an unknown kind are Track');
-ok(!F.pointerDirect('current') && !F.pointerDirect('nonsense') && ['off', '3', '32', '33', '34', '35'].every((k) => F.pointerDirect(k)), 'only current eases the drag on top');
+ok(Array.isArray(F.pointerKinds) && F.pointerKinds.join() === 'current,off,3', 'the kinds in the setting\'s order', F.pointerKinds);
+ok(F.smoothing === '3', 'the default choice is 3');
+ok(F.pointer('current') instanceof F.Track && F.pointer('nonsense') instanceof F.Track, 'current and an unknown kind are Track');
+ok(F.pointer('3') instanceof F.Track && F.pointer(3) instanceof F.Track, '3 is a Track');
+ok(['32', '33', '34', '35', 32].every((k) => F.pointer(k) instanceof F.Track), 'a trial kind 32-35 of 1.36 gives Current\'s object');
+ok(F.pointer('off') instanceof F.Newest && !(F.pointer('off') instanceof F.Track), 'off is the newest sample');
+ok(F.pointerDirect('off') && F.pointerDirect('3') && ['current', 'nonsense', '32', '33', '34', '35'].every((k) => !F.pointerDirect(k)), 'off and 3 drive the drag straight, nothing else');
+ok(F.Resample === undefined && F.Spread === undefined, 'the trial modes are gone from the product');
 
 const V = 0.8;   // px/ms: 800 px/s to the right
-// A run: samples every `every` ms from t = 0 while t < `until` (x = V t), skipping (gapFrom, gapTo); frames every 16.667 ms
-// from 3.1 ms to `end`. Each frame: the pointer's x, whether it has more, and the hand's x at that moment.
-function run(kind, o) {
+// samples every 16 ms from t = 0 while t < `until` (x = V t); frames every 16.667 ms from 3.1 ms to `end`
+function run(kind, until, end) {
   const p = F.pointer(kind), out = { x: 0, y: 0, more: false }, rows = [];
-  const every = o.every || 16, until = o.until, end = o.end;
-  let next = every;
+  let next = 16;
   p.start({ timeStamp: 0 }, 0, 0);
   for (let T = 3.1; T <= end; T += 1000 / 60) {
-    while (next <= T - 2 && next < until) { if (!(o.gapFrom !== undefined && next > o.gapFrom && next < o.gapTo)) p.push(next, Math.round(V * next), 0); next += every; }
+    while (next <= T - 2 && next < until) { p.push(next, Math.round(V * next), 0); next += 16; }
     p.at(T, out);
     rows.push({ T, x: out.x, more: out.more });
   }
   return { p, rows };
 }
-function delayOf(rows, from, to) {   // the median of (hand x - pointer x) / V over frames in [from, to]
-  const d = rows.filter((r) => r.T >= from && r.T <= to).map((r) => (V * r.T - r.x) / V).sort((a, b) => a - b);
-  return d[d.length >> 1];
-}
-function stepsOf(rows, from, to) { const s = []; for (let i = 1; i < rows.length; i++) if (rows[i].T >= from && rows[i].T <= to) s.push(rows[i].x - rows[i - 1].x); return s; }
-
-const expect = { off: [0, 20], 3: [10, 35], 32: [12, 12], 33: [12, 12], 34: [5, 5], 35: [5, 5] };
-for (const kind of ['off', '3', '32', '33', '34', '35']) {
-  // a steady straight move for one second, then the hand stops
-  const { p, rows } = run(kind, { until: 1000, end: 1400 });
-  const d = delayOf(rows, 300, 950), [lo, hi] = expect[kind];
-  ok(d >= lo - 1.5 && d <= hi + 1.5, kind + ': the delay of a steady move', { d, lo, hi });
-  if (kind !== 'off') {
-    const s = stepsOf(rows, 300, 950), mean = s.reduce((a, b) => a + b, 0) / s.length;
-    ok(near(mean, V * 1000 / 60, 0.5) && s.every((v) => near(v, mean, 1.6)), kind + ': steps of a steady move equal', { mean, min: Math.min(...s), max: Math.max(...s) });
-  }
-  const last = rows[rows.length - 1], lastX = Math.round(V * 992);
-  ok(!last.more, kind + ': out.more false once the motion is over', last);
-  ok(near(last.x, lastX, 0.01), kind + ': at rest on the newest sample', { x: last.x, lastX });
-  const f = p.flush({ x: 0, y: 0, more: true });
-  ok(f.x === lastX && f.more === false, kind + ': flush gives the newest sample', f);
-}
-// a 60 ms gap in the feed (no samples from 500 to 560 ms): 32-35 keep moving through it
-for (const kind of ['32', '33', '34', '35']) {
-  const { rows } = run(kind, { until: 1000, end: 1400, gapFrom: 500, gapTo: 560 });
-  const inGap = rows.filter((r) => r.T > 505 && r.T < 575);
-  let frozen = 0; for (let i = 1; i < inGap.length; i++) if (inGap[i].x - inGap[i - 1].x < 1) frozen++;
-  ok(inGap.length >= 3 && frozen === 0, kind + ': a 60 ms gap does not freeze the pointer', inGap.map((r) => +r.x.toFixed(1)));
-  ok(inGap.every((r) => r.more), kind + ': out.more stays true through the gap');
-}
-// after 100 ms without a sample: at rest on the newest sample, and no more
-for (const kind of ['32', '33', '34', '35']) {
-  const { rows } = run(kind, { until: 400, end: 900 });
-  // the soft ones (33, 35) spread the return from the carried place over their 40 ms as well: settled a few tau later
-  const soft = kind === '33' || kind === '35', lastX = Math.round(V * 384), after = rows.filter((r) => r.T > 384 + 100 + (soft ? 200 : 20));
-  ok(after.length > 3 && after.every((r) => near(r.x, lastX, 0.01) && !r.more), kind + ': after 100 ms without samples it rests on the newest', after.slice(0, 3));
-  const before = rows.filter((r) => r.T > 384 && r.T < 384 + 95);
-  ok(before.every((r) => r.more), kind + ': still moving within the 100 ms', before.map((r) => r.more));
-}
-// Track.add's path: an event's coalesced samples are taken one by one (the modes share it)
 {
-  const p = F.pointer('32'), ev = { timeStamp: 40, clientX: 40, clientY: 0, getCoalescedEvents: () => [{ timeStamp: 20, clientX: 20, clientY: 0 }, { timeStamp: 40, clientX: 40, clientY: 0 }] };
+  const { p, rows } = run('off', 1000, 1400);
+  // the delay: (hand x - pointer x) / V; the newest sample is 2 to 18 ms old at a frame, plus its whole-pixel rounding
+  const d = rows.filter((r) => r.T >= 300 && r.T <= 950).map((r) => (V * r.T - r.x) / V).sort((a, b) => a - b);
+  ok(d[0] >= 1.3 && d[d.length - 1] <= 18.7, 'off: the delay of a steady move is the newest sample\'s age', { min: d[0], max: d[d.length - 1] });
+  ok(rows.every((r) => !r.more), 'off: out.more is never true');
+  const lastX = Math.round(V * 992), last = rows[rows.length - 1];
+  ok(near(last.x, lastX, 0.01), 'off: at rest on the newest sample', { x: last.x, lastX });
+  const f = p.flush({ x: 0, y: 0, more: true });
+  ok(f.x === lastX && f.more === false, 'off: flush gives the newest sample', f);
+}
+// start and add: an event's coalesced samples are taken one by one, a time never going back
+{
+  const p = F.pointer('off'), ev = { timeStamp: 40, clientX: 40, clientY: 0, getCoalescedEvents: () => [{ timeStamp: 20, clientX: 20, clientY: 3 }, { timeStamp: 40, clientX: 40, clientY: 5 }] };
   p.start({ timeStamp: 0 }, 0, 0); p.add(ev);
-  ok(p.n === 3 && p.bt.join() === '0,20,40', 'add takes every coalesced sample', p.bt);
-  const o = p.at(42, {});   // 12 ms before 42: 30 ms, between the samples 20 and 40
-  ok(near(o.x, 30, 1e-9) && o.more, 'the position 12 ms before the frame', o);
+  ok(p.n === 3 && p.lt === 40 && p.lx === 40 && p.ly === 5, 'add takes every coalesced sample', { n: p.n, lt: p.lt });
+  p.push(30, 50, 0);
+  ok(p.lt === 40 && p.lx === 50, 'a sample stamped earlier keeps the time going forward', { lt: p.lt, lx: p.lx });
   p.start({ timeStamp: 100 }, 5, 5);
-  ok(p.n === 1 && p.bt.length === 1, 'start begins a new gesture', p.bt);
+  ok(p.n === 1 && p.lx === 5, 'start begins a new gesture', { n: p.n });
 }
 console.log('test_pointer_kinds: ' + checks + ' checks passed');

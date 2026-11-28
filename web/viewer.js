@@ -406,8 +406,8 @@
   // The drag's input: its kind (pan, turret and gun, or orbit), its track from the press and the position applied so far.
   // The lag the last drag's track learnt is carried over, so a drag is even from its first frame (BullbaFrame.Track).
   // Settings "Mouse smoothing" (27.11): the pointer object comes from BullbaFrame.pointer for the choice in force
-  // (BullbaFrame.smoothing); with any choice but 'current' the drag's orbit is applied to the camera at the frame, with
-  // no easing on top (`direct`). Only a Track learns a lag to carry over.
+  // (BullbaFrame.smoothing): 'current' a Track, eased on top; 'off' the newest sample and '3' a Track, each with its orbit
+  // applied to the camera at the frame with no easing on top (`direct`). Only a Track learns a lag to carry over.
   Viewer.dragLag=0;
   Viewer.dragInput=function(drag){
     var F=window.BullbaFrame,kind=F.smoothing,track=F.pointer?F.pointer(kind):new F.Track();if(track instanceof F.Track)track.lag=Viewer.dragLag||0;
@@ -452,7 +452,7 @@
   Viewer.prototype.setDistance=function(value){if(!Number.isFinite(value))return;this.targetDistance=null;this.distance=Math.max(DISTANCE_MIN,Math.min(DISTANCE_MAX,value));this.render();};
   Viewer.limits={distanceMin:DISTANCE_MIN,distanceMax:DISTANCE_MAX};
   // The worker's copies of this scene's engines go with it (ArmorBallistics.release; a job already there keeps its own).
-  Viewer.prototype.clear=function(){if(this.loadedData)this.lastView=this.cameraState(true);this.dropTargets();this.clearLiveAim();this.clearHitMarks();ArmorBallistics.release('scene');this.look=null;this.markDrawn=this.markBuilt=null;this.pinResult=null;this.fitPending=false;this.shotPoints=null;this.shotPath=null;this.horizon=null;this.recordedDistance=null;this.pinned=null;this.disposePin();this.pinCache=null;this.pinReticles=[];if(this.surface)this.surface.dispose();this.surface=null;this.surfaceAttempted=false;this.surfaceError=null;this.gunAngle=0;this.savedAim=this.ringAim=this.discAim=this.shotDisc=null;this.viewPoints=null;this.recordedOffset=null;this.aimGroup=null;this.estimateAim=null;this.reticles=[];this.reticleLayer.replaceChildren();clearTimeout(this.turretTimer);this.turretTimer=null;this.turretPending=false;this.poseGeometries=null;this.poseBuilt=null;this.poseStale=false;this.spreadAim=null;this.hideSpread();window.clearTimeout(this.aimSettleTimer);this.aimSettleTimer=null;this.cancelDraw();this.cancelHover();this.cancelOrbit();this.pendingPan=null;this.inspectKey=null;this.paintMesh=null;this.outline=null;this.outlineDepth=null;this.engine=null;this.trackGroup=null;this.trackMesh=null;this.trackTriangles=[];this.loadedData=null;this.paintedKey=null;this.samples=[];var disposed=new Set([this.ringGeom]),kept=this.ringMat;this.root.traverse(function(o){var shared=!!(o.parent&&o.parent.type==='ArrowHelper'&&(o===o.parent.line||o===o.parent.cone));if(o.geometry&&!shared&&!disposed.has(o.geometry)){disposed.add(o.geometry);o.geometry.dispose();}if(o.material){(Array.isArray(o.material)?o.material:[o.material]).forEach(function(m){if(m!==kept)m.dispose();});}});while(this.root.children.length)this.root.remove(this.root.children[0]);this.point=null;this.travel=null;this.draw();};
+  Viewer.prototype.clear=function(){if(this.loadedData)this.lastView=this.cameraState(true);this.dropTargets();this.clearLiveAim();this.clearHitMarks();ArmorBallistics.release('scene');this.look=null;this.markDrawn=this.markBuilt=null;this.pinResult=null;this.fitPending=false;this.shotPoints=null;this.shotPath=null;this.horizon=null;this.recordedDistance=null;this.pinned=null;this.disposePin();this.pinCache=null;this.pinReticles=[];if(this.surface)this.surface.dispose();this.surface=null;this.surfaceAttempted=false;this.surfaceError=null;this.gunAngle=0;this.savedAim=this.ringAim=this.discAim=this.shotDisc=null;this.viewPoints=null;this.recordedOffset=null;this.aimGroup=null;this.estimateAim=null;this.reticles=[];this.reticleLayer.replaceChildren();clearTimeout(this.turretTimer);this.turretTimer=null;this.turretPending=false;this.poseGeometries=null;this.poseBuilt=null;this.poseStale=false;this.spreadAim=null;this.hideSpread();window.clearTimeout(this.aimSettleTimer);this.aimSettleTimer=null;this.cancelDraw();this.cancelHover();this.cancelOrbit();this.pendingPan=null;this.inspectKey=null;this.paintMesh=null;this.outline=null;this.outlineOuter=null;this.outlineDepth=null;this.engine=null;this.trackGroup=null;this.trackMesh=null;this.trackTriangles=[];this.loadedData=null;this.paintedKey=null;this.samples=[];var disposed=new Set([this.ringGeom]),kept=this.ringMat;this.root.traverse(function(o){var shared=!!(o.parent&&o.parent.type==='ArrowHelper'&&(o===o.parent.line||o===o.parent.cone));if(o.geometry&&!shared&&!disposed.has(o.geometry)){disposed.add(o.geometry);o.geometry.dispose();}if(o.material){(Array.isArray(o.material)?o.material:[o.material]).forEach(function(m){if(m!==kept)m.dispose();});}});while(this.root.children.length)this.root.remove(this.root.children[0]);this.point=null;this.travel=null;this.draw();};
   // clear() draws the empty scene and tells the page nothing: the camera has not moved, and the next load() reports once.
   Viewer.prototype.rebuild=function(){
     if(!this.loadedData)return;var T=THREE,self=this,at=clock();this.samples=[];this.paintedKey=null;
@@ -541,16 +541,25 @@
   // left out of that pass, and the lines are drawn before the screens' own depth pass (renderOrder 1, in the
   // transparent list like the lines): the wireframe stays visible through a translucent screen, tinted by
   // it, and hidden only by the hull.
+  // 27.11 (the owner: from some angles the running gear seemed absent): the lines of the outer layers (externalLayer: the
+  // running gear, the screens, the gun's zero-damage parts) are a mesh of their own, a child of the outline (shown and
+  // hidden with it): opaque and a light grey (OUTER_LINE), whatever the Grid sliders say - those set the main armour's
+  // lines alone. Until 27.11 every line took the sliders' colour and opacity (by default 15 % grey at 6 %).
+  var OUTER_LINE=.62;
   Viewer.prototype.updateOutline=function(){
-    var T=THREE,positions=[],solid=[],push=function(list,t){list.push(t.a[0],t.a[1],t.a[2],t.b[0],t.b[1],t.b[2],t.c[0],t.c[1],t.c[2]);};
-    this.engine.triangles.forEach(function(t){push(positions,t);});this.samples.forEach(function(t){push(solid,t);});
+    var T=THREE,positions=[],outer=[],solid=[],push=function(list,t){list.push(t.a[0],t.a[1],t.a[2],t.b[0],t.b[1],t.b[2],t.c[0],t.c[1],t.c[2]);};
+    this.engine.triangles.forEach(function(t){push(externalLayer(t)?outer:positions,t);});this.samples.forEach(function(t){push(solid,t);});
     var geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    var outerGeometry=new T.BufferGeometry();outerGeometry.setAttribute('position',new T.Float32BufferAttribute(outer,3));
     var depthGeometry=new T.BufferGeometry();depthGeometry.setAttribute('position',new T.Float32BufferAttribute(solid,3));
     if(!this.outline){
+      var lines={wireframe:true,transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1};
       this.outlineDepth=new T.Mesh(depthGeometry,new T.MeshBasicMaterial({colorWrite:false,depthWrite:true,depthTest:true,side:T.DoubleSide}));this.outlineDepth.renderOrder=.4;
-      this.outline=new T.Mesh(geometry,new T.MeshBasicMaterial({wireframe:true,transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}));this.outline.renderOrder=.5;
+      this.outline=new T.Mesh(geometry,new T.MeshBasicMaterial(lines));this.outline.renderOrder=.5;
+      this.outlineOuter=new T.Mesh(outerGeometry,new T.MeshBasicMaterial(Object.assign({color:new T.Color(OUTER_LINE,OUTER_LINE,OUTER_LINE),opacity:1},lines)));this.outlineOuter.renderOrder=.5;
+      this.outline.add(this.outlineOuter);
       this.root.add(this.outlineDepth,this.outline);
-    }else{this.outline.geometry.dispose();this.outlineDepth.geometry.dispose();this.outline.geometry=geometry;this.outlineDepth.geometry=depthGeometry;}
+    }else{this.outline.geometry.dispose();this.outlineOuter.geometry.dispose();this.outlineDepth.geometry.dispose();this.outline.geometry=geometry;this.outlineOuter.geometry=outerGeometry;this.outlineDepth.geometry=depthGeometry;}
     this.applyOutline();
   };
   Viewer.prototype.applyOutline=function(){if(!this.outline)return;var b=this.outlineStyle.brightness;this.outline.material.color.setRGB(b,b,b);this.outline.material.opacity=this.outlineStyle.opacity;this.outline.visible=this.showOutline;this.outlineDepth.visible=this.showOutline;};

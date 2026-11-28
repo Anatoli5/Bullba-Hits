@@ -1,0 +1,30 @@
+// The marker over a vehicle in the replay viewer (27.11, the owner: the HP number on the HP bar, the classic way):
+// web/playback/playback.js markerLayout, read from the page's own source (from "function markerLayout" up to the
+// "end markerLayout" line). In the marker's px at a 720 px tall view. Checked: the number's box (its font's em box, as
+// wide as five digits) lies inside the bar's box; the bar is thick enough for the number; the name's line sits above
+// the bar and the nickname's above the name's; the marker's whole height grew from 20 by at most 3 px.
+'use strict';
+const fs = require('fs'), path = require('path'), assert = require('assert'), vm = require('vm');
+let checks = 0;
+function ok(cond, what, detail) { assert.ok(cond, what + (detail === undefined ? '' : ': ' + JSON.stringify(detail))); checks++; }
+const src = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
+const a = src.indexOf('  function markerLayout'), b = src.indexOf('  // end markerLayout', a);
+assert.ok(a > 0 && b > a, 'markerLayout found in playback.js');
+const box = {};
+vm.runInNewContext(src.slice(a, b) + '\nthis.markerLayout = markerLayout;', box);
+const W = 104, L = box.markerLayout(W), bar = L.bar, num = L.num;
+const OLD_H = 20, DIGIT = 0.62;   // the marker's height before; a digit's width against the font size (system-ui, about)
+ok(/MARKER_W = 104, MARKER_H = markerLayout\(MARKER_W\)\.h/.test(src), 'the marker\'s height is the layout\'s');
+ok(L.h >= bar.y + bar.h && L.h - OLD_H <= 3 && L.h > OLD_H, 'the whole height: a few px more than before', { h: L.h, old: OLD_H });
+ok(bar.h >= num.size && bar.h <= 2 * num.size, 'the bar is thick enough to carry the number', { bar: bar.h, font: num.size });
+ok(Math.abs(bar.x + bar.w / 2 - W / 2) < 1e-9 && Math.abs(num.x - W / 2) < 1e-9, 'bar and number centred');
+const nw = 5 * DIGIT * num.size, nb = { x0: num.x - nw / 2, x1: num.x + nw / 2, y0: num.y - num.size / 2, y1: num.y + num.size / 2 };
+ok(nb.x0 >= bar.x && nb.x1 <= bar.x + bar.w && nb.y0 >= bar.y && nb.y1 <= bar.y + bar.h, 'the number\'s box lies inside the bar\'s box', { nb, bar });
+ok(L.name.y + L.name.size / 2 <= bar.y, 'the name\'s line ends above the bar', { name: L.name, bar });
+ok(L.nick.y + L.nick.size / 2 <= L.name.y - L.name.size / 2 + 0.5 && L.nick.y - L.nick.size / 2 >= 0, 'the nickname on top, inside the marker', L.nick);
+ok(bar.y + bar.h <= L.h, 'the bar inside the marker');
+// the number is drawn on the bar, no more in the name's line
+const draw = src.slice(src.indexOf('  function drawMarker'), src.indexOf('  function buildMode'));
+ok(/line\(fit\(tileOf\(r\)\.name \|\| '', W - 4 \* k\), L\.name\.y \* k, col\.name\)/.test(draw), 'the name\'s line holds the name alone');
+ok(/L\.num\.y \* k, NICK\)/.test(draw), 'the number in the nickname\'s colour at the bar\'s middle');
+console.log('test_marker_layout: ' + checks + ' checks passed');

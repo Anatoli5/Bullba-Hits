@@ -7,9 +7,9 @@
 
    What a row rests on - the battle the page decoded from the replay (web/playback/battle.js), nothing else:
    - a SHOT: a tracer the replay carries (showTracer; 'shots', a ricochet's own tracer not counted as a shot), with the
-     hits the server reported for that shooter as the shell ended (showDamageFromShot of the same attacker within
-     LINK_WINDOW of the tracer's end - the rule web/shot-context.js links a replay-made battle's tracer, stop and hit by:
-     GAME_END_WINDOW 0.15 s on the replay's clock). A tracer with no hit: 'no hit in the replay' - the replay names no
+     hit the battle's TABLE OF SHOTS AND HITS pairs with it (web/shot-context.js pairShots, 27.11: every tracer and every
+     hit laid out and paired one to one by the shooter, the shell, its speed at impact, the order and the tracer's end at
+     the hit's contact point; a ricochet's own tracer hands its hit to the shot it came from). A tracer with no hit: 'no hit in the replay' - the replay names no
      vehicle it hit, which is not "missed" (a vehicle the recording client did not see is not in it);
    - a HIT TAKEN: every showDamageFromShot on the vehicle ('hitEvents'), with its shooter's tracer when one is linked;
    - a hit BY the vehicle that no tracer of his is linked to (his tracer was not in the replay): a row of its own.
@@ -25,17 +25,32 @@
 (function (root) {
   'use strict';
   var R = root.BullbaRows;
-  var LINK_WINDOW = 0.15;   // s: a hit to its tracer's end (shot-context.js GAME_END_WINDOW for replay-made battles)
+  // the table's place: the metres from a tracer's end to the NEAREST of the hit's own contact points (a shell that passes
+  // one part and stops on another - the real case of tests/test_shot_table.cjs), placed on the target as the page poses
+  // it (battle.contactAt(hit index) -> [[x, y, z], ...] game axes, or one [x, y, z]; installed by playback.js once the vehicles and
+  // the hit points stand; under node or before that: none). A target out of the replay's sight at the hit (battle.js
+  // sight intervals) has no pose of its own then - its contact is not used (pairShots: placeKnown false)
+  function seenAt(v, t) {
+    if (!v || !v.sight) return !!v;
+    for (var i = 0; i < v.sight.length; i++) if (t >= v.sight[i][0] && t < v.sight[i][1]) return true;
+    return false;
+  }
   var BEFORE = 2;           // s: the battle rewinds this far before the shot (the user's word, 19.11)
   var FULL_TEAM = 15;      // rows: the panel is as tall as a team list of a standard battle (the user's word, 20.11)
-  var SHOT = { t: 0, shooter: 1, ricochet: 2, sx: 3, sy: 4, sz: 5, tEnd: 10, ex: 11, ey: 12, ez: 13, caliber: 15 };
+  var SHOT = { t: 0, shooter: 1, ricochet: 2, sx: 3, sy: 4, sz: 5, vx: 6, vy: 7, vz: 8, g: 9, tEnd: 10, ex: 11, ey: 12, ez: 13, caliber: 15, effects: 17 };
 
   // ---- the model: rows from the battle object (pure, also under node) ---------------------------------------------------
-  // Each hit event to the tracer it ended: [tracer index or -1] by hit event index. A ricochet's own tracer hands its hits
-  // to the shot it came from (the same shooter's last non-ricochet tracer before it). Each hit is linked once, to the
-  // nearest tracer end of its attacker within LINK_WINDOW.
+  // Each hit event to its shot: [tracer index or -1] by hit event index, from the battle's table of shots and hits
+  // (shot-context.js pairShots: one to one, the unpaired with their reason - hitWhy, shotWhy). A ricochet's own tracer
+  // hands its hit to the shot it came from (the same shooter's last non-ricochet tracer before it).
+  function table() {
+    var SC = root.ArmorShotContext || (typeof globalThis !== 'undefined' ? globalThis.ArmorShotContext : null);
+    if (!SC && typeof require === 'function') { require('../shot-context.js'); SC = globalThis.ArmorShotContext; }
+    return SC.pairShots;
+  }
   function linkHits(b) {
-    if (b._shotLinks) return b._shotLinks;
+    var contactAt = typeof b.contactAt === 'function' ? b.contactAt : null;
+    if (b._shotLinks && b._shotLinks.contactAt === contactAt) return b._shotLinks;
     var shots = b.shots || [], hits = b.hitEvents || [], byShooter = {}, parent = [], i;
     for (i = 0; i < shots.length; i++) {
       var s = shots[i], list = byShooter[s[SHOT.shooter]] || (byShooter[s[SHOT.shooter]] = []);
@@ -43,14 +58,30 @@
       else parent[i] = i;
       list.push(i);
     }
-    var link = hits.map(function (h) {
-      var list = byShooter[h[2]] || [], best = -1, gap = Infinity;
-      list.forEach(function (j) { var d = Math.abs(shots[j][SHOT.tEnd] - h[0]); if (d <= LINK_WINDOW && d < gap) { gap = d; best = j; } });
-      return best < 0 ? -1 : parent[best];
+    var vehicle = {}; (b.vehicles || []).forEach(function (v) { vehicle[v.id] = v; });
+    var contact = {};
+    var T = table()(shots.map(function (x) {
+      // the shell's speed at its stop: the launch velocity on its arc for the flight to the stop (the hit's shellVelocity
+      // is the speed at impact)
+      var hs = Math.hypot(x[SHOT.vx], x[SHOT.vz]), fl = hs > 1 ? Math.hypot(x[SHOT.ex] - x[SHOT.sx], x[SHOT.ez] - x[SHOT.sz]) / hs : 0;
+      return { shooter: x[SHOT.shooter], end: x[SHOT.tEnd], shell: x.length > SHOT.effects ? x[SHOT.effects] : null,
+        speed: Math.hypot(x[SHOT.vx], x[SHOT.vy] - x[SHOT.g] * fl, x[SHOT.vz]) };
+    }), hits.map(function (h) { return { t: h[0], attacker: h[2] < 0 ? null : h[2], shell: h.length > 5 ? h[5] : null, speed: h.length > 6 ? h[6] : null }; }),
+      function (hi, si) {
+        if (!(hi in contact)) contact[hi] = contactAt && seenAt(vehicle[hits[hi][1]], hits[hi][0]) ? contactAt(hi) : null;
+        var c = contact[hi], x = shots[si];
+        if (!c || !c.length) return null;
+        if (typeof c[0] === 'number') c = contact[hi] = [c];
+        return Math.min.apply(null, c.map(function (q) { return Math.hypot(x[SHOT.ex] - q[0], x[SHOT.ey] - q[1], x[SHOT.ez] - q[2]); }));
+      });
+    var link = T.hitShot.map(function (j, hi) {
+      if (j >= 0 && parent[j] < 0) { T.hitWhy[hi] = 'a ricochet whose shot is not in the replay'; return -1; }
+      return j < 0 ? -1 : parent[j];
     });
     var byShot = {};
     link.forEach(function (j, hi) { if (j >= 0) (byShot[j] || (byShot[j] = [])).push(hi); });
-    Object.defineProperty(b, '_shotLinks', { value: { hitShot: link, shotHits: byShot }, enumerable: false, configurable: true });
+    Object.defineProperty(b, '_shotLinks', { value: { hitShot: link, shotHits: byShot, hitWhy: T.hitWhy, shotWhy: T.shotWhy, placeKnown: T.placeKnown, contactAt: contactAt },
+      enumerable: false, configurable: true });
     return b._shotLinks;
   }
   function hitOf(b, hi) {
@@ -64,7 +95,8 @@
       end: [s[SHOT.ex], s[SHOT.ey], s[SHOT.ez]], caliber: s.length > SHOT.caliber ? s[SHOT.caliber] : null, shotId:s.length>16?s[16]:null };
   }
   // The rows of vehicle `id`, in time order: {kind 'shot'|'hit', view 'outgoing'|'incoming', t (the shot's moment: its
-  // tracer, else the hit), shooter, target (null: none named), shot (or null), hits [...], key}.
+  // tracer, else the hit), shooter, target (null: none named), shot (or null), hits [...], key, why (a hit with no tracer: the
+  // table's reason)}.
   function rows(b, id) {
     var L = linkHits(b), out = [], shots = b.shots || [], hits = b.hitEvents || [], i;
     for (i = 0; i < shots.length; i++) {
@@ -75,8 +107,8 @@
     for (i = 0; i < hits.length; i++) {
       var h = hits[i], j = L.hitShot[i];
       if (h[1] === id) out.push({ kind: 'hit', view: 'incoming', t: j >= 0 ? shots[j][SHOT.t] : h[0], shooter: h[2] < 0 ? null : h[2], target: id,
-        shot: j >= 0 ? shotOf(b, j) : null, hits: [hitOf(b, i)], key: 'h' + i });
-      else if (h[2] === id && h[1] !== id && j < 0) out.push({ kind: 'hit', view: 'outgoing', t: h[0], shooter: id, target: h[1], shot: null, hits: [hitOf(b, i)], key: 'h' + i });
+        shot: j >= 0 ? shotOf(b, j) : null, hits: [hitOf(b, i)], key: 'h' + i, why: j >= 0 ? null : L.hitWhy[i] });
+      else if (h[2] === id && h[1] !== id && j < 0) out.push({ kind: 'hit', view: 'outgoing', t: h[0], shooter: id, target: h[1], shot: null, hits: [hitOf(b, i)], key: 'h' + i, why: L.hitWhy[i] });
     }
     out.sort(function (a, c) { return a.t - c.t || (a.key < c.key ? -1 : 1); });
     return out;
@@ -141,8 +173,7 @@
   }
   // options: {battle, info(id) -> the tile's vehicle {name, level, class, role, nation, type} or null, player(id) -> the
   // nickname or '', side(id) -> 'ally' | 'enemy' (the vehicle's team as the replay's player sees it; a row takes its
-  // shooter's) or null, clock(t) -> the row's time text, pick(row, jump) - jump: {t, camera} -, hits(row, id) -> a function that
-  // opens the row in Bullba Hits, or null when the battle has no Hits record; parent (document.body)}
+  // shooter's) or null, clock(t) -> the row's time text, pick(row, jump) - jump: {t, camera} -; parent (document.body)}
   function create(o) {
     var b = o.battle, box = R.node('div', undefined, 'shots-panel'), head = R.node('div', undefined, 'sp-head'), list = R.node('div', undefined, 'sp-list');
     var title = R.node('span', '', 'sp-title'), close = R.node('button', '✕', 'sp-close');
@@ -189,7 +220,7 @@
       if (row.hits.length > 1) lines.push('• Hits of this shell: ' + row.hits.map(function (h) { return name(h.target,h.t) + ' ' + (h.damage > 0 ? h.damage + ' HP' : (R.effects[(h.points[h.points.length - 1] || {}).effect] || 'no effect')); }).join(', '));
       var cal = row.shot && row.shot.caliber ? row.shot.caliber : (row.hits[0] && row.hits[0].points[0] ? row.hits[0].points[0].caliber : 0);
       if (cal) lines.push('• Calibre: ' + Math.round(cal) + ' mm');
-      if (!row.shot) lines.push('• Tracer: not in the replay');
+      if (!row.shot) lines.push('• Tracer: none paired' + (row.why ? ' - ' + row.why : ''));
       // 19.11 (the shot view, playback/shot-view.js): the click shows the shot as Bullba Hits does
       lines.push('• Time: ' + o.clock(row.t), '', '• Click: the shot view - from the shooter’s spot, ' + BEFORE + ' s before the shot, slowed, stopped at the hit; the target as Bullba Hits shows it');
       return lines.join('\n');
@@ -204,14 +235,7 @@
       b0.onclick = function () { pick(row); };
       var wrap = R.node('div', undefined, 'sp-row');
       wrap.appendChild(b0);
-      var open = o.hits ? o.hits(row, state.id) : null;
-      if (open) {
-        // 20.11: an arrow out of a box and the mod's full name, not 'Hits' - the team row's 'shots' button and this link read
-        // as the same thing
-        // (21.11: the link's widget is hit-rows.js openLink, shared with Hits' link to this viewer)
-        wrap.appendChild(R.openLink('Bullba Hits', 'Open in Bullba Hits\nOpens this shot in the Bullba Hits window: the target’s armour from the shooter’s point of view.\n' +
-          '• Shown on a row with a hit whose shooter the replay names, in a battle Bullba Hits recorded\n• This window closes once Bullba Hits stands', open, null,'menu-icon.png'));
-      }
+      // the row's link to Bullba Hits (20.11-27.11) moved to the shot view's title (shot-view.js jumpLink, 27.11, the owner)
       return wrap;
     }
     function pick(row) {
@@ -262,6 +286,6 @@
     return b;
   }
 
-  var api = { rows: rows, linkHits: linkHits, shownHit: shownHit, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE, LINK_WINDOW: LINK_WINDOW };
+  var api = { rows: rows, linkHits: linkHits, shownHit: shownHit, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);

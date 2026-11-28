@@ -1301,13 +1301,23 @@
   // 4x4 ordered pattern (no sorting, the cost of solid; 0.5 is the former see-through checkbox's look). `see`: 0 never
   // (bark: trunks stay), 1 always (leaves; the far pictures, whose trunk is in the picture), 2 by the vertex's aLeaf (the
   // simple crowns: leaf rings 1, trunk rings 0). The shadow pass is not touched: crowns still cast their shadows.
+  // The user's own value (foliageOwn) comes from the slider: its handler (a move, the store's restore and reset) or k.
+  // 27.11 (the user on 1.36: after a restart the scene see-through, the slider at 0): the shot view's value in force
+  // (showFoliage) is what the slider SHOWS too; the store keeps foliageOwn (settingOwn), never that value - forced into
+  // the saved control on 21.11, 0.8 was written as the user's setting and the foliage stayed see-through everywhere.
+  // A move while the shot view is open is the user's: the forced value is dropped for the rest of that episode.
+  var foliageOwn = null;
   function setFoliage(k) {
     if (k != null) $('rng-foliage').value = k;
-    // 21.11: the shot view's see-through never touches the slider (the control's value is what the settings store saves:
-    // forced into it, 0.8 was written as the user's own setting and the foliage stayed see-through everywhere)
-    var own = +$('rng-foliage').value;
-    fadeU.uSee.value = foliageForced != null ? Math.max(own, foliageForced) : own; $('foliage-v').textContent = own.toFixed(2);
+    foliageOwn = +$('rng-foliage').value; foliageForced = null;
+    showFoliage();
   }
+  function showFoliage() {
+    var v = foliageForced != null ? Math.max(foliageOwn || 0, foliageForced) : (foliageOwn || 0);
+    fadeU.uSee.value = v; $('rng-foliage').value = v; $('foliage-v').textContent = v.toFixed(2);
+  }
+  // the settings store's own(el): the value kept for a control that may show a passing one (undefined: its shown value)
+  function settingOwn(el) { return el.id === 'rng-foliage' && foliageOwn != null ? String(foliageOwn) : undefined; }
   function withFade(material, depth, see) {
     material.onBeforeCompile = function (sh) {
       Object.assign(sh.uniforms, fadeU);
@@ -1858,25 +1868,38 @@
   // at a 720 px tall view (the size follows the view's height, as before), drawn MARKER_PX times finer; MARKER_K turns px
   // into the sprite's scale for the 55 degree camera. Its bottom edge sits MARKER_GAP m above the model's top and
   // MARKER_LIFT px higher on screen, so a look from above does not lay it over the vehicle either.
-  var MARKER_W = 104, MARKER_H = 20, MARKER_PX = 3, MARKER_K = 2 * Math.tan(55 / 2 * Math.PI / 180) / 720, MARKER_GAP = 2.5, MARKER_LIFT = 8;
+  // The layout in those px (27.11, the owner: the HP number the classic way, on the bar): the nickname on top, the vehicle's
+  // name alone below it, then the HP bar - thick enough to carry the HP number, which stands on it at the bar's middle; the
+  // bar still shortens with the HP. The marker 23 px tall (20 before: the bar grew, the number left the name's line).
+  // markerLayout (tests/test_marker_layout.cjs reads it from here to the "end markerLayout" line)
+  function markerLayout(W) {
+    var bar = { w: 52, h: 7.5, y: 15.5 }; bar.x = (W - bar.w) / 2;
+    return { h: Math.ceil(bar.y + bar.h), nick: { y: 4, size: 7 }, name: { y: 11.5, size: 7.5 }, bar: bar, num: { x: W / 2, y: bar.y + bar.h / 2, size: 7 } };
+  }
+  // end markerLayout
+  var MARKER_W = 104, MARKER_H = markerLayout(MARKER_W).h, MARKER_PX = 3, MARKER_K = 2 * Math.tan(55 / 2 * Math.PI / 180) / 720, MARKER_GAP = 2.5, MARKER_LIFT = 8;
   var MARKER_COL = { own: { name: '#d8c78f', bar: 'rgba(200,168,84,.75)' }, ally: { name: '#b2cfa4', bar: 'rgba(104,160,84,.75)' }, enemy: { name: '#e2aa9f', bar: 'rgba(190,92,78,.75)' } };
   function drawMarker(r, hp) {
-    var c = r.canvas, ctx = c.getContext('2d'), k = MARKER_PX, W = MARKER_W * k, col = MARKER_COL[r.role] || MARKER_COL.ally;
+    var c = r.canvas, ctx = c.getContext('2d'), k = MARKER_PX, W = MARKER_W * k, col = MARKER_COL[r.role] || MARKER_COL.ally, L = markerLayout(MARKER_W);
+    var NICK = 'rgba(225,228,232,.72)';
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
     function fit(text, width) { while (text.length > 3 && ctx.measureText(text).width > width) text = text.slice(0, -2) + '…'; return text; }
     function line(text, y, color) { ctx.lineWidth = k; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.strokeText(text, W / 2, y); ctx.fillStyle = color; ctx.fillText(text, W / 2, y); }
     // the player's nickname on top (when the battle file names him), small and dim
-    ctx.font = (7 * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
-    if (r.v.player) line(fit(String(r.v.player), W - 4 * k), 4 * k, 'rgba(225,228,232,.72)');
-    // the vehicle's short name and its HP, in the team's colour
-    var veh = tileOf(r).name || '', txt = Number.isFinite(hp) ? String(Math.max(0, Math.round(hp))) : '?';
-    ctx.font = '600 ' + (7.5 * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
-    line(fit(veh, W - 4 * k - ctx.measureText('  ' + txt).width) + '  ' + txt, 11.5 * k, col.name);
-    // a thin HP bar under them
-    var bw = 52 * k, bh = 2.5 * k, bx = (W - bw) / 2, by = 16 * k, f = maxHp(r) > 0 && Number.isFinite(hp) ? Math.max(0, Math.min(1, hp / maxHp(r))) : 0;
+    ctx.font = (L.nick.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
+    if (r.v.player) line(fit(String(r.v.player), W - 4 * k), L.nick.y * k, NICK);
+    // the vehicle's short name alone, in the team's colour
+    ctx.font = '600 ' + (L.name.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
+    line(fit(tileOf(r).name || '', W - 4 * k), L.name.y * k, col.name);
+    // the HP bar under it: the dark empty part, the team's fill as long as the HP is of the vehicle's full HP
+    var b = L.bar, bw = b.w * k, bh = b.h * k, bx = b.x * k, by = b.y * k, f = maxHp(r) > 0 && Number.isFinite(hp) ? Math.max(0, Math.min(1, hp / maxHp(r))) : 0;
     ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = col.bar; ctx.fillRect(bx, by, bw * f, bh);
+    // the HP number on the bar, in the nickname's light grey with the marker's dark outline: apart from the fill's team
+    // colour, and read over the filled part and the empty part alike ('?': the record does not know the HP)
+    ctx.font = '600 ' + (L.num.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
+    line(Number.isFinite(hp) ? String(Math.max(0, Math.round(hp))) : '?', L.num.y * k, NICK);
   }
   function buildMode(mode, ownTeam) {
     function teamColor(team) { return team === ownTeam ? TEAM_COLOR.ally : (team ? TEAM_COLOR.enemy : 0xe8e8e8); }
@@ -2107,7 +2130,7 @@
         add(g, box);
       }
       // round 7: the marker over the vehicle, a constant size on screen (sizeAttenuation off); round 10: the nickname, the
-      // vehicle's name with its HP, a thin bar, half transparent; its bottom edge MARKER_GAP m above the model's top and
+      // vehicle's name, the HP bar with the HP number on it (27.11), half transparent; its bottom edge MARKER_GAP m above the model's top and
       // MARKER_LIFT px higher on screen (the sprite's centre below its own bottom edge)
       var canvas = document.createElement('canvas'); canvas.width = MARKER_W * MARKER_PX; canvas.height = MARKER_H * MARKER_PX;
       var tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace;
@@ -2522,6 +2545,25 @@
     if (!(dir.lengthSq() > 1e-12)) return null;
     return { point: new T.Vector3(h[8], h[9], h[10]).applyMatrix4(part.matrixWorld), dir: dir };
   }
+  // THE HIT'S CONTACT POINTS for the table of shots and hits (27.11, shot-context.js pairShots via shots-panel.js
+  // linkHits): every placed point of hit event `hi` (a shell that passes one part and stops on another has several - the
+  // table measures from the nearest) on the target posed at the hit as this page draws it, in the game's axes - posed on
+  // computeMuzzles' scratch hierarchy, so nothing drawn moves; null when no point is placed or no model is drawn
+  function hitContact(hi) {
+    var js = fxRowsOf(hi);
+    if (!js.length) return null;
+    var h0 = fxHits[js[0]], r = recordAt(h0[1], h0[0]);
+    if (!r || !r.md.model) return null;
+    scratch.t.position.fromArray(r.md.turretAt); scratch.k.position.fromArray(r.md.gunAt);
+    scratch.t.rotation.set(0, 0, 0); scratch.k.rotation.set(0, 0, 0);
+    if (!poseInto(r, h0[0] - delayOf(r), scratch.g, scratch.t, scratch.k)) return null;
+    scratch.g.updateMatrixWorld(true);
+    return js.map(function (j) {
+      var h = fxHits[j], part = h[7] === 1 ? scratch.t : (h[7] === 2 ? scratch.k : scratch.g);
+      var p = new T.Vector3(h[8], h[9], h[10]).applyMatrix4(part.matrixWorld);
+      return [p.x, p.y, p.z];
+    });
+  }
   // whether the replay has vehicle `id` in sight at its clock t (battle.js sight intervals)
   function shotSeen(id, t) {
     var r = fxById[id], s = r && r.v.sight;
@@ -2902,12 +2944,12 @@
   renderer.domElement.addEventListener('pointerdown', function (e) {
     if (e.button !== 0 && e.button !== 2) { if (e.button === 1) e.preventDefault(); return; }  // the middle one: not even the browser's autoscroll
     drag = { x: e.clientX, y: e.clientY, b: e.button === 0 && e.shiftKey ? 2 : e.button, moved: 0, t0: performance.now() }; renderer.domElement.setPointerCapture(e.pointerId);
-    // Mouse smoothing (27.11): a numbered choice gets the frame loop's pointer object (web/frame.js); the frame applies it
+    // Mouse smoothing '3' (27.11, as in build 1.36): the frame loop's pointer object (web/frame.js); the frame applies it
     if (dragDirect()) { drag.p = BullbaFrame.pointer(smoothKind()); drag.p.start(e, e.clientX, e.clientY); drag.px = e.clientX; drag.py = e.clientY; drag.pos = { x: e.clientX, y: e.clientY, more: false }; }
   });
   // 23.11 (the user): a single short left click (no drag) on a drawn vehicle follows it - the team row's path (followFromList)
   renderer.domElement.addEventListener('pointerup', function (e) {
-    if (drag && drag.p) dragFrame(null);  // a numbered choice: what its pointer still holds, applied now
+    if (drag && drag.p) dragFrame(null);  // '3': what its pointer still holds, applied now
     var d = drag; drag = null;
     if (!d || d.b !== 0 || d.moved > 4 || performance.now() - d.t0 > 400 || shotView) return;
     var r = pickVehicle(e.clientX, e.clientY); if (r && follow !== r) followFromList(r);
@@ -2915,12 +2957,12 @@
   renderer.domElement.addEventListener('pointermove', function (e) {
     if (!drag) return;
     var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
-    if (drag.p) { drag.p.add(e); return; }  // a numbered choice: stored here, applied by the frame (dragFrame)
+    if (drag.p) { drag.p.add(e); return; }  // '3': stored here, applied by the frame (dragFrame)
     dragBy(dx, dy, false);
   });
-  // A drag's step of (dx, dy) px: the orbit 0.005 rad a pixel, the pan through move(). `direct` (a numbered Mouse smoothing
-  // choice): the camera takes the step together with its goal, so easeCam has nothing left of it; what other input (the
-  // wheel, the keys, the ground glide) left to ease stays.
+  // A drag's step of (dx, dy) px: the orbit 0.005 rad a pixel, the pan through move(); a move of no pixel (a button pressed
+  // mid-drag) makes no step and keeps the follow. `direct` (Mouse smoothing '3'): the camera takes the step together with
+  // its goal, so easeCam has nothing left of it; what other input (the wheel, the keys, the ground glide) left to ease stays.
   function dragBy(dx, dy, direct) {
     if (!dx && !dy) return;
     if (drag.b === 0) {
@@ -2932,8 +2974,8 @@
       if (direct) { cam.tx += camGoal.tx - x0; cam.tz += camGoal.tz - z0; }
     }
   }
-  // Once a frame before the camera eases (frameBody): a numbered choice's pointer at the frame `now` (null: all it holds,
-  // the drag's end) turned into the drag's step.
+  // Once a frame before the camera eases (frameBody): the '3' pointer at the frame `now` (null: all it holds, the drag's
+  // end) turned into the drag's step.
   function dragFrame(now) {
     if (!drag || !drag.p) return;
     var p = now === null ? drag.p.flush(drag.pos) : drag.p.at(now, drag.pos), dx = p.x - drag.px, dy = p.y - drag.py;
@@ -3010,8 +3052,8 @@
   }
   // Settings' "mouse smoothing" (#mouse-smoothing, 27.11; it replaced the "smooth camera" checkbox, remembered with the other
   // settings): 'current' eases every move of the user's camera as before, 'off' none of them (the unchecked checkbox);
-  // a numbered choice drives the drag through the frame loop's pointer object (dragFrame) and eases the rest
-  function smoothKind() { var el = $('mouse-smoothing'); return el ? el.value : 'current'; }
+  // '3' (as in build 1.36) drives the drag through the frame loop's pointer object (dragFrame) and eases the rest
+  function smoothKind() { var el = $('mouse-smoothing'); return el ? el.value : '3'; }   // '3' the default (27.11)
   function smoothCam() { return smoothKind() !== 'off'; }
   function dragDirect() { var k = smoothKind(); return k !== 'off' && !!(window.BullbaFrame && BullbaFrame.pointerDirect && BullbaFrame.pointerDirect(k)); }
   $('mouse-smoothing').onchange = function () { if (window.BullbaFrame) BullbaFrame.smoothing = this.value; };
@@ -3023,7 +3065,6 @@
     // a place comes (placeCamera)
     // 23.11 (the user on 1.32): following moves only the centre onto the vehicle; the camera's distance stays as it was
     if (r && !followPoint(r)) { followSrcShown = null; followWarn(null); }
-    $('free').classList.toggle('on', !r);
     renderList(true);
   }
   // Z15 (23.11, the user: a greyed row sent the camera "to a place where nobody was", sometimes flying, sometimes not). The
@@ -3103,7 +3144,6 @@
   Array.prototype.forEach.call(document.querySelectorAll('[data-speed]'), function (b) {
     b.onclick = function () { var v = $('speed-value'); v.value = b.dataset.speed; v.dispatchEvent(new Event('change')); };
   });
-  $('free').onclick = function () { setFollow(null); };
   Array.prototype.forEach.call(document.querySelectorAll('[data-layer]'), function (c) {
     c.onchange = function () {
       if (c.dataset.layer === 'objects') { if (c.checked) setObjectsMode($('sel-objects').value); else { layers.visual.visible = false; layers.objects.visible = false; } }
@@ -3181,11 +3221,11 @@
       clock: function (s) { return fmt(s - tBattle); },
       // the shot view takes the camera: no vehicle followed (the shots button follows its vehicle), free after Leave
       pick: function (row, j) { var sv = shotViewer(); if (sv) { setFollow(null); sv.open(row); } else jumpTo(j); },
-      hits: hitsOpener,
       changed: function () { renderList(false); } });
     return panel;
   }
-  // 'Hits' on a row: that shot in Bullba Hits' window - only for a battle Hits has (its index, data/index.js) and a row with
+  // The link to Bullba Hits (on a shots panel row until 27.11, now before the shot view's title: shot-view.js jumpLink,
+  // its option `hits`): that shot in Bullba Hits' window - only for a battle Hits has (its index, data/index.js) and a row with
   // a hit (Hits lists hits, not shots that met nothing). 'at' is the hit on the server's clock: the replay's server start +
   // the replay's time, the gameTime a Hits battle made from this replay stamps (replay_records.game_time); Hits looks the
   // hit up by attacker, target and that time (web/app.js openShot). In the game the mod opens or tells Hits' window
@@ -3246,7 +3286,9 @@
       ground: function (x, z) { return heightAt ? heightAt(x, -z) : null; },   // scene x, z -> the ground's scene y
       delay: function (id) { var r = fxById[id]; return r ? delayOf(r) : 0; },
       glow: glowMaterial, glowScale: glowScale,   // the flashes' glow material for the shell's dot (Z18)
-      foliage: shotFoliage, cutaway: shotCutaway, plantStencil: shotPlantStencil, sight: shotSight, contact: shotContact, seen: shotSeen });
+      foliage: shotFoliage, cutaway: shotCutaway, plantStencil: shotPlantStencil, sight: shotSight, contact: shotContact, seen: shotSeen,
+      // the open shot's link to Bullba Hits (27.11): the shots panel's vehicle is the focus, as the row's link had it
+      hits: function (row) { return hitsOpener(row, panel ? panel.shown() : null); } });
     return shotView;
   }
   // The battle's cached tracks already contain everything dynamic. Ask only for
@@ -3346,9 +3388,10 @@
     fxMarkMeshes.forEach(function (m) { var p = m.parent; while (p && p !== r.group) p = p.parent; if (p) m.visible = mat ? false : (hitsOn && t >= m.userData.first); });
   }
   // THE EPISODE'S FOLIAGE (20.11, NOTEBOOK T2): the foliage slider (setFoliage) forced to k while the shot view's episode
-  // runs; null puts the user's value back - unless he moved the slider meanwhile (then it is his)
+  // runs (the slider shows it, showFoliage); null puts the user's value back - unless he moved the slider meanwhile (then
+  // it is his: setFoliage dropped the forced value)
   var foliageForced = null;
-  function shotFoliage(k) { foliageForced = k; setFoliage(); }
+  function shotFoliage(k) { foliageForced = k; showFoliage(); }
   // Y14 (22.11): the target's bounding sphere (scene coordinates) for the see-through cut-out, or null: off
   var cutWorld = null, cutR = 0;
   function shotCutaway(centre, radius) {
@@ -4647,7 +4690,8 @@
   var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 6,
     read: settingsRead,
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
-    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-sky, #sw-flash, #speed-value, #sv-aim-circle')) });
+    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-sky, #rng-foliage, #sw-flash, #speed-value, #sv-aim-circle')),
+    own: settingOwn });
   // Z12: the panel opacity holds from the first paint, the battle list page with no battle too (restore comes after the map)
   (function () { var pa = $('rng-panel-a'); pa.value = settingStore.peek(pa); pa.oninput(); })();
 
@@ -4732,6 +4776,8 @@
     vehicles.forEach(function (r) { fxById[r.v.id] = r; });
     computeMuzzles();
     fxHits = battle.hits || []; fxMuzzles = battle.muzzles || [];
+    // the table of shots and hits takes the hits' contact points from here on (shots-panel.js linkHits builds it again)
+    Object.defineProperty(battle, 'contactAt', { value: hitContact, enumerable: false, configurable: true });
     buildDamage(); buildMarks(); hitsOn = true; $('sw-hits').checked = hitsOn;
     tEnd = battle.meta.end;
     var p3 = battle.meta.periods.filter(function (p) { return p[1] === 3; })[0];

@@ -302,7 +302,7 @@
         text+='; input '+d.input.perFrame.join('/')+' per frame, '+d.input.coalesced[0]+' coalesced (max '+d.input.coalesced[1]+')'+(d.input.cadence?' every '+d.input.cadence[0]+' ms (p95 '+d.input.cadence[1]+')':'')+(d.input.age?', age '+d.input.age[0]+' ms (p95 '+d.input.age[1]+')':'');
         // 27.11 (Mouse smoothing): how often the feed skipped samples while the pointer moved, and the drag's mode in force
         var g=feedGaps(cad);if(g){d.input.gaps=g;text+=', gaps 25+/33+ ms: '+g.over25+'/'+g.over33+' of '+g.n+', longest '+g.longest;}
-        if(k==='orbit'){d.input.smoothing=FL.smoothing||'current';text+=', smoothing '+d.input.smoothing;}}
+        if(k==='orbit'){d.input.smoothing=FL.smoothing||'3';text+=', smoothing '+d.input.smoothing;}}
       var cam=evenness(L.cam);if(cam.n||cam.repeats){d.camera=cam;text+='; camera step off '+cam.p50+' (p95 '+cam.p95+'), '+cam.repeats+' repeated';}
       var ring=evenness(L.ring);if(ring.n||ring.repeats){d.ring=ring;d.ring.radius=r1(L.rad*100);text+='; ring step off '+ring.p50+' (p95 '+ring.p95+'), '+ring.repeats+' repeated, radius step max '+d.ring.radius+' %';}
       if(L.slow.length){L.slow.sort(function(x,y){return y.dt-x.dt;});d.slowWhy=L.slow.slice(0,3).map(attribute);text+='; slow: '+d.slowWhy.join(', ');}

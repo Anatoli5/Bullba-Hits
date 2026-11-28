@@ -505,5 +505,100 @@
     var w=point(W,point(part.transform,p.position)),dx=w[0]-at.position[0],dz=w[2]-at.position[2],c=Math.cos(at.hullYaw),s=Math.sin(at.hullYaw);
     return {eye:[c*dx-s*dz,w[1]-at.position[1],s*dx+c*dz],pose:{yaw:at.turretYaw,pitch:at.gunPitch},from:from};
   }
-  root.ArmorShotContext={resolve:resolve,serverShot:serverShot,assume:assume,pick:pick,modeLabel:modeLabel,identical:identical,gunNotes:gunNotes,markOf:markOf,swapStart:swapStart,motionAt:motionAt};
+  /* THE TABLE OF SHOTS AND HITS (27.11.2026, the user's design): every tracer and every hit event of a battle laid out and
+     paired ONE TO ONE, IN SEQUENCE, by facts of the data; what stays unpaired says why. The replay's hit message carries no
+     shotID; what it does carry ties it to its shell (measured on the 40 latest stored battles, 27.11):
+     - SHOOTER: the hit's attacker is the tracer's shooter - exact;
+     - SHELL: the hit's effectsIndex is the tracer's effectsIndex - exact (2,301 of 2,301 pairs whose stop lay at the
+       contact point); a battle decoded before these fields were carried (null) skips the check;
+     - SPEED: the hit's shellVelocity is the shell's speed AT IMPACT - the tracer's speed at its end on its own arc (launch
+       velocity, gravity, the flight to the stop): |difference| median 0.007 m/s, flat guns at most 0.35 m/s, artillery at
+       most 3.57 m/s (the arc's flight time estimated from the stop); PAIR_SPEED is that largest measured residual. The
+       launch speed is not it: artillery hits differ from it by up to 40 m/s;
+     - PLACE: the tracer's end lies at the hit's own contact point - `place(hit, shot)` gives the metres from the end to
+       the NEAREST of the hit's placed points (a shell that pierces one part and stops on another: the end lies at the last;
+       27.11, Pz.Kpfw. Neu -> STK 2 point-blank, 0.23 m from the second point, 3.56 m from the first), or null when no
+       point is placed. Measured with the nearest point (3,245 hits in the stop's tick or up to two ticks later): median
+       0.07 m, 90 % 0.58, 99 % 1.80, the largest 4.81-5.09 m (three, the replay's pose off the drawn one), none 6-20 m -
+       the largest genuine distance is unchanged, so PAIR_PLACE stays at 6 m. Before that (the first point only): on the 3,041 hits with a
+       contact, the nearest end among the shooter's tracers of that shell before the hit: 2,917 within 3 m, 7 at 3-6 m (the
+       genuine ones - the hit in the stop's tick or the next - at most 5.1 m, where the replay's pose stood 1.2 m off the
+       drawn one), none at 6-8 m, then the tail of other shells. PAIR_PLACE is the largest genuine distance rounded up to
+       the metre; the pair's cost is that distance;
+     - ORDER: the hit comes at or after its tracer's stop (never before: 0 of 2,344; equal clocks in one tick, PAIR_SAME
+       the clock's rounding), and one shooter's pairs never cross - a later hit never takes an earlier tracer than an
+       earlier hit took; of several valid tracers the nearest end to the contact, then the latest in the sequence (a pair
+       resting on a contact point outranks one without);
+     - TIME, only where the place is not known: the hit at most PAIR_LAG s after the stop. With the contact placed no time
+       bound is needed - on the 40 battles a bound changes no pair (2,299 of 2,301 agree with the reference either way).
+       Without the contact, shooter + shell + speed + order alone gave 23 wrong pairs of 2,301 (a hit taking an older
+       tracer of the same shell, 12.6 s earlier in one case) where its own tracer never reached the client; the genuine
+       lag is whole ticks, at most two (0.2 s: 9 of 2,344; 0.1 s 192, 0 the rest), so PAIR_LAG is that measured largest
+       lag, after which 2 wrong pairs remain (two shells of one autocannon stopping in one tick, the same shell and speed).
+     A hit whose contact is not placed keeps the shooter, the shell, the speed, the order and this bound (placeKnown false).
+     shots[i] = {shooter, end (the stop's time), shell, speed (at the end)}; hits[j] = {t, attacker (null: not named),
+     shell, speed}. -> {hitShot[j] (tracer index or -1), shotHit[i] (hit index or -1), hitWhy[j], shotWhy[i] (null when
+     paired), placeKnown[j]}. Unpaired hits: 'shooter not named', 'no tracer of this shooter', 'no tracer of this
+     shooter with its shell' (shell or speed differ), 'no tracer of its shell stopped before it' (its tracer never reached
+     the recording client), 'no tracer of its shell ended at its contact point', 'no tracer of its shell stopped just
+     before it (its contact not placed)', 'its candidate tracers belong to other hits'; unpaired tracers: 'no hit' (a miss, or a hit the client was not sent). */
+  var PAIR_SPEED=3.6,PAIR_PLACE=6,PAIR_SAME=1e-3,PAIR_LAG=.2;
+  function pairShots(shots,hits,place,opts){
+    var lagMax=opts&&opts.lag!==undefined?opts.lag:PAIR_LAG;
+    var byShooter={},hitsBy={},hitWhy=[],shotWhy=[],placeKnown=[],memo={},i,j;
+    shots.forEach(function(s,k){(byShooter[s.shooter]||(byShooter[s.shooter]=[])).push(k);});
+    var hitShot=hits.map(function(){return -1;}),shotHit=shots.map(function(){return -1;});
+    function shellOk(h,s){return (h.shell==null||s.shell==null||h.shell===s.shell)&&(h.speed==null||s.speed==null||Math.abs(h.speed-s.speed)<=PAIR_SPEED);}
+    function after(h,s){return h.t-s.end>=-PAIR_SAME;}
+    // a valid pair: {d (metres to the contact, 0 when not known), known}; null: not valid
+    function edge(k,si){
+      var key=k+':'+si;if(key in memo)return memo[key];
+      var h=hits[k],s=shots[si],e=null;
+      if(shellOk(h,s)&&after(h,s)){var d=place?place(k,si):null;
+        if(d!=null?d<=PAIR_PLACE:lagMax==null||h.t-s.end<=lagMax+PAIR_SAME)e={d:d!=null?d:0,known:d!=null};}
+      return (memo[key]=e);
+    }
+    hits.forEach(function(h,k){
+      if(h.attacker==null||h.attacker<0){hitWhy[k]='shooter not named';return;}
+      var list=byShooter[h.attacker];
+      if(!list){hitWhy[k]='no tracer of this shooter';return;}
+      var shell=list.filter(function(si){return shellOk(h,shots[si]);});
+      if(!shell.length){hitWhy[k]='no tracer of this shooter with its shell';return;}
+      var before=shell.filter(function(si){return after(h,shots[si]);});
+      if(!before.length){hitWhy[k]='no tracer of its shell stopped before it';return;}
+      if(!before.some(function(si){return edge(k,si);})){hitWhy[k]=place&&before.some(function(si){return place(k,si)!=null;})?'no tracer of its shell ended at its contact point':'no tracer of its shell stopped just before it (its contact not placed)';return;}
+      (hitsBy[h.attacker]||(hitsBy[h.attacker]=[])).push(k);
+    });
+    Object.keys(hitsBy).forEach(function(who){
+      var H=hitsBy[who],S=byShooter[who].slice();
+      // the two sequences: the tracers by their stop; the hits by their time, those of one instant (a salvo, an
+      // autocannon's shells landing in one tick) in the order of the tracers that fit them best
+      S.sort(function(a,b){return shots[a].end-shots[b].end||a-b;});
+      var rank={};S.forEach(function(si,q){rank[si]=q;});
+      // (a hit with its contact: its nearest tracer; one without: its earliest valid one, so it never pushes past a neighbour)
+      function near(k){var b=Infinity,at=Infinity,blind=Infinity;S.forEach(function(si){var e=edge(k,si);if(!e)return;if(e.known){if(e.d<b){b=e.d;at=rank[si];}}else if(rank[si]<blind)blind=rank[si];});return at<Infinity?at:blind;}
+      var hk={};H.forEach(function(k){hk[k]=near(k);});
+      H.sort(function(a,b){return Math.abs(hits[a].t-hits[b].t)>PAIR_SAME?hits[a].t-hits[b].t:hk[a]-hk[b]||a-b;});
+      // how many of the shooter's tracers stopped before the hit: a pair's skip = those after its tracer (the latest wins)
+      var upto={};H.forEach(function(k){var c=0;S.forEach(function(si){if(shots[si].end<=hits[k].t+PAIR_SAME)c++;});upto[k]=c;});
+      // the alignment: F[x][y] = the best over the first x tracers and the first y hits - the most pairs, then the least
+      // pairs resting on a contact, then the least metres to the contact, then the fewest tracers skipped
+      var n=S.length,m=H.length,F=[],x,y;
+      function better(a,b){return a.p>b.p||a.p===b.p&&(a.k>b.k||a.k===b.k&&(a.c<b.c-1e-9||Math.abs(a.c-b.c)<=1e-9&&a.g<b.g));}
+      for(x=0;x<=n;x++){F[x]=[];for(y=0;y<=m;y++){
+        if(!x||!y){F[x][y]={p:0,k:0,c:0,g:0,from:null};continue;}
+        var o=F[x-1][y],r={p:o.p,k:o.k,c:o.c,g:o.g,from:'s'},q=F[x][y-1];
+        if(better(q,r))r={p:q.p,k:q.k,c:q.c,g:q.g,from:'h'};
+        var e=edge(H[y-1],S[x-1]);
+        if(e){var d=F[x-1][y-1],t={p:d.p+1,k:d.k+(e.known?1:0),c:d.c+e.d,g:d.g+Math.max(0,upto[H[y-1]]-x),from:'p'};if(better(t,r))r=t;}
+        F[x][y]=r;}}
+      for(x=n,y=m;x&&y;){var f=F[x][y].from;
+        if(f==='p'){var k=H[y-1],si=S[x-1];hitShot[k]=si;shotHit[si]=k;placeKnown[k]=edge(k,si).known;x--;y--;}
+        else if(f==='s')x--;else y--;}
+    });
+    for(j=0;j<hits.length;j++)if(hitShot[j]<0){if(!hitWhy[j])hitWhy[j]='its candidate tracers belong to other hits';}else hitWhy[j]=null;
+    for(i=0;i<shots.length;i++)shotWhy[i]=shotHit[i]<0?'no hit':null;
+    return {hitShot:hitShot,shotHit:shotHit,hitWhy:hitWhy,shotWhy:shotWhy,placeKnown:placeKnown};
+  }
+  root.ArmorShotContext={pairShots:pairShots,PAIR_PLACE:PAIR_PLACE,PAIR_SPEED:PAIR_SPEED,PAIR_LAG:PAIR_LAG,resolve:resolve,serverShot:serverShot,assume:assume,pick:pick,modeLabel:modeLabel,identical:identical,gunNotes:gunNotes,markOf:markOf,swapStart:swapStart,motionAt:motionAt};
 }(typeof window==='undefined'?globalThis:window));

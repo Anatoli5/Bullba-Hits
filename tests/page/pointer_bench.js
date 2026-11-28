@@ -137,9 +137,11 @@
     out.x += (this.lx - this.bx[j]) / dt * h; out.y += (this.ly - this.by[j]) / dt * h; return out;
   };
 
-  // The resampling modes (rs5, rs12 and the kept 32-35) are the product's own since 27.11: web/frame.js holds them
-  // (BullbaFrame.Resample, BullbaFrame.pointer(kind)) and the viewers' "Mouse smoothing" setting picks one; the bench
-  // takes them from there, so what it measures is what the game runs. Resample(lag, ahead, stale): the position `lag` ms
+  // The resampling modes (rs5, rs12 and the modes 32-35 the owner compared in the game). From 27.11 to build 1.36 they
+  // were the product's own (web/frame.js, the "Mouse smoothing" setting's numbered choices); the owner kept Current and
+  // Off only, so the product dropped them and their code lives here again, as it was there - in a closure of its own
+  // (its own `asMoving`, `stale`, `keep`), under the product's interface (push, at(T, out) with out.more, flush).
+  // Resample(lag, ahead, stale): the position `lag` ms
   // before the frame, between two real samples when the newest one is late enough, else carried past the newest by the
   // line through the two newest, at most `ahead` ms (how Android evens touch input against the display's refresh: 5 ms
   // behind, at most 8 ms ahead); the hand counts as standing after `stale` ms without a sample. No display delay is taken
@@ -147,10 +149,85 @@
   // measured: the tears follow the feed's long intervals, where the pointer waits at 8 ms past the newest sample and then
   // jumps): carried up to `ahead` ms and standing only after `stale` ms, a late sample finds the pointer about where the
   // hand is. Shared(p): such a pointer object under the bench's interface (at(T, target, out); the target is not used).
+  var Kept = (function () {
+    var KEEP = 24, RS_AHEAD = 8;
+    var asMoving = false;   // set by KSpread while it asks where its inner mode stood before a new sample (that sample proves the hand had not stopped)
+    function keep(c, t, x, y) { c.n = (c.n || 0) + 1; c.lt = t; c.lx = x; c.ly = y; }
+    function stale(c, T, out) { if (c.n && (asMoving || T - c.lt <= (c.stale || STALE))) return false; out.x = c.lx; out.y = c.ly; return true; }
+    function Resample(back, ahead, staleMs) { this.back = back; this.ahead = ahead || RS_AHEAD; this.stale = staleMs || 0; this.reset(); }
+    Resample.prototype.reset = function () { this.n = 0; this.bt = []; this.bx = []; this.by = []; };
+    Resample.prototype.push = function (t, x, y) {
+      if (this.n && t < this.lt) t = this.lt;
+      keep(this, t, x, y); this.bt.push(t); this.bx.push(x); this.by.push(y);
+      if (this.bt.length > KEEP) { this.bt.shift(); this.bx.shift(); this.by.shift(); }
+    };
+    Resample.prototype.at = function (T, out) {
+      out = out || {x: 0, y: 0, more: false};
+      if (!this.n) { out.more = false; return out; }
+      out.more = true;
+      if (stale(this, T, out)) { out.more = false; return out; }
+      var S = T - this.back, n = this.bt.length, j = n - 1, lim = this.stale || STALE;
+      out.x = this.lx; out.y = this.ly;
+      if (S >= this.lt) {
+        j = n - 2; while (j >= 0 && this.lt - this.bt[j] < 4) j--;
+        if (j < 0 || this.lt - this.bt[j] > lim) return out;
+        var dt = this.lt - this.bt[j], h = Math.min(S - this.lt, this.ahead);
+        out.x += (this.lx - this.bx[j]) / dt * h; out.y += (this.ly - this.by[j]) / dt * h; return out;
+      }
+      while (j > 0 && this.bt[j - 1] > S) j--;
+      if (j === 0) { out.x = this.bx[0]; out.y = this.by[0]; return out; }
+      var a = j - 1, sp = this.bt[j] - this.bt[a], f = sp > 0 && sp <= lim ? Math.max(0, (S - this.bt[a]) / sp) : 1;
+      out.x = this.bx[a] + (this.bx[j] - this.bx[a]) * f; out.y = this.by[a] + (this.by[j] - this.by[a]) * f; return out;
+    };
+    Resample.prototype.flush = function (out) {
+      out = out || {x: 0, y: 0, more: false};
+      if (this.n) { out.x = this.lx; out.y = this.ly; this.lt = -Infinity; }
+      out.more = false; return out;
+    };
+    // The bench's Spread (below) without its `vol` variant, under the product's interface, as the game ran it.
+    function KSpread(inner, tau) { this.inner = inner; this.tau = tau; this.reset(); }
+    KSpread.prototype.reset = function () { this.inner.reset(); this.q = []; this.ex = this.ey = 0; this.ft = null; this.has = false; this.was = false; this.px = this.py = 0; };
+    KSpread.prototype.push = function (t, x, y) { this.q.push(t, x, y); };
+    KSpread.prototype.at = function (T, out) {
+      out = out || {x: 0, y: 0, more: false};
+      var q = this.q, fresh = q.length > 0, bx = 0, by = 0, i;
+      if (fresh && this.has) { asMoving = true; try { this.inner.at(T, out); } finally { asMoving = false; } bx = out.x; by = out.y; }
+      for (i = 0; i < q.length; i += 3) this.inner.push(q[i], q[i + 1], q[i + 2]);
+      q.length = 0;
+      this.inner.at(T, out);
+      if (!this.inner.n) return out;
+      var standing = T - this.inner.lt > STALE;
+      if (fresh && this.has) { this.ex += bx - out.x; this.ey += by - out.y; }
+      else if (standing && !this.was && this.ft !== null) { this.ex += this.px - out.x; this.ey += this.py - out.y; }
+      if (this.ft !== null) { var k = Math.exp(-(T - this.ft) / this.tau); this.ex *= k; this.ey *= k; }
+      var el = hyp(this.ex, this.ey);
+      if (el > 300 || el < SPREAD_CUT) this.ex = this.ey = 0;
+      if (fresh) this.has = true;
+      this.was = standing; this.px = out.x; this.py = out.y; this.ft = T;
+      out.x += this.ex; out.y += this.ey; out.more = out.more || this.ex !== 0 || this.ey !== 0;
+      return out;
+    };
+    KSpread.prototype.flush = function (out) {
+      var q = this.q;
+      for (var i = 0; i < q.length; i += 3) this.inner.push(q[i], q[i + 1], q[i + 2]);
+      q.length = 0; this.ex = this.ey = 0; this.ft = null; this.has = false; this.was = false;
+      return this.inner.flush(out);
+    };
+    // The numbered modes as the owner named them in the game: 32 / 34 resample 12 / 5 ms, 33 / 35 the same spread over 40 ms.
+    function mode(no) {
+      switch (no) {
+        case 32: return new Resample(12, 70, 100);
+        case 33: return new KSpread(new Resample(12, 70, 100), 40);
+        case 34: return new Resample(5, 70, 100);
+        case 35: return new KSpread(new Resample(5, 70, 100), 40);
+      }
+      throw new Error('no kept mode ' + no);
+    }
+    return {Resample: Resample, Spread: KSpread, mode: mode};
+  }());
   function Shared(p) { this.p = p; }
   Shared.prototype.push = function (t, x, y) { this.p.push(t, x, y); };
   Shared.prototype.at = function (T, target, out) { return this.p.at(T, out); };
-  function framed() { return !!(root.BullbaFrame && root.BullbaFrame.pointer && root.BullbaFrame.Resample); }
   // The user's idea (26.11): many past samples and higher orders of change - speed, its change, the change of that.
   // A curve of degree `order` through the past samples, carried to the moment the frame is seen. `exact`: through the
   // newest order + 1 samples exactly (differences of orders 1..order, each from the fewest samples that give it);
@@ -413,12 +490,12 @@
     {id: 'taylor2s', color: '#ef9a9a', name: 'Скорость и её изменение, промах раскатывается за 40 мс', make: function () { return new Spread(new Poly(2, 0, true), 40, false); }},
     {id: 'adapt3s', color: '#f8bbd0', name: 'Обучаемое по трём шагам, промах раскатывается за 40 мс', make: function () { return new Spread(new Adaptive(3, 40), 40, false); }},
     {id: 'adapt3v', color: '#e91e63', name: 'Обучаемое по трём шагам, раскатка по тому, насколько колбасит', make: function () { return new Spread(new Adaptive(3, 40), 40, true); }},
-    {id: 'rs5', color: '#aed581', name: 'Пересчёт на кадр минус 5 мс (как у касаний в Android)', make: function () { return new Shared(new root.BullbaFrame.Resample(5)); }, needs: framed},
-    {id: 'rs12', color: '#4db6ac', name: 'Пересчёт на кадр минус 12 мс', make: function () { return new Shared(new root.BullbaFrame.Resample(12)); }, needs: framed},
-    {id: 'rs12b', color: '#26a69a', name: 'Пересчёт на кадр минус 12 мс, пропуск в подаче достраивается по прямой', make: function () { return new Shared(root.BullbaFrame.pointer('32')); }, needs: framed},
-    {id: 'rs12bs', color: '#80deea', name: 'То же, и промах после пропуска раскатывается за 40 мс', make: function () { return new Shared(root.BullbaFrame.pointer('33')); }, needs: framed},
-    {id: 'rs5b', color: '#c5e1a5', name: 'Пересчёт на кадр минус 5 мс, пропуск в подаче достраивается по прямой', make: function () { return new Shared(root.BullbaFrame.pointer('34')); }, needs: framed},
-    {id: 'rs5bs', color: '#dcedc8', name: 'То же (минус 5 мс), и промах раскатывается за 40 мс', make: function () { return new Shared(root.BullbaFrame.pointer('35')); }, needs: framed}
+    {id: 'rs5', color: '#aed581', name: 'Пересчёт на кадр минус 5 мс (как у касаний в Android)', make: function () { return new Shared(new Kept.Resample(5)); }},
+    {id: 'rs12', color: '#4db6ac', name: 'Пересчёт на кадр минус 12 мс', make: function () { return new Shared(new Kept.Resample(12)); }},
+    {id: 'rs12b', color: '#26a69a', name: 'Пересчёт на кадр минус 12 мс, пропуск в подаче достраивается по прямой', make: function () { return new Shared(Kept.mode(32)); }},
+    {id: 'rs12bs', color: '#80deea', name: 'То же, и промах после пропуска раскатывается за 40 мс', make: function () { return new Shared(Kept.mode(33)); }},
+    {id: 'rs5b', color: '#c5e1a5', name: 'Пересчёт на кадр минус 5 мс, пропуск в подаче достраивается по прямой', make: function () { return new Shared(Kept.mode(34)); }},
+    {id: 'rs5bs', color: '#dcedc8', name: 'То же (минус 5 мс), и промах раскатывается за 40 мс', make: function () { return new Shared(Kept.mode(35)); }}
   ];
   // `no`: the mode's number as the owner names it (its 1-based place here), fixed once. `out`: rejected by the owner by
   // eye on 27.11 and kept only so the numbers stay (impressions in outputs/pointer-bench-modes-2026-11-26.md);

@@ -11,7 +11,8 @@
  *    Chrome, beside a stand-in team list, opened for the player's own vehicle and for the enemy with the most shots.
  * The one number: the rows the panel shows for a vehicle = its shots in the replay (its tracers, a ricochet's own tracer not
  * counted) + the hits it took (showDamageFromShot on it) + its hits with no tracer of his ending within 0.15 s - counted
- * here from the battle object directly, not by the panel's code. And (20.11) its height: 15 team rows beside a 2-row
+ * here from the battle object directly, not by the panel's code; since 27.11 less the hits the battle's table of shots and
+ * hits pairs with a tracer outside that window (shot-context.js pairShots, tests/test_shot_table.cjs). And (20.11) its height: 15 team rows beside a 2-row
  * tournament list as beside a full one (the team lists stand in with playback.html's own styles and renderList's row
  * markup), held to the lists' bottom in a low window. Also: a row's click asks for the battle 2 s before the
  * shot with a camera; Hits' row markup (a .hit button with the tile, the icon column and the outcome); no page error.
@@ -34,7 +35,8 @@ function expected(b, id) {
   const shots = b.shots, tracers = shots.filter((s) => s[1] === id && !s[2]);
   const ends = shots.filter((s) => s[1] === id).map((s) => s[10]);
   const taken = b.hitEvents.filter((h) => h[1] === id);
-  const byHim = b.hitEvents.filter((h) => h[2] === id && h[1] !== id && !ends.some((e) => Math.abs(e - h[0]) <= 0.15));
+  const late = require(path.join(ROOT, 'web', 'playback', 'shots-panel.js')).linkHits(b).hitShot;
+  const byHim = b.hitEvents.filter((h, i) => h[2] === id && h[1] !== id && !ends.some((e) => Math.abs(e - h[0]) <= 0.15) && late[i] < 0);
   return {rows: tracers.length + taken.length + byHim.length, shots: tracers.length, taken: taken.length, untraced: byHim.length};
 }
 
@@ -56,7 +58,7 @@ function expected(b, id) {
     const stream = await B.source(info.source.kind, B.unb64(src), info.id);
     const battle = B.build(defs, info, stream).battle;
     check('the battle keeps every hit event of the replay (hitEvents) and the tracers\' calibre', Array.isArray(battle.hitEvents) && battle.hitEvents.length > 30 &&
-      battle.shotFields.indexOf('caliber') === 15 && battle.shots.every((s) => s.length === 16) && Number.isFinite(battle.meta.serverStart),
+      battle.shotFields.indexOf('caliber') === 15 && battle.shotFields.indexOf('effectsIndex') === 17 && battle.shots.every((s) => s.length === 18) && battle.hitEventFields.indexOf('shellVelocity') === 6 && Number.isFinite(battle.meta.serverStart),
       JSON.stringify({hitEvents: battle.hitEvents && battle.hitEvents.length, fields: battle.shotFields, serverStart: battle.meta.serverStart}));
     // the link of a shot to the hits it made (the panel's model under node): what share of the shots that met a vehicle
     const S = require(path.join(ROOT, 'web', 'playback', 'shots-panel.js'));
@@ -68,7 +70,7 @@ function expected(b, id) {
     // the page: the panel's files as they ship, a stand-in team list as the anchor, the battle as the viewer holds it
     const web = path.join(stage, 'web');
     fs.mkdirSync(path.join(web, 'playback'), {recursive: true});
-    for (const f of ['hit-rows.js', 'rows.css', 'playback/shots-panel.js', 'playback/shots-panel.css']) fs.copyFileSync(path.join(ROOT, 'web', f), path.join(web, f));
+    for (const f of ['hit-rows.js', 'rows.css', 'shot-context.js', 'playback/shots-panel.js', 'playback/shots-panel.css']) fs.copyFileSync(path.join(ROOT, 'web', f), path.join(web, f));
     const plain = JSON.parse(JSON.stringify(battle, (k, v) => (ArrayBuffer.isView(v) ? Array.from(v) : v)));
     fs.writeFileSync(path.join(web, 'panel-battle.js'), 'window.BATTLE = ' + JSON.stringify(plain) + ';\n');
     // the viewer's own styles (playback.html's inline block: the team rows, the lists' room, the panel's limit), then the
@@ -76,7 +78,7 @@ function expected(b, id) {
     const viewerStyle = /<style>([\s\S]*?)<\/style>/.exec(fs.readFileSync(path.join(ROOT, 'web', 'playback.html'), 'utf8'))[1];
     fs.writeFileSync(path.join(web, 'panel-test.html'), '<!doctype html><html><head><meta charset="utf-8"><style>' + viewerStyle + '</style><link rel="stylesheet" href="rows.css">' +
       '<link rel="stylesheet" href="playback/shots-panel.css"></head><body><div id="list-own" class="tlist own"></div><div id="list-enemy" class="tlist enemy"></div>' +
-      '<script src="panel-battle.js"></script><script src="hit-rows.js"></script><script src="playback/shots-panel.js"></script></body></html>');
+      '<script src="panel-battle.js"></script><script src="hit-rows.js"></script><script src="shot-context.js"></script><script src="playback/shots-panel.js"></script></body></html>');
     browser = await launch({width: 1280, height: 720});
     if (!browser) skip('no Chrome or Edge on this machine');
     const page = await browser.open('file:///' + path.join(web, 'panel-test.html').replace(/\\/g, '/'));
@@ -108,9 +110,9 @@ function expected(b, id) {
         " link: open ? {icon: !!open.querySelector('img.mod-icon[src=\"menu-icon.png\"]'), text: open.getAttribute('aria-label'), title: open.title.split('\\n')} : null}; })()");
       check(label + ': the panel shows one row per shot and per hit taken - ' + got.count + ' rows (' + want.shots + ' shots, ' + want.taken + ' hits taken, ' + want.untraced + ' hits with no tracer)',
         got.count === want.rows && got.shown === id, JSON.stringify({got: got, want: want}));
-      check(label + ': beside its team list from its top, its own scroll; Hits\' row markup; the Bullba Hits link (the mod icon, its accessible name, a title, what it does, when shown)',
+      check(label + ': beside its team list from its top, its own scroll; Hits\' row markup; no Bullba Hits link on a row (27.11: it stands by the shot view title)',
         Math.abs(got.top) < 1 && got.beside > 0 && got.beside < 20 && got.scroll === 'auto' && got.markup === 'vehicle-tile hit-crits hit-outcome' &&
-        got.link && got.link.icon && got.link.text === 'Bullba Hits' && got.link.title.length === 3 && /^Opens this shot in the Bullba Hits window/.test(got.link.title[1]), JSON.stringify(got));
+        got.link === null, JSON.stringify(got));
       // the one number (20.11): the panel is as tall as a full team list of 15 rows, whatever its own list holds
       const full = 15 * lists.pitch;
       check(label + ': the panel ' + got.height.toFixed(1) + ' px tall = 15 team rows ' + full.toFixed(1) + ' px, beside a list of ' + got.list.toFixed(1) + ' px',
@@ -146,8 +148,8 @@ function expected(b, id) {
       " out.contrast = {fadedRedToFrame: ratio(dimRed, fr), fadedMintToFrame: ratio(dimMint, fr), fadedRedToRow: ratio(dimRed, rowBg), hitsFadedRedToFrame: ratio(oldRed, fr), hitsFadedMintToFrame: ratio(oldMint, fr), hitsFadedRedToRow: ratio(oldRed, rowBg)};" +
       " var lk = P.element.querySelector('.sp-open');" +
       " out.team = {name: ty(tile.querySelector('.vt-name')), player: ty(tile.querySelector('.pl')), tier: ty(tile.querySelector('.vt-tier')), button: px(team.querySelector('.sp-btn'), 'fontSize'), line: px(tile, 'lineHeight'), height: tile.getBoundingClientRect().height};" +
-      " out.shot = {name: ty(row.querySelector('.vt-name')), tier: ty(row.querySelector('.vt-tier')), figure: ty(row.querySelector('.hit-damage, .hit-result')), arrow: ty(row.querySelector('.outcome-dir')), time: ty(row.querySelector('.hit-time')), link: ty(lk)," +
-      "  height: row.getBoundingClientRect().height, flag: !!row.querySelector('.vehicle-tile[data-nation]'), role: !!row.querySelector('.vt-role'), linkName: lk.getAttribute('aria-label'), panelWidth: P.element.getBoundingClientRect().width};" +
+      " out.shot = {name: ty(row.querySelector('.vt-name')), tier: ty(row.querySelector('.vt-tier')), figure: ty(row.querySelector('.hit-damage, .hit-result')), arrow: ty(row.querySelector('.outcome-dir')), time: ty(row.querySelector('.hit-time')), link: lk ? ty(lk) : null," +
+      "  height: row.getBoundingClientRect().height, flag: !!row.querySelector('.vehicle-tile[data-nation]'), role: !!row.querySelector('.vt-role'), linkName: lk ? lk.getAttribute('aria-label') : null, panelWidth: P.element.getBoundingClientRect().width};" +
       " out.teams = [].map.call(document.querySelectorAll('.tlist .veh-tile'), function (x) { var cs = getComputedStyle(x), en = !!x.closest('.tlist.enemy'); return {enemy: en, w: parseFloat(cs.borderLeftWidth), c: cs.borderLeftColor, ok: parseFloat(cs.borderLeftWidth) === 3 && cs.borderLeftColor === (en ? C.red : C.mint)}; });" +
       " return out; })(" + own + ", " + enemy + ", " + ownTeam + ")");
     console.log('     type and box (px): team row ' + JSON.stringify(look.team) + '\n     shot row ' + JSON.stringify(look.shot) + '\n     edge contrast ' + JSON.stringify(look.contrast));
@@ -156,8 +158,8 @@ function expected(b, id) {
     check('R2: one text line of a shot row = one line of a team row (px size/line): name ' + Sh.name + ' = ' + T.name + ' (nickname ' + T.player + '), figures ' + Sh.figure + ', ' + Sh.arrow +
       ' = ' + T.name + ', tier ' + Sh.tier + ' = ' + T.tier + ', time ' + Sh.time + ' and link ' + Sh.link + ' = button ' + small + '; the row ' + Sh.height + ' px (two lines; 1.14: 50 px), the team row ' + T.height + ' px',
       Sh.name === T.name && T.name === T.player && Sh.figure === T.name && Sh.arrow === T.name && Sh.tier === T.tier && Sh.time === small && Sh.height <= 2 * T.height + 2, JSON.stringify(look.team) + ' ' + JSON.stringify(look.shot));
-    check('R2: nothing of a row lost - the tile keeps its flag and role mark, the link its name, no figure or time cut (' + look.cut.length + ' cut in ' + look.rows.length + ' rows); names cut short: ' + look.namesCut + ' of ' + look.names + ' (panel ' + Sh.panelWidth + ' px)',
-      Sh.flag && Sh.role && Sh.linkName === 'Bullba Hits' && !look.cut.length, JSON.stringify(look.cut.slice(0, 5)));
+    check('R2: nothing of a row lost - the tile keeps its flag and role mark, no link, no figure or time cut (' + look.cut.length + ' cut in ' + look.rows.length + ' rows); names cut short: ' + look.namesCut + ' of ' + look.names + ' (panel ' + Sh.panelWidth + ' px)',
+      Sh.flag && Sh.role && Sh.linkName === null && !look.cut.length, JSON.stringify(look.cut.slice(0, 5)));
     const badRows = look.rows.filter((r) => !r.ok), badTeams = look.teams.filter((r) => !r.ok), by = (f) => look.rows.filter(f).length;
     check('R3: the left edge, 3 px, by the shooter\'s team: ' + (look.rows.length - badRows.length) + ' of ' + look.rows.length + ' shot rows (' + by((r) => r.side === 'ally') + ' an ally\'s shot mint, ' +
       by((r) => r.side === 'enemy') + ' an enemy\'s red, ' + by((r) => r.side === 'unknown') + ' shooter not named; ' + by((r) => r.none) + ' faded with no damage; in the enemy\'s panel ' +

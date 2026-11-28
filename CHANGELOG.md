@@ -2,6 +2,16 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.37 (2026-11-28)
+
+- **Mouse smoothing:** the numbered trial modes 32-35 are removed from Hits and Replays; Current, Off and 3 remain, and 3 is now the default. A removed mode you had chosen becomes 3; a choice of Current or Off is kept.
+- The link between Hits and Replays has moved off the shot tiles onto the screen and is easier to see: in Hits it stands in the top line beside the battle while a hit is selected, in Replays beside the title of the open shot view, as a small button with a yellow frame.
+- Hits: the grid lines of the running gear, spaced armour and the gun's outer parts are now a solid light grey, so these parts no longer seem to vanish from some angles; the Grid sliders set the main armour's lines.
+- Replays: the Foliage slider has moved from Settings to the top line, beside the sky switch, and always shows the see-through in force: the shot view's 0.5 no longer hides behind a slider at 0 (as after a restart), and moving the slider there takes effect.
+- Replays: the "Free camera" button is gone from the playback bar - dragging the map or moving with the keys frees the camera as before.
+- Replays: the HP number now stands on the HP bar of the marker over each vehicle; the vehicle's name has its line to itself.
+- Replays: every hit is now paired with its own shell's tracer, one to one and in firing order - the same shooter, the same shell and its speed, the tracer ending at the hit's own point. A hit the replay reports a few ticks after its shell stopped is no longer split into "No hit in the replay" and a separate hit, the shells of fast-firing guns and double shots each keep their own hit, and the shot view follows the shell's own tracer; the 100 m placeholder line remains only for a hit whose tracer is not in the replay, and the row's tooltip says why.
+
 ## 1.36 (2026-11-27)
 
 - **Hit archive:** Bullba Hits now keeps a compact archive of every hit that can show where a vehicle's internal modules sit - penetrations, HE hits that did not penetrate, and every hit with a damaged module, injured crew, a fire or an ammo-rack effect - with the module and crew it damaged where the game reported them. It is kept for good in `archive\` beside your recorded battles (about 32 bytes a hit, outside the replay limit). After the update, your battles already recorded are added once in the background, oldest first.

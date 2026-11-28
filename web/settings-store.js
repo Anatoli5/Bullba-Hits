@@ -30,7 +30,9 @@
   // One page's store. o: key (the localStorage key), version (written as v), controls (the elements), and optionally
   // read(box) -> the values of a parsed box (the page's migrations; default box.values), legacy() -> values from an older
   // store when there is no box, extra() -> more fields written into the box, keep(el) -> false: the control is saved but
-  // not restored, keepOnReset() -> true: a reset writes the box again at once (it holds more than these controls).
+  // not restored, keepOnReset() -> true: a reset writes the box again at once (it holds more than these controls),
+  // own(el) -> the value to keep for a control that may show a passing value (the replay viewer's foliage while the
+  // shot view forces it, 27.11); undefined: the control's shown value.
   function bind(o){
     var defaults={},timer=null;
     function stored(){
@@ -46,7 +48,7 @@
     // the wheel stall (user, 24.09). Leaving the page writes a pending save at once.
     function saveNow(){
       if(timer!==null){window.clearTimeout(timer);timer=null;}
-      var values={};o.controls.forEach(function(el){values[el.id]=value(el);});
+      var values={};o.controls.forEach(function(el){var own=o.own?o.own(el):undefined;values[el.id]=own!==undefined?own:value(el);});
       var box={v:o.version,values:values};
       if(o.extra){var more=o.extra();Object.keys(more).forEach(function(k){box[k]=more[k];});}
       try{window.localStorage.setItem(o.key,JSON.stringify(box));}catch(e){}
