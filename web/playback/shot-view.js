@@ -22,8 +22,9 @@
    - A click on the target pins a point (Hits' pinAt, through this camera), read in Hits' own words (web/armor-line.js).
    - the hit's scene rebuilt from the replay (web/local-data.js scene(battle, id, 'replay')), found by local-data.js hitAt;
      the shot's tracer, stop and aim blocks (web/shot-context.js) and the shell at the hit's range (web/shot-shell.js).
-   Parts of the target this page does not draw (an outer track pair, an armoured prefab) are drawn for the shot view from
-   the scene's own models (extras), so the paint and the geometry agree.
+   The target's parts are this page's own drawing of the vehicle: playback.js vehicleModel assembles every part by Hits'
+   rules (local-data.js partBody, viewer.js carrierOf), so nothing is added for the shot view (the extras of 20.11 -
+   28.11, which drew the parts that page left out, are gone).
 
    The eye (21.11, NOTEBOOK S2): from the episode's start the camera rides with the shooter, first person (camera()):
    - the replay's own player with his camera recorded over the whole episode (playback.js shotRecordedOk: no gap over
@@ -119,6 +120,10 @@
    plantStencil(on), sight() -> Promise<the sight file's value | null>}; heldPose(id, t) -> the clock to pose vehicle id at,
    or null (the shooter held at the shot); targetPose(id, t) -> {world, yaw, pitch} or null (the target at the server's
    moment from the hit on); drawsShot(index, t) -> whether the view draws that shot's flight itself.
+   28.11 (BACKLOG 132): o.pathObjects(row) -> {passed [{item, name}], shared (count), broke (count)} or null - the map objects
+   the row's shell flew through (playback.js shotPathObjects); the hit line reads its shell with them (shot-shell.js
+   onPath: the client's listed loss each), the circle without; o.pathGhosts(row, objects | null) draws them see-through
+   and tinted on the path, with a mark where the path enters each, for the whole mode (sets objects.undrawn).
    21.11: o.contact(hit event index, t) -> {point, dir} (scene: the page's placed hit point and the server segment's direction
    at the hit's clock t) or null, o.seen(id, t) -> whether the replay has the vehicle in sight then (the stub, BACKLOG 119);
    row() -> the row on screen or null; heldHits() -> its hit events' indices (the contact dot, BACKLOG 121) or null.
@@ -174,6 +179,15 @@
     return out;
   }
   function num(s, d) { var n = Number(s); return isFinite(n) ? n : d; }
+  // 28.11 (the owner, of 1.37): the target model's own look in the shot view - Replays' Settings > Shot view target, three
+  // sliders in percent (playback.js shotTargetLook: lineBrightness, lineOpacity, trackOpacity): the grid lines of the outer
+  // layers (running gear, screens, the gun's zero-damage parts: viewer.js setOuterOutline) and the fill of the running gear
+  // and screens (setTrackOpacity, Hits' Screen opacity). No own look (null): the lines follow Hits' Grid, the fill Hits'
+  // stored Screen opacity (L), as before 28.11.
+  function ownLook(v, own, L) {
+    if (own) v.setOuterOutline(num(own.lineBrightness, 40) / 100, num(own.lineOpacity, 50) / 100); else v.setOuterOutline(null);
+    v.setTrackOpacity(num(own ? own.trackOpacity : L && L['track-opacity'], 20) / 100);
+  }
   function wallNow() { return root.performance && root.performance.now ? root.performance.now() : Date.now(); }
   // Size only: replay_aim_other.Shooter's 0.1 s grid, lagged central differences,
   // held rotation samples and typical unknown build. The direction estimator stays
@@ -449,7 +463,7 @@
     var Data = root.ArmorInspectorData;
     if (Data && Data.setBase) Data.setBase(o.dataBase || '');
     var S = { row: null, mode: null, start: 0, stop: null, hitT: null, armed: false, target: null, held: null, viewer: null,
-      error: null, note: '', hits: null, data: null, rec: null, aim: null, token: 0, haveA: false, veiled: false, extras: [],
+      error: null, note: '', hits: null, data: null, rec: null, aim: null, token: 0, haveA: false, veiled: false,
       look: null };
     var Z = new T.Matrix4().makeScale(1, 1, -1), M = new T.Matrix4(), N = new T.Matrix4(), A = new T.Matrix4(), AInv = new T.Matrix4();
     var V3 = new T.Vector3(), scaleTmp = new T.Vector3(), box = new T.Box3(), size = new T.Vector2();
@@ -496,8 +510,8 @@
     function progress(text, tip) { placeholder(cellA, 'Hit line', text, tip || HIT_TIP); fillCircle(cellA, null); }
     // 22.11 (NOTEBOOK Y17), 23.11 (Z1): one ⚠ beside the title, its words in its tooltip, shown only when THIS shot has
     // something rebuilt that nothing else on screen marks: the simulated framing, the artillery view, a straight line for
-    // want of an arc or an arc moved off the drawn muzzle, the server circle taken from the server's gun update, the target's
-    // turret and gun as this viewer cannot pose them, an assumed shell. Not listed (always so, or marked elsewhere): the arc
+    // want of an arc or an arc moved off the drawn muzzle, the server circle taken from the server's gun update, the target
+    // drawn from a model other than the record's (modelMatch, modelNote), an assumed shell. Not listed (always so, or marked elsewhere): the arc
     // starting at the drawn muzzle, another vehicle's circle (dashed, its tile says "estimate").
     var reconWarn = warnMark('Reconstructed, not recorded');
     function reconItems() {
@@ -509,7 +523,7 @@
       }
       if (S.reconFraming) out.push(S.reconFraming);
       if (S.serverFromGun) out.push('Server circle (dashed): taken from the server’s gun update - the game was not showing it then; its distance is the cursor point’s');
-      if (S.data && !S.posed) out.push('Target: its turret and gun as the record has them - this viewer’s model of it differs');
+      var drawnNote = S.data ? modelNote(S.match) : null; if (drawnNote) out.push(drawnNote);
       if (S.rec && S.rec.guess) out.push('Shell: assumed - the record does not name the shell this shot fired');
       return out;
     }
@@ -530,16 +544,25 @@
       '• Click again: towards the target\n• From the free camera: back onto the shot’s line first\n• The aim circles and the sight are not drawn while looking back';
     back.onclick = function () { lookBack(); };
     shown(stubWarn, false); shown(shellWarn, false); shown(reconWarn, false);
-    // 27.11 (the owner): the open shot's link to Bullba Hits stands before the title (until then on each shots panel row):
-    // hit-rows.js openLink, the widget Hits' heading carries back here (rows.css .view-jump); jumpLink places it on open
+    // 27.11 (the owner): the open shot's link to Bullba Hits (until then on each shots panel row): hit-rows.js openLink, the
+    // widget Hits carries back here (rows.css .view-jump). 28.11 (the owner: before the shot bar's title it read as the
+    // bar's icon): a row of its own under the page's top bar (o.jumpRow, playback.html #sv-jump-row), as tall as the bar's
+    // battle tile (o.jumpTile) - shown while a shot with something to open in Hits is open; jumpLink places it on open,
+    // dropJump takes it away on leaving
     var jump = null;
-    function jumpLink(row) {
+    function dropJump() {
       if (jump) { jump.remove(); jump = null; }
-      var open = o.hits && root.BullbaRows ? o.hits(row) : null;
+      if (o.jumpRow) o.jumpRow.hidden = true;
+    }
+    function jumpLink(row) {
+      dropJump();
+      var place = o.jumpRow || null, open = place && o.hits && root.BullbaRows ? o.hits(row) : null;
       if (!open) return;
       jump = root.BullbaRows.openLink('Bullba Hits', 'Open in Bullba Hits\nOpens this shot in the Bullba Hits window: the target’s armour from the shooter’s point of view.\n' +
         '• Shown for a shot with a hit whose shooter the replay names, in a battle Bullba Hits recorded\n• This window closes once Bullba Hits stands', open, null, 'menu-icon.png');
-      jump.classList.add('view-jump'); top.insertBefore(jump, title);
+      jump.classList.add('view-jump'); place.appendChild(jump); place.hidden = false;
+      var h = o.jumpTile && o.jumpTile.getBoundingClientRect ? o.jumpTile.getBoundingClientRect().height : 0;
+      if (h > 0) jump.style.height = h + 'px';
     }
     top.appendChild(title); top.appendChild(reconWarn); top.appendChild(stubWarn); top.appendChild(shells); top.appendChild(shellWarn);
     // U3: the option of the aim circle at the cursor (the page's control, remembered with its settings), in the bar
@@ -627,7 +650,8 @@
       v.setLighting(!!L['soft-lighting']); v.setLightStrength(num(L['light-strength'], 200) / 100);
       // Hits' Grid as the user set it there (its brightness and opacity), drawn by overlay() with its own depth test
       v.setOutline(num(L['outline-brightness'], 15) / 100, num(L['outline-opacity'], 6) / 100); v.wireframe(!!L.wireframe);
-      v.setTrackOpacity(num(L['track-opacity'], 20) / 100); v.setImpactOpacity(num(L['impact-opacity'], 100) / 100); v.setImpactColor(L['impact-color']);
+      ownLook(v, o.ownLook ? o.ownLook() : null, L);   // the outer lines and the running gear's fill: Replays' own sliders
+      v.setImpactOpacity(num(L['impact-opacity'], 100) / 100); v.setImpactColor(L['impact-color']);
       v.setBounceMode(L['bounce-mode']); v.setTint(L['ricochet-tint-on'] ? num(L['ricochet-tint'], 50) / 100 : 0);
       v.setDots(!!L['ricochet-dots-on'], L['ricochet-dots']); v.setPartEdges(L['part-edges'] === 'on'); v.setZoneOutline(L['zone-outline'] === 'on');
       v.setQuality(game && L['heatmap-quality'] === 'high' ? 'auto' : L['heatmap-quality']);   // Hits refuses 'high' in the game too
@@ -680,7 +704,7 @@
       box.title = groups.map(function (g) { return g.text; }).join(' · ');
     }
     // the line's groups into the cell's places by their kind (armor-line.js line: ricochet, pen, armor, damage, screen)
-    var ARM = ['pen', 'armor', 'screen', 'track'], OUT = ['ricochet', 'damage'];
+    var ARM = ['pen', 'armor', 'objects', 'screen', 'track'], OUT = ['ricochet', 'damage'];
     function kinds(groups, list) { return groups.filter(function (g) { return list.indexOf(g.kind) >= 0; }); }
     // one cell: its heading, the line's label in its colour, the alpha muted, the chips in their places
     function fillCell(c, name, line, tip) {
@@ -715,7 +739,10 @@
       var v = S.viewer, shell = v && v.shell;
       S.lineEngine = v ? v.engine : null; S.lineJob = null; S.lineFig = null;
       if (!v || !v.engine) return;
-      fillCell(cellA, 'Hit line', lineOf(v.shotProbability(shell)), HIT_TIP);
+      // 28.11 (BACKLOG 132): the map objects the shell flew through before the vehicle cost the recorded line its loss
+      // (shot-shell.js onPath); the circle below is no real shot and keeps the plain shell
+      var P = S.pathObjs, lineShell = shell && P && P.passed.length ? root.BullbaShotShell.onPath(shell, P.passed) : shell;
+      fillCell(cellA, 'Hit line', lineOf(v.shotProbability(lineShell)), HIT_TIP);
       S.lineKind = v.savedAim ? (v.savedAim.kind === 'fired' ? 'fired' : 'saved') : v.estimateAim ? (v.estimateAim.rebuilt ? 'rebuilt' : 'estimate') : null;
       var s = !shell ? null : v.savedAim ? v.savedAimSampler(shell) : v.estimateAimSampler(shell);
       // the old figure stands until the new one lands (app.js shotStats: a tile that blanks and comes back reads as a fault)
@@ -1101,6 +1128,10 @@
       S.mode = 'wait'; S.error = null; S.data = null; S.rec = null; S.aim = null; S.haveA = false;
       // the line first (a stub for a shot whose shooter the replay does not place: BACKLOG 119), the eye by it
       S.line = shotLine(row) || stubOf(row); S.flip = false; S.shellI = null; S.heatLine = -1;
+      // 28.11 (BACKLOG 132): the map objects this shot's shell flew through (playback.js shotPathObjects -> shot-context.js
+      // shotObjects), drawn see-through on its path for the whole mode (pathGhosts)
+      S.pathObjs = o.pathObjects ? o.pathObjects(row) : null;
+      if (o.pathGhosts) o.pathGhosts(row, S.pathObjs);
       S.spg = spgShooter(row); S.markGun = null; S.shellPace = null;
       S.focusGroup = null; S.lastFocus = null; S.view = firstPerson(row); S.fp = true; S.lock = true; S.lastPose = null;
       S.u = lineStart(); S.glide = null; S.t = S.start; S.estimate = null; S.disc = undefined;
@@ -1110,7 +1141,7 @@
       S.stopAt = S.arrivedAt = null; S.glided = false; S.lineEngine = null; S.lineJob = null; S.lineFig = null;
       pose.fov = S.saved ? S.saved.fov : o.camera.fov;
       jumpLink(row);
-      title.textContent = 'Shot view · ' + o.name(row.shooter,row.t) + ' → ' + (S.target == null ? 'no hit in the replay' : o.name(S.target,S.hitT||row.t)) + ' · ' + o.clock(row.t);
+      title.textContent = 'Shot view · ' + o.name(row.shooter,row.t) + ' → ' + (S.target == null ? 'no hit' : o.name(S.target,S.hitT||row.t)) + ' · ' + o.clock(row.t);
       say(S.view.words.charAt(0).toUpperCase() + S.view.words.slice(1)); bar.hidden = false; shown(unpin, false); syncTop(); paintShells();
       placeholder(cellA, 'Hit line', 'preparing…', HIT_TIP); fillCircle(cellA, null); placeholder(cellB, 'Pinned point', 'preparing…', PIN_TIP); fillCircle(cellB, null);
       o.play(false); o.seek(S.start);
@@ -1205,63 +1236,48 @@
     function shift(p) { return new T.Matrix4().makeTranslation(-p[0], -p[1], -p[2]); }
     function partOf(parts, id) { for (var i = 0; i < parts.length; i++) if (parts[i] && parts[i].id === id) return parts[i]; return null; }
     // Whether this page's model of the target is the scene's (the same collision model for the turret and the gun): only
-    // then is the pose read off this page's drawing.
-    function sameModel(r, parts) {
-      var R = r.md && r.md.rest;
-      return !!(R && r.turret && r.gun && R[2] && R[3] && [2, 3].every(function (id) { var p = partOf(parts, id); return p && p.transform && (!p.modelKey || !R[id].modelKey || p.modelKey === R[id].modelKey); }));
+    // then is the pose read off this page's drawing. 28.11: the same model by its identity (local-data.js modelIdentity),
+    // this page's drawn part (playback.js vehicleModel rest) against the scene's model file of that part (Hits' sceneFor
+    // `models`) - one model has several file names (tests/test_shot_view_model.cjs: the user's IS-7 drawn as "another").
+    // 28.11 (the Vz. 71 Tesak's hull: 258 vertices in 2.4.2.0, 142 in 2.4.1.1): the same rule over all four main parts -
+    // chassis, hull, turret, gun. {pose: the turret and the gun are the scene's (the pose and the paint as before: a hull
+    // of another model does not stop them - the paint is Hits' map of the record's model at each pixel, so on it the
+    // picture's outline may be off, its figures not), same: all four are (else the bar says the drawing is of another
+    // model), box: this page has no model of the target (a box stands for it)}.
+    function modelMatch(r, data) {
+      var R = r.md && r.md.rest, parts = (data && data.hit && data.hit.target && data.hit.target.parts) || [], models = (data && data.models) || {};
+      function same(id) { var p = partOf(parts, id), m = root.ArmorInspectorData.modelIdentity(models[String(id)]); return !!(R && p && p.transform && R[id] && m && R[id].model === m); }
+      var pose = !!(r.turret && r.gun && same(2) && same(3));
+      return { pose: pose, same: pose && same(0) && same(1), box: !(r.md && r.md.model) };
+    }
+    // the bar's line for the drawn target (reconItems): null when it is drawn from the record's own models (or not drawn)
+    function modelNote(match) {
+      if (!match || match.same) return null;
+      return match.box ? 'Target: a box stands for it - this viewer has no model of this vehicle; the figures are from the battle’s record'
+        : 'Target: drawn from another game version’s model - the picture may be inexact; the figures are from the battle’s record';
     }
     // {part id: transform} in the record's convention (the game's axes, the vehicle's frame) of the target as this page
-    // draws it now (playback.js buildVehicles / vehicleModel): the hull's parts at rest, the turret about its pivot by this
-    // page's turret yaw, the gun by its pitch, a prefab riding its parent as the record had it on that parent.
+    // draws it now (playback.js buildVehicles / vehicleModel, which put every part on its carrier by viewer.js carrierOf):
+    // a hull-carried part at this page's rest (the record's own place when this page has none of that id), the turret
+    // about its pivot by this page's turret yaw, the gun by its pitch, a prefab riding its carrier as the record had it on it.
     function partTransforms(r, parts) {
-      var R = r.md.rest, out = {};
+      var R = r.md.rest, out = {}, carrierOf = root.ArmorViewer.carrierOf;
       r.turret.updateMatrix(); r.gun.updateMatrix();
       var n2 = new T.Matrix4().multiplyMatrices(r.turret.matrix, shift(r.md.turretAt)).multiply(mat(R[2].transform));
       var g = R[3].transform, n3 = new T.Matrix4().multiplyMatrices(r.turret.matrix, r.gun.matrix).multiply(shift([g[12], g[13], g[14]])).multiply(mat(g));
       var by = { 2: n2, 3: n3 };
-      (r.md.drawn || []).forEach(function (id) { if (id !== 2 && id !== 3 && R[id] && partOf(parts, id)) out[id] = R[id].transform.slice(); });
-      out[2] = n2.toArray(); out[3] = n3.toArray();
       parts.forEach(function (p) {
-        if (!p || p.id === 2 || p.id === 3 || !(p.parentPart === 2 || p.parentPart === 3) || !p.transform) return;
-        var parent = partOf(parts, p.parentPart); if (!parent || !parent.transform) return;
-        out[p.id] = new T.Matrix4().copy(by[p.parentPart]).multiply(mat(parent.transform).invert()).multiply(mat(p.transform)).toArray();
+        if (!p || p.id === 2 || p.id === 3 || !p.transform) return;
+        var c = carrierOf(p);
+        if (c === 1) { if (R[p.id]) out[p.id] = R[p.id].transform.slice(); return; }
+        var parent = partOf(parts, c); if (!parent || !parent.transform) return;
+        out[p.id] = new T.Matrix4().copy(by[c]).multiply(mat(parent.transform).invert()).multiply(mat(p.transform)).toArray();
       });
+      out[2] = n2.toArray(); out[3] = n3.toArray();
       return out;
     }
-    // The scene's parts this page does not draw (an outer track pair, an armoured prefab): meshes of their own for the shot
-    // view, in the frame of what carries them here (the hull's group, the turret, the gun), drawn with PAINT.
-    function addExtras(r, data) {
-      var parts = data.hit.target.parts || [], drawn = r.md.drawn || [], R = r.md.rest || {};
-      parts.forEach(function (p) {
-        if (!p || drawn.indexOf(p.id) >= 0 || !p.transform) return;
-        var model = data.models[String(p.id)]; if (!model || !model.groups) return;
-        var carrier = r.group, local = mat(p.transform), parent = p.parentPart === 2 || p.parentPart === 3 ? partOf(parts, p.parentPart) : null;
-        if (parent && parent.transform && R[p.parentPart] && (p.parentPart === 2 ? r.turret : r.gun)) {
-          var rest = R[p.parentPart].transform, at = p.parentPart === 2 ? r.md.turretAt : [rest[12], rest[13], rest[14]];
-          carrier = p.parentPart === 2 ? r.turret : r.gun;
-          local = shift(at).multiply(mat(rest)).multiply(mat(parent.transform).invert()).multiply(mat(p.transform));
-        }
-        var pos = [], idx = [], e = local.elements;
-        model.groups.forEach(function (gr) {
-          var base = pos.length / 3, v = gr.v, n = v ? v.length / 3 : gr.vertices.length;
-          for (var i = 0; i < n; i++) {
-            var x = v ? v[i * 3] : gr.vertices[i][0], y = v ? v[i * 3 + 1] : gr.vertices[i][1], z = v ? v[i * 3 + 2] : gr.vertices[i][2];
-            pos.push(e[0] * x + e[4] * y + e[8] * z + e[12], e[1] * x + e[5] * y + e[9] * z + e[13], e[2] * x + e[6] * y + e[10] * z + e[14]);
-          }
-          gr.indices.forEach(function (k) { idx.push(base + k); });
-        });
-        if (!idx.length) return;
-        var geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); geo.setIndex(idx); geo.computeBoundingSphere();
-        var mesh = new T.Mesh(geo, paintMat); mesh.castShadow = true; mesh.userData.shotExtra = p.id; mesh.visible = false;
-        carrier.add(mesh); S.extras.push(mesh);
-      });
-    }
-    function dropExtras() {
-      S.extras.forEach(function (m) { if (m.parent) m.parent.remove(m); m.geometry.dispose(); });
-      S.extras = [];
-    }
     // ---- the shooter: veiled while the eye is inside it --------------------------------------------------------------------
-    function bodyOf(g, r) { for (var i = 0; i < g.children.length; i++) { var c = g.children[i]; if (c.isMesh && (c.material === r.mat || (c.material.userData && c.material.userData.shotPaint)) && !c.userData.shotExtra) return c; } return null; }
+    function bodyOf(g, r) { for (var i = 0; i < g.children.length; i++) { var c = g.children[i]; if (c.isMesh && (c.material === r.mat || (c.material.userData && c.material.userData.shotPaint))) return c; } return null; }
     function eyeInside(r) {
       var eye = o.camera.position;
       return [r.group, r.turret, r.gun].some(function (g) {
@@ -1291,8 +1307,7 @@
       v.holdShot(true); S.held = true;
       if (v.reticleLayer) v.reticleLayer.style.visibility = 'hidden';   // the host owns the single impact cross at its exact visible line endpoint
       S.mode = 'hits'; S.data = data; S.rec = rec; S.hits = got;
-      S.posed = !!(r && sameModel(r, hit.target.parts || []));
-      if (r && r.md && r.md.model) addExtras(r, data);
+      S.match = r ? modelMatch(r, data) : null; S.posed = !!(S.match && S.match.pose);
       // the orbit's centre: Hits' own (viewer.js pivotCentre), in the target group's frame (the viewer's frame is it with z
       // mirrored: A = the group's world x Z)
       var pc = v.pivotCentre(); S.focusGroup = new T.Vector3(pc.x, pc.y, -pc.z);
@@ -1321,6 +1336,7 @@
       aimWords(own).forEach(function (w) { lines.push(w); });
       S.heatLine = lines.length;
       lines.push(heatWords(rec.shell, c, rec.guess));
+      pathWords().forEach(function (w) { lines.push(w); });
       lines.push(S.aim === 'recorded' ? 'Aim circles: the player’s own, recorded' : S.aim === 'rebuilt' ? 'Aim circle: estimate rebuilt from the replay (dashed), not a recorded one' :
         S.aim === 'nominal' ? 'Aim circle: nominal estimate (dashed) - the gun’s dispersion x range, no crew or equipment; the replay has no reticle of this shooter' :
           'No aim circle: ' + (!(hit.attacker && hit.attacker.gunDispersion > 0) ? 'no gun dispersion in the record' : 'no range for this hit'));
@@ -1333,6 +1349,16 @@
       var lines = S.lines || [];
       say(lines.join(' · '), 'Bullba Hits’ view of this hit\nThe target painted by Bullba Hits from the scene rebuilt from the replay, for the camera’s eye.\n• ' + lines.join('\n• ') +
         '\n• Click on the target: pin a line through that point (Bullba Hits’ reading below)\n• Drag turns the camera round the target, the wheel moves it closer or farther (this ends the shooter’s view)\n• The hit’s crosses are marks over the picture: the ground does not hide them, the line it does');
+    }
+    // 28.11 (BACKLOG 132): what the bar says of the map objects on the shell's path
+    function pathWords() {
+      var P = S.pathObjs, out = [];
+      if (!P) return out;
+      var n = P.passed.length, loss = root.ArmorBallistics.OBJECT_LOSS;
+      if (n) out.push('Map objects on the shell’s path: ' + n + ' (' + P.passed.map(function (x) { return x.name; }).join(', ') + '), drawn tinted - the hit line counts ' +
+        loss + ' mm each, the game client’s listed value, not a measured loss' + (P.undrawn ? '; ' + P.undrawn + ' not on the built map, not drawn' : ''));
+      if (P.shared) out.push(P.shared + ' map object' + (P.shared > 1 ? 's' : '') + ' broken by a shell while several were in flight over ' + (P.shared > 1 ? 'them' : 'it') + ': not counted for this shot (not known which shell)');
+      return out;
     }
     function heatWords(shell, c, guess) {
       return shell ? 'Heat map: ' + (c && c.name ? c.name + ', ' : '') + Math.round(shell.penetration) + ' mm at ' + Math.round(S.rec.range) + ' m - nominal, not the rolled value' +
@@ -1760,16 +1786,14 @@
       if (S.hitT != null) { var held = time < S.stop - 1e-6; if (held !== S.held) { S.held = held; v.holdShot(held); } }
       if (!r.visible) return;
       if(S.targetVariant!==r.life){
-        dropExtras();S.focusGroup=null;S.targetVariant=r.life;S.posed=sameModel(r,S.data.hit.target.parts||[]);
-        if(r.md&&r.md.model)addExtras(r,S.data);
+        S.focusGroup=null;S.targetVariant=r.life;S.match=modelMatch(r,S.data);S.posed=S.match.pose;
       }
-      if(r.parts&&r.parts.length>1&&!S.posed){o.look(r,null);S.extras.forEach(function(x){x.visible=false;});return;}
+      if(r.parts&&r.parts.length>1&&!S.posed){o.look(r,null);return;}
       r.group.updateWorldMatrix(true, true);
       A.multiplyMatrices(r.group.matrixWorld, Z); AInv.copy(A).invert(); S.haveA = true;
       if (S.posed) v.hostPose(partTransforms(r, S.data.hit.target.parts || []));
       v.hostFrame();
       var on = !!v.composed;
-      S.extras.forEach(function (m) { m.visible = on; });
       o.look(r, on ? paintMat : null);
       // U2, U3: the figures after Hits' frame (its camera is this one's now)
       if (S.lineEngine !== v.engine) hitLine();
@@ -1923,14 +1947,16 @@
       if (S.lineJob || was === 'hits') root.ArmorBallistics.release('circles');   // Hits' emulation off (app.js aimEstStop)
       S.lineJob = null; S.lineEngine = null; S.lineFig = null; S.stopAt = null; S.glided = false;
       release(); S.lock = false; S.view = null;   // the camera handed to the battle view's orbit where the shooter's eye was
-      dropExtras();
       if (r) o.look(r, null);
       if (sh && S.veiled) o.veil(sh, false);
       if (S.viewer && was === 'hits') S.viewer.clear();
       if (S.viewer && S.viewer.reticleLayer) S.viewer.reticleLayer.style.visibility = '';
       hudCanvas.hidden = true; S.line = null; S.estimate = null; S.disc = undefined;
       impactMarker.hidden = true;
-      S.mode = null; S.row = null; S.armed = false; S.held = null; S.haveA = false; S.data = null; S.rec = null; S.veiled = false; S.posed = false;
+      if (S.pathObjs && o.pathGhosts) o.pathGhosts(null, null);
+      S.pathObjs = null;
+      dropJump();
+      S.mode = null; S.row = null; S.armed = false; S.held = null; S.haveA = false; S.data = null; S.rec = null; S.veiled = false; S.posed = false; S.match = null;
       shown(unpin, false); shown(cellA.tile, false); shown(cellB.tile, false);
       if (!reopen) { bar.hidden = true; if (was) o.speed(null); exit(); }
     }
@@ -1958,7 +1984,7 @@
     function state() {
       var v = S.viewer, sf = v && v.surface;
       return { open: !!S.row, mode: S.mode, start: S.start, stop: S.stop, hitT: S.hitT, armed: S.armed, aim: S.aim, error: S.error, note: S.said || '',
-        hit: S.hits && S.hits.hit ? S.hits.hit.id : null, posed: !!S.posed, shooterHidden: S.veiled, extras: S.extras.map(function (m) { return m.userData.shotExtra; }),
+        hit: S.hits && S.hits.hit ? S.hits.hit.id : null, posed: !!S.posed, shooterHidden: S.veiled,
         shell: S.rec && S.rec.shell ? { kind: S.rec.shell.kind, penetration: S.rec.shell.penetration, guess: S.rec.guess } : null,
         composed: !!(v && v.composed), faces: sf && sf.mesh && sf.mesh.geometry && sf.mesh.geometry.attributes.position ? sf.mesh.geometry.attributes.position.count / 3 : 0,
         ricochetLeg: !!(sf && sf.bounce), shotHeld: !!(v && v.shotHeld), backend: v ? v.backendShown : null,
@@ -1978,7 +2004,9 @@
     function heldHits() { return S.row ? S.row.hits.map(function (h) { return h.index; }) : null; }
     return { open: open, close: function () { close(false); }, active: function () { return !!S.row; }, row: function () { return S.row; }, heldHits: heldHits,
       free: function () { return !!S.row; }, heldPose: heldPose, targetPose: targetPose, drawsShot: drawsShot, camera: camera, panned: panned, paint: paint, overlay: overlay, clamp: clamp, state: state, viewer: function () { return S.viewer; },
-      paintMaterial: paintMat, bar: bar };
+      paintMaterial: paintMat, bar: bar,
+      // 28.11: Settings > Shot view target moved - its look on the open shot's model at once (ownLook)
+      relook: function () { if (S.row && S.viewer && S.mode === 'hits') ownLook(S.viewer, o.ownLook ? o.ownLook() : null, S.look); } };
   }
-  root.BullbaShotView = { create: create, BEFORE: BEFORE, SPEED: SPEED, AFTER: AFTER, INSIDE: INSIDE, arty: ARTY };
+  root.BullbaShotView = { create: create, BEFORE: BEFORE, SPEED: SPEED, AFTER: AFTER, INSIDE: INSIDE, arty: ARTY, ownLook: ownLook, hitsLook: hitsLook };
 })(window);

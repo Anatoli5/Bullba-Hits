@@ -227,6 +227,22 @@
     for(k=1;k<n-1;k++)indices.push(n,n+k,n+k+1,0,k+1,k);
     return (wheels[key]={kind:'client-shot-collision',procedural:'wheel',groups:[{material:material,vertices:vertices,indices:indices}]});
   }
+  // THE BODY OF A PART (28.11.2026): the one rule both pages assemble a vehicle by - EVERY listed part with a place is
+  // drawn: a wheel (id < 0) by its procedural body above, any other (the four main parts, an outer track pair - part 4
+  // of a double-track vehicle -, an armoured prefab) by its model file. sceneFor (Hits) and the replay viewer's
+  // playback.js vehicleModel both read a vehicle's parts through it; null: the part has no body to draw.
+  function partBody(part){
+    if(!part||!part.transform)return null;
+    if(part.id<0){var w=wheelModel(part);return w?{wheel:w}:null;}
+    return part.modelKey?{modelKey:part.modelKey}:null;
+  }
+  // WHICH COLLISION MODEL A MODEL FILE HOLDS (28.11.2026): its .havok, the sha256 of that .havok's bytes and the file's
+  // format - the mod's own identity of a model file (exporter.py model_identity). A model has more than one file name: a
+  // battle of another client names it by that client's version text (model_key), the running client by its content
+  // (model_content_key), so two names of one identity are one model. Null: no model document.
+  function modelIdentity(doc){
+    return doc&&doc.resource&&doc.sha256?doc.resource+'|'+doc.sha256+'|'+(doc.format||1):null;
+  }
   // THE POSE OF AN ARMOURED PREFAB (27.09, task prefab-parts): the CAV mod. 71's crest and the AS-XX 40 t's containers are
   // parts of their own (exporter.prefab_statics) that move - the crest through four positions (0, 3.3, 6.6, 9.9 degrees
   // about x), the containers open to 70. `prefabBase` is the slot and the collider at the prefab's default layer in the
@@ -279,7 +295,7 @@
     result.partial=[];
     parts=parts.filter(function(part){
       if(!(part&&part.id<0))return true;
-      var body=part.transform?wheelModel(part):null;
+      var body=partBody(part);body=body&&body.wheel;
       if(body)result.models[String(part.id)]=body;else{result.warnings.push((part.name||'Wheel')+': wheel body not saved');result.partial.push(part.id);}
       return false;
     });
@@ -455,5 +471,5 @@
   // expandBattle is published so the offline tools that read a battle file straight from disk
   // (tools/check_shot_selection.cjs, tests/test_ballistics.cjs) use this one
   // reader instead of a second copy of the rules.
-  window.ArmorInspectorData={receive:receive,index:function(){return read('index');},battle:readBattle,vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,setBase:function(prefix){BASE=String(prefix||'');}};
+  window.ArmorInspectorData={receive:receive,index:function(){return read('index');},battle:readBattle,vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,partBody:partBody,modelIdentity:modelIdentity,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,setBase:function(prefix){BASE=String(prefix||'');}};
 }());

@@ -600,5 +600,121 @@
     for(i=0;i<shots.length;i++)shotWhy[i]=shotHit[i]<0?'no hit':null;
     return {hitShot:hitShot,shotHit:shotHit,hitWhy:hitWhy,shotWhy:shotWhy,placeKnown:placeKnown};
   }
-  root.ArmorShotContext={pairShots:pairShots,PAIR_PLACE:PAIR_PLACE,PAIR_SPEED:PAIR_SPEED,PAIR_LAG:PAIR_LAG,resolve:resolve,serverShot:serverShot,assume:assume,pick:pick,modeLabel:modeLabel,identical:identical,gunNotes:gunNotes,markOf:markOf,swapStart:swapStart,motionAt:motionAt};
+  /* MAP OBJECTS ON A SHOT'S PATH (28.11.2026, BACKLOG 132; the evidence: outputs/shot-objects-2026-11-28.md). One function
+     for both pages (the replay viewer now; Hits once its battle file carries the same raw items): which map objects each
+     shell broke or flew through, from what the replay recorded - nothing about an object is guessed.
+     - BROKE (at its end): the shell's own explosion list (explodeProjectile damagedDestructibles, decoded by battle.js:
+       [chunk, the index's low byte, material kind]) matched to a destruction item of the same chunk, low byte and kind in
+       the end's tick or the next (modules land 0.1 s later: measured 2 of 2). 21 of 21 entries matched one item. An entry
+       no item matches (the chunk's updates did not reach the recording client: 3 of 21) is kept as explosion-only.
+     - PASSED (flown through): a fragile the server broke BY A SHELL (its tuple's 3rd byte 1) that no explosion list names,
+       broken while one shell was in flight - from its tracer's tick to its end's tick plus OBJ_LAG - over that item's
+       chunk (the straight start-end line on the ground: the shell's x and z are linear in time). A shell that passes an
+       object breaks it (destructibles.xml maxHpForShootingThrough 19), so these are the objects that cost it penetration.
+       Measured on 8 replays: 12 such items, 8 with exactly one shell, 3 in a burst of 2-3, 1 with none.
+     - SHARED: such an item more than one shell in flight could own (a burst) is attached to NONE - not guessed.
+     - A shell-broken house module no list names is nobody's: modules (35-80 health) stop a shell; both measured cases
+       were the shell's own end. Trees have no shell bit: only an explosion list ties one to a shell.
+     shots[i] = {t (its tracer), tEnd, start [x, y, z], end [x, y, z] (game axes), objects (its explosion list or null)};
+     destroyed[k] = {t, initial (1: found broken when its chunk came into view - when, unknown), chunk, kind
+     ('destroyedFragiles' | 'destroyedModules' | 'fallenTrees' | 'fallenColumns'), tuple}; opts.near(k, i) -> the metres
+     from shell i's path to item k's object, or null (unknown): with places, a shell whose path passes more than OBJ_NEAR
+     m from the object is no candidate (it cannot have broken it). -> {byShot[i] {broke, passed, shared: item indices},
+     items[k] {state 'broke' | 'passed' | 'shared' | 'none' | null (not a shell's), shots}, explosions [{shot, t, chunk,
+     low, kind, item (-1: no item)}], stats}. */
+  var OBJ_SAME=1e-3,OBJ_LAG=.1,OBJ_NEAR=2,OBJ_STEP=.5;
+  var OBJ_KIND={destroyedFragiles:73,fallenTrees:71};
+  function objectIndex(tup){return (tup[0]<<8)|tup[1];}
+  // the material kind an explosion list names an item by: a fragile 73, a tree 71, module k 73 + k (its tuple's 3rd byte
+  // >> 1); a falling column's: not known (not compared)
+  function objectKind(d){return d.kind==='destroyedModules'?d.tuple[2]>>1:OBJ_KIND[d.kind];}
+  function shotFlagged(d){return d.kind==='destroyedFragiles'?d.tuple[2]===1:d.kind==='destroyedModules'?(d.tuple[2]&1)===1:false;}
+  function chunkOf(x,z){return ((Math.floor(x/100)+127)<<8)|(Math.floor(z/100)+127);}
+  function chunksOf(s){
+    var out=new Set(),a=s.start,b=s.end;
+    if(!Array.isArray(a)||!Array.isArray(b))return out;
+    var n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[2]-a[2])/OBJ_STEP));
+    for(var j=0;j<=n;j++)out.add(chunkOf(a[0]+(b[0]-a[0])*j/n,a[2]+(b[2]-a[2])*j/n));
+    return out;
+  }
+  function shotObjects(shots,destroyed,opts){
+    var near=opts&&typeof opts.near==='function'?opts.near:null,stats={},explosions=[],crossed=[];
+    function inc(k){stats[k]=(stats[k]||0)+1;}
+    var byShot=shots.map(function(){return {broke:[],passed:[],shared:[]};}),items=destroyed.map(function(){return {state:null,shots:[]};});
+    shots.forEach(function(s,i){
+      (s.objects||[]).forEach(function(o){
+        var found=-1;
+        for(var k=0;k<destroyed.length&&found<0;k++){
+          var d=destroyed[k],kc=objectKind(d);
+          if(d.initial||d.chunk!==o[0]||items[k].state==='broke'||(objectIndex(d.tuple)&255)!==o[1]||kc!==undefined&&kc!==o[2])continue;
+          if(d.t>=s.tEnd-OBJ_SAME&&d.t<=s.tEnd+OBJ_LAG+OBJ_SAME)found=k;
+        }
+        explosions.push({shot:i,t:s.tEnd,chunk:o[0],low:o[1],kind:o[2],item:found});
+        if(found>=0){items[found].state='broke';items[found].shots=[i];byShot[i].broke.push(found);inc('broke at its end');}
+        else inc('in an explosion list, no destruction item');
+      });
+    });
+    destroyed.forEach(function(d,k){
+      if(items[k].state==='broke'||d.initial||!shotFlagged(d)||d.chunk==null)return;
+      if(d.kind!=='destroyedFragiles'){items[k].state='none';inc('a module broken by a shell, in no explosion list');return;}
+      var cands=[];
+      shots.forEach(function(s,i){
+        if(!(d.t>=s.t-OBJ_SAME&&d.t<=s.tEnd+OBJ_LAG+OBJ_SAME))return;
+        if(!crossed[i])crossed[i]=chunksOf(s);
+        if(!crossed[i].has(d.chunk))return;
+        var m=near?near(k,i):null;
+        if(m!=null&&!(m<=OBJ_NEAR))return;
+        cands.push(i);
+      });
+      items[k].shots=cands;
+      if(cands.length===1){items[k].state='passed';byShot[cands[0]].passed.push(k);inc('passed');}
+      else if(!cands.length){items[k].state='none';inc('broken by a shell, no shell in flight over it');}
+      else{items[k].state='shared';cands.forEach(function(i){byShot[i].shared.push(k);});inc('broken by a shell, several in flight (not attached)');}
+    });
+    return {byShot:byShot,items:items,explosions:explosions,stats:stats};
+  }
+  /* An explosion's damagedDestructibles, one UINT32 an object, as [chunk, the index's low byte, material kind] (the layout
+     fitted on 21 of 21 entries, outputs/shot-objects-2026-11-28.md B; web/playback/battle.js decodes the same in its worker,
+     which does not load this file). Not a list: null (a stopTracer has none). */
+  function explosionObjects(list){
+    if(!Array.isArray(list))return null;
+    return list.map(function(v){v=Number(v)>>>0;return [v>>>16,(v>>>8)&255,v&255];});
+  }
+  /* HITS' MAP OBJECTS (28.11.2026, BACKLOG 132, stage 6): a replay-made battle's records handed to shotObjects in its plain
+     shape - the Hits side of what the replay viewer's shots-panel.js objectInputs does with its decoded battle. The inputs
+     are the mod's raw copies of the replay (mod replay_records.py, format 2): every tracer record with its end (stop or
+     explosion record of that tracer id; the explosion's raw damagedDestructibles), and the battle's 'destruction' records
+     (each AreaDestructibles update: its list name, the chunk entity's create place [x, z], the tuples added), all on the
+     replay clock (gameTime). No object places in Hits (no map): the tie by time and chunk only - an item two shells in
+     flight could own is attached to neither, as in the replay viewer without its map. A battle without 'destruction'
+     (records before format 2, a live-only battle) gives null: no map objects, nothing shown. Kept on the battle object.
+     -> {value (shotObjects' result), tracers (the tracer records in its shots' order), byTracer {tracer id: index}} */
+  function recordObjects(battle){
+    if(!battle||!Array.isArray(battle.destruction))return null;
+    if(battle._recordObjects)return battle._recordObjects;
+    var events=battle.shotEvents||[],ends={},tracers=[],shots=[],destroyed=[],byTracer={};
+    events.forEach(function(e){if((e.event==='stop'||e.event==='explosion')&&e.tracerId!=null&&!ends[e.tracerId])ends[e.tracerId]=e;});
+    events.forEach(function(e){
+      var end=e.event==='tracer'?ends[e.id]:null;
+      if(!end||!Number.isFinite(e.gameTime)||!Number.isFinite(end.gameTime)||!Array.isArray(e.origin)||!Array.isArray(end.position))return;
+      byTracer[e.id]=tracers.length;tracers.push(e);
+      shots.push({t:e.gameTime,tEnd:end.gameTime,start:e.origin,end:end.position,objects:end.event==='explosion'?explosionObjects(end.damagedDestructibles||[]):null});
+    });
+    battle.destruction.forEach(function(d){
+      if(!d||!Number.isFinite(d.gameTime)||!Array.isArray(d.items))return;
+      var a=d.area,chunk=Array.isArray(a)&&Number.isFinite(a[0])&&Number.isFinite(a[1])?chunkOf(a[0],a[1]):null;
+      d.items.forEach(function(tup){if(Array.isArray(tup))destroyed.push({t:d.gameTime,initial:0,chunk:chunk,kind:d.event,tuple:tup.map(function(x){return Math.trunc(Number(x));})});});
+    });
+    var out={value:shotObjects(shots,destroyed,null),tracers:tracers,byTracer:byTracer};
+    Object.defineProperty(battle,'_recordObjects',{value:out,enumerable:false,configurable:true});
+    return out;
+  }
+  /* The map objects the shell of `tracer` (a tracer record of `battle`; resolve()'s context.tracer) flew through before the
+     vehicle, as BullbaShotShell.onPath takes them: [{name}] (no name in Hits: it has no map), [] when none or unknown. */
+  function passedObjects(battle,tracer){
+    var R=tracer?recordObjects(battle):null,i=R&&R.byTracer[tracer.id];
+    if(i===undefined||i===null)return [];
+    return R.value.byShot[i].passed.map(function(){return {name:''};});
+  }
+  root.ArmorShotContext={shotObjects:shotObjects,explosionObjects:explosionObjects,recordObjects:recordObjects,passedObjects:passedObjects,OBJ_NEAR:OBJ_NEAR,OBJ_LAG:OBJ_LAG,objectIndex:objectIndex,pairShots:pairShots,PAIR_PLACE:PAIR_PLACE,PAIR_SPEED:PAIR_SPEED,PAIR_LAG:PAIR_LAG,resolve:resolve,serverShot:serverShot,assume:assume,pick:pick,modeLabel:modeLabel,identical:identical,gunNotes:gunNotes,markOf:markOf,swapStart:swapStart,motionAt:motionAt};
 }(typeof window==='undefined'?globalThis:window));

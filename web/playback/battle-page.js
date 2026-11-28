@@ -39,7 +39,8 @@
       var d = e.data, T = {}, t = performance.now();
       try {
         if (d.cmd === 'build') {
-          importScripts(d.base + 'decoder.js', d.base + 'battle.js');
+          // shot-context.js first: battle.js decodes an explosion's objects with it (one owner of that decode)
+          importScripts(d.base + '../shot-context.js', d.base + 'decoder.js', d.base + 'battle.js');
           var info = d.info;
           var defs = data(d.dataBase + 'playback/' + info.defs + '.js', 'playback-defs:' + info.defs);
           var src = data(d.dataBase + 'playback/' + info.source.file, 'playback-source:' + info.id);

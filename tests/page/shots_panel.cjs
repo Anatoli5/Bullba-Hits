@@ -58,7 +58,7 @@ function expected(b, id) {
     const stream = await B.source(info.source.kind, B.unb64(src), info.id);
     const battle = B.build(defs, info, stream).battle;
     check('the battle keeps every hit event of the replay (hitEvents) and the tracers\' calibre', Array.isArray(battle.hitEvents) && battle.hitEvents.length > 30 &&
-      battle.shotFields.indexOf('caliber') === 15 && battle.shotFields.indexOf('effectsIndex') === 17 && battle.shots.every((s) => s.length === 18) && battle.hitEventFields.indexOf('shellVelocity') === 6 && Number.isFinite(battle.meta.serverStart),
+      battle.shotFields.indexOf('caliber') === 15 && battle.shotFields.indexOf('effectsIndex') === 17 && battle.shots.every((s) => s.length === 19) && battle.hitEventFields.indexOf('shellVelocity') === 6 && Number.isFinite(battle.meta.serverStart),
       JSON.stringify({hitEvents: battle.hitEvents && battle.hitEvents.length, fields: battle.shotFields, serverStart: battle.meta.serverStart}));
     // the link of a shot to the hits it made (the panel's model under node): what share of the shots that met a vehicle
     const S = require(path.join(ROOT, 'web', 'playback', 'shots-panel.js'));
@@ -110,7 +110,7 @@ function expected(b, id) {
         " link: open ? {icon: !!open.querySelector('img.mod-icon[src=\"menu-icon.png\"]'), text: open.getAttribute('aria-label'), title: open.title.split('\\n')} : null}; })()");
       check(label + ': the panel shows one row per shot and per hit taken - ' + got.count + ' rows (' + want.shots + ' shots, ' + want.taken + ' hits taken, ' + want.untraced + ' hits with no tracer)',
         got.count === want.rows && got.shown === id, JSON.stringify({got: got, want: want}));
-      check(label + ': beside its team list from its top, its own scroll; Hits\' row markup; no Bullba Hits link on a row (27.11: it stands by the shot view title)',
+      check(label + ': beside its team list from its top, its own scroll; Hits\' row markup; no Bullba Hits link on a row (28.11: it stands under the top bar while a shot view is open)',
         Math.abs(got.top) < 1 && got.beside > 0 && got.beside < 20 && got.scroll === 'auto' && got.markup === 'vehicle-tile hit-crits hit-outcome' &&
         got.link === null, JSON.stringify(got));
       // the one number (20.11): the panel is as tall as a full team list of 15 rows, whatever its own list holds

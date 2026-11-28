@@ -13,9 +13,14 @@
 (function (G) {
   'use strict';
   var MB = G.MapBuild, f = Math.fround, C = MB.counts;
-  MB.VERSION = 'r9.5';   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
+  MB.VERSION = 'r9.6';   // r9.6 (28.11): plant kinds drawn with their render states' textures, no collision meshes (KIND_V 2)   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
   var RESV = 'p3';   // version of the per-resource products (p2: a LOD's numeric material properties and uv2; p3 (23.11): textures from 512 px down)
   MB.RESV = RESV;   // the page names it with its digest of the products it holds (mapbuild-page.js heldDigest)
+  // the plant kind product's own version, in its key ('kind|<path>|<crc>|<KIND_V>|<RESV>'; the mod's map_raw.py asks for
+  // the same key to know whether to copy the .srt): 2 (28.11) - each draw call's texture from its render state, the
+  // collision meshes left out (srtTextures). Only the kinds are built again; the other products stay.
+  var KIND_V = 2;
+  MB.KIND_V = KIND_V;
   var now = (typeof performance !== 'undefined') ? function () { return performance.now(); } : Date.now;
   var reset0 = MB.resetCounts;
   MB.resetCounts = function () { reset0(); C.cacheHit = {}; C.cacheBuilt = {}; C.resLoaded = 0; };
@@ -97,7 +102,7 @@
       else if (/\.atlas_processed$/.test(p)) k('atl', e);
       else if (/\.dds$/.test(p)) { k('tex', e); k('ptex', e, 128); k('ptex', e, 64); }
       else if (/\.havok$/.test(p)) k('hav', e);
-      else if (/\.srt$/.test(p)) k('kind', e);
+      else if (/\.srt$/.test(p)) k('kind', e, KIND_V);
       else if (/destructibles\.xml$/.test(p)) k('destr', e);
       else if (/bushes\.xml$/.test(p)) k('bush', e);
     });
@@ -1111,7 +1116,52 @@
     return out;
   }
   function hyp32(P, k) { var n = P.length / k, out = new Float32Array(n); for (var i = 0; i < n; i++) out[i] = f(Math.hypot(P[i * k], P[i * k + 2])); return out; }
-  function srtLastLod(d, R) {
+  // 28.11 (the user's Redshire screenshot, 1.37: pollard willows drawn as huge opaque brown fans): the texture each draw
+  // call is drawn with is its render state's own diffuse texture, as the game binds it. The .srt's string table (u32
+  // count, then per string u32 0 + u32 padded length, then the strings; the first one empty) sits in the head; the
+  // render states follow one another every 680 bytes from the first (findDecls finds some of them one 14-byte entry late
+  // or early, never further off), each naming its 6 textures (diffuse, normal, detail, detail normal, specular, transmission) as string
+  // indices (u32 index + u32 0) from 178 bytes before its vertex declaration's header. A render state naming no diffuse
+  // texture draws the kind's collision meshes (the crown envelope, a solid trunk; their user strings COLLISION / SOLID):
+  // the game does not draw them. Measured on every .srt of the user's 20 copied maps (176 kinds, 1 334 render states:
+  // every table and texture block found; each named diffuse is the kind's leaf or bark _AM.dds). null when the layout
+  // is not this one (another SpeedTree version): the kind is then read by the older rule (vertex attribute 2 = leaf).
+  var RS_STRIDE = 680, RS_TEXTURES = 178;
+  function srtStrings(d, end) {
+    var dv = dvOf(d);
+    for (var q = 16; q + 8 <= end; q += 4) {
+      var n = dv.getUint32(q, true); if (n < 2 || n > 512 || q + 4 + 8 * n > end) continue;
+      var s = q + 4 + 8 * n, out = [], ok = true;
+      for (var k = 0; k < n && ok; k++) {
+        var z = dv.getUint32(q + 4 + 8 * k, true), len = dv.getUint32(q + 8 + 8 * k, true);
+        if (z !== 0 || len === 0 || len % 4 || len > 1024 || s + len > end || (k === 0 && d[s] !== 0)) { ok = false; break; }
+        var t = ''; for (var j = 0; j < len && d[s + j]; j++) { var ch = d[s + j]; if (ch < 32 || ch > 126) { ok = false; break; } t += String.fromCharCode(ch); }
+        out.push(t); s += len;
+      }
+      if (ok) return out;
+    }
+    return null;
+  }
+  function srtTextures(d, ps) {   // per render state: its diffuse texture's file name, '' for none; or null
+    var S = srtStrings(d, ps[0]); if (!S) return null;
+    var dv = dvOf(d), best = null, bestN = 0;
+    // the first render state itself may be found an entry off: the grid whose every state reads and names most textures
+    [0, -14, 14].forEach(function (shift) {
+      var base = ps[0] + shift, out = [], named = 0;
+      for (var i = 0; i < ps.length; i++) {
+        var p = base + RS_STRIDE * i, o = p - RS_TEXTURES;
+        if (Math.abs(ps[i] - p) > 14 || o < 0) return;
+        for (var w = 0; w < 6; w++) if (dv.getUint32(o + 8 * w + 4, true) !== 0 || dv.getUint32(o + 8 * w, true) >= S.length) return;
+        var name = S[dv.getUint32(o, true)];
+        if (name && !/\.dds$/i.test(name)) return;
+        if (name) named++;
+        out.push(name);
+      }
+      if (named > bestN) { best = out; bestN = named; }
+    });
+    return best;
+  }
+  function srtLastLod(d, R, rsTex, leafName, barkName) {
     var lo = Infinity; R.calls.forEach(function (c) { lo = Math.min(lo, c.rs); });
     var start = 0; R.calls.forEach(function (c, i) { if (c.rs === lo) start = i; });
     var out = [];
@@ -1119,17 +1169,23 @@
       var ents = R.rs[c.rs], pos = prop(d, c, ents, 0, 3), uv = prop(d, c, ents, 3, 2) || new Float32Array(c.nv * 2), dv = dvOf(d);
       var hint = ents.some(function (e) { return e.attr.indexOf(2) >= 0; }), idx = new Uint32Array(c.ni);
       for (var i = 0; i < c.ni; i++) idx[i] = c.b32 ? dv.getUint32(c.ib + 4 * i, true) : dv.getUint16(c.ib + 2 * i, true);
-      out.push({ part: hint ? 'leaf' : 'bark', pos: pos, uv: uv, idx: idx, nv: c.nv });
+      var part = !rsTex ? (hint ? 'leaf' : 'bark') : !rsTex[c.rs] ? 'none' : rsTex[c.rs] === barkName ? 'bark' : 'leaf';
+      out.push({ part: part, pos: pos, uv: uv, idx: idx, nv: c.nv });
     });
-    var all = []; out.forEach(function (p) { hyp32(p.pos, 3).forEach(function (v) { all.push(v); }); });
-    var crown = Math.max(0.3, pct32(all, 98)), best = null;
-    out.forEach(function (p, i) {
-      if (p.part === 'leaf' || p.nv >= 200) return;
-      var h = hyp32(p.pos, 3), s = 0; for (var k = 0; k < h.length; k++) s += h[k]; var mean = s / h.length;
-      if (mean > 0.45 * crown && (!best || mean >= best[0])) best = [mean, i];
-    });
-    if (best) out[best[1]].part = 'shell';
-    return { parts: out, info: { drawCalls: R.calls.length, lastLodCalls: R.calls.length - start, renderStates: R.rs.length, unreadBytes: R.rest } };
+    // the older rule only: the crown envelope found by its shape (a small non-leaf mesh far from the axis)
+    var best = null;
+    if (!rsTex) {
+      var all = []; out.forEach(function (p) { hyp32(p.pos, 3).forEach(function (v) { all.push(v); }); });
+      var crown = Math.max(0.3, pct32(all, 98));
+      out.forEach(function (p, i) {
+        if (p.part === 'leaf' || p.nv >= 200) return;
+        var h = hyp32(p.pos, 3), s = 0; for (var k = 0; k < h.length; k++) s += h[k]; var mean = s / h.length;
+        if (mean > 0.45 * crown && (!best || mean >= best[0])) best = [mean, i];
+      });
+      if (best) out[best[1]].part = 'shell';
+    }
+    return { parts: out, info: { drawCalls: R.calls.length, lastLodCalls: R.calls.length - start, renderStates: R.rs.length, unreadBytes: R.rest,
+      textures: rsTex ? 'render state' : 'attribute 2', collisionDropped: out.filter(function (p) { return p.part === 'none'; }).length } };
   }
   function interp(x, xp, fp) {
     var n = xp.length; if (x <= xp[0]) return x < xp[0] ? fp[0] : fp[0];
@@ -1177,17 +1233,19 @@
     if (!(d[0] === 0x53 && d[1] === 0x52 && d[2] === 0x54 && d[3] === 0x20 && d[4] === 0x30 && d[5] === 0x36 && d[6] === 0x2e)) throw new Error('not SRT 06: ' + path);
     var dv = dvOf(d), a = [0, 1, 2].map(function (k) { return dv.getFloat32(20 + 4 * k, true); }), b = [0, 1, 2].map(function (k) { return dv.getFloat32(32 + 4 * k, true); });
     var lo = a.map(function (v, k) { return Math.min(v, b[k]); }), hi = a.map(function (v, k) { return Math.max(v, b[k]); });
-    var ps = MB.findDecls(d), R = srtParse(d, ps), L = srtLastLod(d, R);
+    var ps = MB.findDecls(d), R = srtParse(d, ps);
     var head = latin(d.subarray(0, ps[0])), names = [], re = /([A-Za-z0-9_\-.]+\.dds)\x00/g, mm;
     while ((mm = re.exec(head))) names.push(mm[1]);
     var am = names.filter(function (n) { return /_AM\.dds$/.test(n) && n.toLowerCase().indexOf('billboard') < 0; });
     var leaf = am.filter(function (n) { return n.toLowerCase().indexOf('bark') < 0; })[0] || am[0] || null, bark = am.filter(function (n) { return n.toLowerCase().indexOf('bark') >= 0; })[0] || null;
-    var shells = L.parts.filter(function (p) { return p.part === 'shell'; }).length, parts = L.parts.filter(function (p) { return p.part !== 'shell'; });
+    var rsTex = srtTextures(d, ps), L = srtLastLod(d, R, rsTex, leaf, bark);
+    var shells = L.parts.filter(function (p) { return p.part === 'shell'; }).length, parts = L.parts.filter(function (p) { return p.part !== 'shell' && p.part !== 'none'; });
     var geo = parts.map(function (p) {
       var u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
       for (var i = 0; i < p.nv; i++) { var u = p.uv[i * 2], v = p.uv[i * 2 + 1]; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
       var m1 = f(-0.1), m2 = f(1.1), qp = quant64(p.pos, 3), qu = quant64(p.uv, 2), i32 = p.nv >= 65536, I = i32 ? Uint32Array.from(p.idx) : Uint16Array.from(p.idx);
-      return { part: p.part, smallCard: u0 > m1 && u1 < m2 && v0 > m1 && v1 < m2 && p.nv < 64, n: p.nv, i: I, i32: i32, nt: p.idx.length / 3,
+      // smallCard: the older rule's guess that a small card read as bark is a leaf (never with the render states' word)
+      return { part: p.part, smallCard: !rsTex && u0 > m1 && u1 < m2 && v0 > m1 && v1 < m2 && p.nv < 64, n: p.nv, i: I, i32: i32, nt: p.idx.length / 3,
         p: qp.q, pmin: qp.min, prange: qp.range, uv: qu.q, uvmin: qu.min, uvrange: qu.range };
     });
     var all = [];
@@ -1236,6 +1294,7 @@
     return null;
   }
   MB.plantTexture = plantTexture;
+  MB.plantKind = kindProduct;   // tests/test_plant_textures.cjs
   function plants(P, S, box, arena, destr, bush, bit, numbered, stats) {
     var T = S.sptr, kinds = [], kindIndex = {}, groups = new Map(), rows = [], treeRef = new Map(), kindKeys = [];
     for (var n = 0; n < T.n; n++) {
@@ -1244,7 +1303,7 @@
       if (!((T.mask[n] >>> bit) & 1)) { stats['not in this gameplay (mask)'] = (stats['not in this gameplay (mask)'] || 0) + 1; continue; }
       var path = S.st.has(T.res[n]) ? S.st.get(T.res[n]) : '?';
       if (!(path in kindIndex)) {
-        var k = P.get('kind', path, null, function (d) { return kindProduct(d, path); });
+        var k = P.get('kind', path, KIND_V, function (d) { return kindProduct(d, path); });
         if (k) {
           var folder = path.slice(0, path.lastIndexOf('/')), tex = {}, texKeys = {};
           [['leaf', k.leafName, 128], ['bark', k.barkName, 64]].forEach(function (x) {
@@ -1261,7 +1320,7 @@
           kindIndex[path] = kinds.length;
           kinds.push({ name: k.name, path: path, lo: k.lo, hi: k.hi, ys: k.ys, r: k.r, crown: k.crown, geo: geo, tex: tex, inBushesXml: bush.indexOf(k.name.toLowerCase()) >= 0,
             density: dd.density == null ? null : dd.density, destructible: dd.kind || null, srt: k.srt, shellsDropped: k.shellsDropped, tris: k.tris });
-          kindKeys.push({ kind: P.key('kind', path), tex: texKeys });
+          kindKeys.push({ kind: P.key('kind', path, KIND_V), tex: texKeys });
         } else kindIndex[path] = null;
       }
       var ki = kindIndex[path];
@@ -1317,15 +1376,22 @@
     times.lookup = now() - t;
     return { objects: col.recs, visual: vis.recs, atlas: vis.atlas, visualStats: vstats, collisionStats: ostats, trees: pl.trees, kindKeys: pl.kindKeys, lookup: lookup, placements: placements };
   };
-  // build.build_destruction with the map's lookup: destroyed items [t, initial, chunk id, kind, tuple] -> page events;
+  // build.build_destruction with the map's lookup: destroyed items [t, initial, chunk id, kind, tuple] -> page events
+  // (28.11: and byItem, each item's own event or null; `extra` - the explosion-list objects, below);
   // 21.11: and the scenarios' switches (`scenario`: battle.js's [t, initial, entity name, 'create' | 'leave' | 'start'])
   // as the same whole-object events (type 1; ev[5] 1 = a scenario's collision record, 2 = its visual record)
-  MB.destruction = function (destroyed, lookup, scenario) {
+  MB.destruction = function (destroyed, lookup, scenario, extra) {
     var table = MB.wgdeTable(lookup.wgde), bo = new Map(), tref = new Map(), ev = [], st = {}, i;
     for (i = 0; i < lookup.bsmi.length; i += 3) bo.set(lookup.bsmi[i], [lookup.bsmi[i + 1], lookup.bsmi[i + 2]]);
     for (i = 0; i < lookup.tree.length; i += 3) tref.set(lookup.tree[i], [lookup.tree[i + 1], lookup.tree[i + 2]]);
     var inc = function (k) { st[k] = (st[k] || 0) + 1; }, r3 = function (v) { return pyRound(v, 3); };
-    destroyed.forEach(function (d) {
+    var byItem = destroyed.map(function () { return null; });   // 28.11: each item's event (or null), by its index
+    destroyed.forEach(function (d, di) {
+      var n0 = ev.length;
+      item(d);
+      if (ev.length > n0) byItem[di] = ev[ev.length - 1];
+    });
+    function item(d) {
       var t = d[0], initial = d[1] ? 1 : 0, cid = d[2], kind = d[3], tup = d[4], members = table.get(cid * 65536 + (tup[0] << 8 | tup[1]));
       if (!members || !members.length) { inc('unresolved'); return; }
       var tree = members.filter(function (m) { return m & 0x80000000; }).map(function (m) { return m & 0x7fffffff; }), mods = members.filter(function (m) { return !(m & 0x80000000); });
@@ -1341,6 +1407,35 @@
       if (kind === 'destroyedModules') { var k = (tup[2] >> 1) - FIRST_MODULE_KIND; if (k >= 0 && k < MAX_MODULES) { ev.push([r3(t), initial, 0, r[0], r[1], k]); inc('module'); } else inc('module out of range'); }
       else if (kind === 'destroyedFragiles') { ev.push([r3(t), initial, 1, r[0], r[1], 0]); inc('fragile'); }
       else { ev.push([r3(t), initial, 2, r[0], r[1], r3(yaw)]); inc('object falls'); }
+    }
+    // 28.11 (BACKLOG 132, outputs/shot-objects-2026-11-28.md A gap 1): objects named only in a shell's explosion list - no
+    // AreaDestructibles update reached the recording client (3 of 21 entries) - break too. `extra.explosions`: [t, chunk,
+    // the index's low byte, material kind] (shot-context.js shotObjects explosions with no item); the list carries the
+    // index's low byte only, so the object is the one WGDE index of that chunk with that low byte whose members fit the
+    // kind; none or several: left unbroken and counted. Kind 71 a tree (hidden: its fall direction is not in the list),
+    // 73 a fragile or a structure's first module (`extra.kindOf(record)` -> the record's destructible kind tells), 74.. a
+    // further module.
+    ((extra && extra.explosions) || []).forEach(function (x) {
+      var t = x[0], cid = x[1], low = x[2], code = x[3], found = [];
+      for (var hi = 0; hi < 256; hi++) {
+        var members = table.get(cid * 65536 + (hi << 8 | low));
+        if (!members || !members.length) continue;
+        var isTree = members.some(function (m) { return m & 0x80000000; });
+        if ((code === 71) === isTree) found.push(members);
+      }
+      if (found.length !== 1) { inc(found.length ? 'explosion list: index ambiguous' : 'explosion list: no such object'); return; }
+      var members = found[0];
+      if (code === 71) {
+        var ref = tref.get(members.filter(function (m) { return m & 0x80000000; })[0] & 0x7fffffff);
+        if (!ref) { inc('explosion list: tree outside the page'); return; }
+        ev.push([r3(t), 0, 4, ref[0], ref[1], 0]); inc('explosion list: tree hidden'); return;
+      }
+      var r = null; for (var q = 0; q < members.length && !r; q++) r = bo.get(members[q]) || null;
+      if (!r) { inc('explosion list: object outside the page or without collision'); return; }
+      var k = code - FIRST_MODULE_KIND, kind = extra.kindOf ? extra.kindOf(r[0]) : null;
+      if (k === 0 && kind === 'fragile') { ev.push([r3(t), 0, 1, r[0], r[1], 0]); inc('explosion list: fragile'); }
+      else if (k >= 0 && k < MAX_MODULES && (kind === 'structure' || k > 0 && kind == null)) { ev.push([r3(t), 0, 0, r[0], r[1], k]); inc('explosion list: module'); }
+      else inc('explosion list: kind not known');
     });
     scenarioSwitches(scenario || [], lookup.scenario || []).forEach(function (sw) {
       if (sw.t === null) { inc('scenario part standing'); return; }
@@ -1348,7 +1443,7 @@
       [sw.part.normal, sw.part.ruin, sw.part.floor].forEach(function (a) { for (var q = 0; q < a.length; q += 3) ev.push([r3(sw.t), sw.initial, 1, a[q + 1], a[q + 2], a[q]]); });
     });
     ev.sort(function (a, b) { for (var k = 0; k < 6; k++) if (a[k] !== b[k]) return a[k] - b[k]; return 0; });
-    return { events: ev, stats: st };
+    return { events: ev, stats: st, byItem: byItem };
   };
   // A part switches - standing hidden, ruin shown, its floor objects hidden - when its standing state entity leaves
   // after a scenario started (SequenceNetworkSync.state >= 1), or, failing that, when its ruin state entity appears

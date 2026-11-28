@@ -10,7 +10,10 @@
    effects(collector, battle, defs, info, docs) -> adds hits, marks, muzzles to the battle. */
 (function () {
   'use strict';
-  var FORMAT = 10;                // 10, 27.11: the tracers' effectsIndex (shotFields 17) and the hits' effectsIndex and
+  var FORMAT = 11;                // 11, 28.11 (BACKLOG 132, outputs/shot-objects-2026-11-28.md): each shot's explosion list
+                                  // (explodeProjectile damagedDestructibles, decoded: shotFields 18 'objects') - the map
+                                  // objects a shell broke at its end (shot-context.js shotObjects)
+                                  // 10, 27.11: the tracers' effectsIndex (shotFields 17) and the hits' effectsIndex and
                                   // shellVelocity (hitEventFields 5, 6) - the table of shots and hits (shot-context.js pairShots)
                                   // 9, 23.11 (outputs/follow-wrecks-2026-11-23.md): a create packet's place as a position
                                   // sample, a wreck's re-creation no new life, the arena list's minimap places and isAlive
@@ -36,6 +39,14 @@
   var SERVER_SPREAD = [6, 4], SAME_AZIMUTH = 2e-5;
 
   var D = typeof ReplayDecoder !== 'undefined' ? ReplayDecoder : (typeof require === 'function' ? require('./decoder.js') : null);
+  // shot-context.js (ArmorShotContext), the one owner of the explosion list's decode (explosionObjects): the battle worker
+  // imports it before this file (battle-page.js), the page loads it, node requires it here. Looked up when first used, as
+  // the page loads this file before it.
+  var SC = null;
+  function shotContext() {
+    if (!SC) SC = typeof ArmorShotContext !== 'undefined' ? ArmorShotContext : (typeof require === 'function' ? (require('../shot-context.js'), globalThis.ArmorShotContext) : null);
+    return SC;
+  }
 
   function words(w, s) { return w.replace('%s', s); }
   function r3n(x) { return Math.round(x * 1000) / 1000; }
@@ -190,7 +201,13 @@
       a = ev.args;
       // the first tracer of this shotID's chain (the shot, then its ricochets) still without an end takes it
       var ends = this.ends, endKey = (this.live.get(a.shotID) || [a.shotID]).filter(function (k) { return !ends.has(k); })[0];
-      if (endKey !== undefined) ends.set(endKey, [t, a.endPoint.slice()]);
+      // 28.11 (BACKLOG 132): an explosion's damagedDestructibles - the map objects broken where the shell ended (impact or
+      // HE splash; not the ones it flew through: outputs/shot-objects-2026-11-28.md B). One UINT32 each, layout fitted on 21
+      // of 21 entries: bits 31-16 the chunk id (chunkId above), 15-8 the item index's LOW byte, 7-0 the material kind (71 a
+      // tree, 73 a fragile or a structure's first module, 75.. further modules). A stopTracer has no list (null). Decoded by
+      // shot-context.js explosionObjects, the same function Hits reads its records with
+      var dd = ev.name === 'explodeProjectile' ? shotContext().explosionObjects(a.damagedDestructibles || []) : null;
+      if (endKey !== undefined) ends.set(endKey, [t, a.endPoint.slice(), dd]);
     } else if (k === 'method' && ent === 'Vehicle' && ev.name === 'showDamageFromShot') {
       a = ev.args;
       var points = (a.hitPoints || []).map(function (q) { return [BigInt(q.segment), +(q.caliber || 0), Math.trunc(num(q.networkID || 0)), q.shellType === undefined ? -1 : q.shellType]; });
@@ -495,6 +512,17 @@
   }
 
   // ---- decode + assemble (playback.py Job.make, Job.assemble) -------------------------------------------------------
+  // the battle's shots (shotFields below): every tracer with an end, in time order
+  function shotRows(c) {
+    var shots = [];
+    c.tracers.forEach(function (tr, sid) {
+      var e = c.ends.get(sid);
+      if (e === undefined) return;
+      shots.push([r3n(tr[0]), tr[1], tr[5]].concat(r3(tr[2]), r3(tr[3]), [Math.round(tr[4] * 1e4) / 1e4, r3n(e[0])], r3(e[1]), [tr[6], tr[7], String(sid), tr[8], e[2] === undefined ? null : e[2]]));
+    });
+    shots.sort(cmpArr);
+    return shots;
+  }
   function build(defs, info, stream) {
     var schema = defs.schemaObject || (defs.schemaObject = new D.Schema(defs.schema));
     var rec = info.record || {}, players = {};
@@ -520,13 +548,7 @@
         nm: v.mini.length, mini: floats(v.mini.map(function (m) { return [m[0], m[1] == null ? NaN : m[1], m[2] == null ? NaN : m[2]]; }), 3),
         na: v.alive.length, alive: floats(v.alive, 2) });
     });
-    var shots = [];
-    c.tracers.forEach(function (tr, sid) {
-      var e = c.ends.get(sid);
-      if (e === undefined) return;
-      shots.push([r3n(tr[0]), tr[1], tr[5]].concat(r3(tr[2]), r3(tr[3]), [Math.round(tr[4] * 1e4) / 1e4, r3n(e[0])], r3(e[1]), [tr[6], tr[7],String(sid), tr[8]]));
-    });
-    shots.sort(cmpArr);
+    var shots = shotRows(c);
     // every showDamageFromShot as the server sent it (19.11, the shots panel): the placed points of 'hits' (effects) leave
     // out a hit whose point the page cannot place; this list keeps each hit - its time, target, attacker (-1: none named),
     // damage and the effect, calibre and shell kind index (shellType of the point's params, -1 unknown) of every point
@@ -537,7 +559,7 @@
     var meta = { map: rec.map, gameplay: rec.gameplay, mapTitle: rec.mapTitle, dateTime: dateTime(rec.startedAt),
       periods: c.periods, end: tmax, own: own, serverStart: c.serverStart, delayOwn: DELAY_OWN, delayOther: DELAY_OTHER, id: info.id };
     return { collector: c, battle: { format: FORMAT, id: info.id, meta: meta, vehicles: vlist, shots: shots,
-      shotFields: ['t', 'shooter', 'ricochet', 'sx', 'sy', 'sz', 'vx', 'vy', 'vz', 'gravity', 'tEnd', 'ex', 'ey', 'ez', 'shellTypeIdx', 'caliber','shotId', 'effectsIndex'],
+      shotFields: ['t', 'shooter', 'ricochet', 'sx', 'sy', 'sz', 'vx', 'vy', 'vz', 'gravity', 'tEnd', 'ex', 'ey', 'ez', 'shellTypeIdx', 'caliber','shotId', 'effectsIndex', 'objects'],
       hitEvents: hitEvents, hitEventFields: ['t', 'target', 'attacker', 'damage', 'points', 'effectsIndex', 'shellVelocity'], hitPointFields: ['effect', 'caliber', 'shellType'],
       destroyed: c.destroyed, destroyedFields: ['t', 'initial', 'chunk', 'kind', 'tuple'],
       scenario: c.scenario, scenarioFields: ['t', 'initial', 'name', 'what'],
@@ -742,7 +764,7 @@
     return fx;
   }
 
-  var api = { FORMAT: FORMAT, source: source, build: build, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer,
+  var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer,
     setInflate: function (fn) { inflate = fn; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else self.PlaybackBattle = api;
 })();

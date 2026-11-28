@@ -1687,6 +1687,7 @@
 
   // ------------------------------------------------------------------ destruction over the battle
   var dEvents = [], dApplied = 0, dTime = -1e9, falling = [], FALL = 1.6;
+  var destrByItem = [];   // 28.11: each battle destruction item's event (mapbuild9.js destruction byItem), null: not on the map
   var tmpM = new T.Matrix4(), tmpR = new T.Matrix4(), tmpA = new T.Vector3(), tmpP = new T.Vector3();
   function fallMatrix(base, yaw, angle, out) {
     // rotate about the foot (the placement's origin), towards yaw (atan2(x, z) in game coordinates)
@@ -3170,6 +3171,23 @@
   $('sel-vcolor').onchange = function () { setVehicleColor(); };
   $('rng-vbright').oninput = function () { setVehicleColor(); };
   $('rng-foliage').oninput = function () { setFoliage(); };
+  // 28.11 (the owner): Settings > Shot view target - the shot view's target model's own look (shot-view.js ownLook), its
+  // readout beside each slider; a move reaches the open shot at once (relook)
+  var GEAR_LOOK = { 'rng-sv-gear-bright': 'lineBrightness', 'rng-sv-gear-alpha': 'lineOpacity', 'rng-sv-gear-fill': 'trackOpacity' };
+  function shotTargetLook() { var out = {}; Object.keys(GEAR_LOOK).forEach(function (id) { out[GEAR_LOOK[id]] = $(id).value; }); return out; }
+  Object.keys(GEAR_LOOK).forEach(function (id) {
+    $(id).oninput = function () { $(id.slice(4) + '-v').textContent = this.value + '%'; if (shotView) shotView.relook(); };
+  });
+  // The running gear opacity's default is the one the shot view drew until 28.11: Bullba Hits' stored Screen opacity where
+  // this page can read Hits' store (shot-view.js hitsLook), else the HTML's 20 (Hits' own default). It is written as the
+  // control's HTML default before the store binds, so the store's one rule holds: its default and Reset are that value.
+  function gearFillDefault(el, look, valid) {
+    var v = look ? look['track-opacity'] : null;
+    if (v == null || !valid(el, v)) return false;
+    el.defaultValue = String(v); el.value = String(v);
+    return true;
+  }
+  try { gearFillDefault($('rng-sv-gear-fill'), window.BullbaShotView && BullbaShotView.hitsLook ? BullbaShotView.hitsLook() : null, BullbaSettings.valid); } catch (e) {}
   $('sel-ground').onchange = function () { setGround(this.value); };
   $('sel-outside').onchange = function () { outsideMode = +this.value; applyOutside(); };  // applyOutside marks the shadows
   $('sel-crowns').onchange = function () { setCrowns(this.value); };
@@ -3224,7 +3242,8 @@
       changed: function () { renderList(false); } });
     return panel;
   }
-  // The link to Bullba Hits (on a shots panel row until 27.11, now before the shot view's title: shot-view.js jumpLink,
+  // The link to Bullba Hits (on a shots panel row until 27.11, before the shot view's title until 28.11, now in a row
+  // under the top bar while a shot view is open: shot-view.js jumpLink,
   // its option `hits`): that shot in Bullba Hits' window - only for a battle Hits has (its index, data/index.js) and a row with
   // a hit (Hits lists hits, not shots that met nothing). 'at' is the hit on the server's clock: the replay's server start +
   // the replay's time, the gameTime a Hits battle made from this replay stamps (replay_records.game_time); Hits looks the
@@ -3287,6 +3306,9 @@
       delay: function (id) { var r = fxById[id]; return r ? delayOf(r) : 0; },
       glow: glowMaterial, glowScale: glowScale,   // the flashes' glow material for the shell's dot (Z18)
       foliage: shotFoliage, cutaway: shotCutaway, plantStencil: shotPlantStencil, sight: shotSight, contact: shotContact, seen: shotSeen,
+      pathObjects: shotPathObjects, pathGhosts: pathGhosts,   // 28.11 (BACKLOG 132): the map objects on the shell's path
+      ownLook: shotTargetLook,   // 28.11: Settings > Shot view target
+      jumpRow: $('sv-jump-row'), jumpTile: $('replay-pick'),   // 28.11: the link to Bullba Hits, a row under the top bar
       // the open shot's link to Bullba Hits (27.11): the shots panel's vehicle is the focus, as the row's link had it
       hits: function (row) { return hitsOpener(row, panel ? panel.shown() : null); } });
     return shotView;
@@ -3319,7 +3341,7 @@
     if (poseInto(r, at - delayOf(r), g, r.turret, r.gun)) {
       g.updateWorldMatrix(true, true);
       g.traverse(function (m) {
-        if (!m.isMesh || !m.geometry || !(m.material === r.mat || m.userData.shotExtra || (m.material.userData && m.material.userData.shotPaint))) return;
+        if (!m.isMesh || !m.geometry || !(m.material === r.mat || (m.material.userData && m.material.userData.shotPaint))) return;
         if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
         var b = m.geometry.boundingBox;
         if (!b || b.isEmpty()) return;
@@ -3392,6 +3414,94 @@
   // it is his: setFoliage dropped the forced value)
   var foliageForced = null;
   function shotFoliage(k) { foliageForced = k; showFoliage(); }
+  // MAP OBJECTS ON A SHOT'S PATH (28.11, BACKLOG 132; outputs/shot-objects-2026-11-28.md): the objects the row's shell flew
+  // through - the battle's destruction items tied to its shots by shot-context.js shotObjects, here with the built map's
+  // places: a shell whose path passes farther than OBJ_NEAR m from an object's box is no candidate for it (pathNear). The
+  // shot view draws them see-through and tinted on the path (pathGhosts: the object's own visual model, intact, the way
+  // Hits shows a spaced screen the shell passes - see-through so the line shows inside), with a dot where the path enters.
+  // Their colour and opacity are Hits' own signs of such objects (viewer.js Viewer.PATH_LOOK, the one owner).
+  var PATH_MARK = 0.12, pathGroup = null, pathMat = null, pathMarkMat = null, pathMarkGeo = null;
+  // shot i's flight as points in the map's own axes (the game's, under `root`; `world`: the scene's, z mirrored) - the
+  // recorded arc to its end (battle.js trajectory), else its start and end
+  function pathPoints(i, world) {
+    var s = battle.shots[i]; if (!s) return [];
+    var p = PlaybackBattle.trajectory(s, null, null, {}), pts = p ? p.samples.map(function (q) { return q.p; }) : [s.slice(3, 6), s.slice(11, 14)];
+    return pts.map(function (q) { return new T.Vector3(q[0], q[1], world ? -q[2] : q[2]); });
+  }
+  // an item's object (the map's axes): its placement and local box (destrBox), the visual model's only - a collision record alone has no
+  // box of its own (destrBox's 3 m stand-in is not used here)
+  function pathBox(k) {
+    var ev = destrByItem[k];
+    if (!ev || ev[2] !== 1 || ev[5] !== 0) return null;
+    var vo = visOf(ev[3], ev[4]);
+    if (!vo) return null;
+    var b = destrBox(ev), box = new T.Box3();
+    for (var c = 0; c < 8; c++) box.expandByPoint(new T.Vector3(c & 1 ? b.hi[0] : b.lo[0], c & 2 ? b.hi[1] : b.lo[1], c & 4 ? b.hi[2] : b.lo[2]).applyMatrix4(b.base));
+    return { box: box, vo: vo };
+  }
+  // the metres from shot i's path to item k's object box (its world box: never more than the true distance), null: unknown
+  var pathPts = {};
+  function pathNear(k, i) {
+    var pb = pathBox(k); if (!pb) return null;
+    var pts = pathPts[i] || (pathPts[i] = pathPoints(i)), best = Infinity, reach = ArmorShotContext.OBJ_NEAR + 1;
+    var grown = pb.box.clone().expandByScalar(reach), ray = new T.Ray(), hit = new T.Vector3(), q = new T.Vector3();
+    for (var j = 1; j < pts.length; j++) {
+      var a = pts[j - 1], b = pts[j], len = a.distanceTo(b); if (!(len > 0)) continue;
+      // only the piece of the segment inside the grown box is sampled
+      ray.origin.copy(a); ray.direction.copy(b).sub(a).divideScalar(len);
+      var u0 = grown.containsPoint(a) ? 0 : ray.intersectBox(grown, hit) ? a.distanceTo(hit) : Infinity;
+      if (!(u0 <= len)) continue;
+      for (var n = 0; n <= 40; n++) { ray.at(u0 + (len - u0) * n / 40, q); best = Math.min(best, pb.box.distanceToPoint(q)); }
+    }
+    return best;
+  }
+  function shotPathObjects(row) {
+    var i = row && row.shot ? row.shot.index : -1;
+    if (!(i >= 0) || !battle.shots[i]) return null;
+    var SO = BullbaShotsPanel.objectsOf(battle, destrByItem.length ? pathNear : null), O = SO.byShot[i];
+    if (!O) return null;
+    return { passed: O.passed.map(function (k) { var ev = destrByItem[k]; return { item: k, name: ev ? destrName(ev) : 'an object not on the built map' }; }),
+      shared: O.shared.length, broke: O.broke.length };
+  }
+  function pathGhosts(row, objs) {
+    if (pathGroup) { pathGroup.parent.remove(pathGroup); pathGroup = null; }
+    requestRender();
+    if (!row || !objs || !objs.passed.length) return;
+    if (!pathMat) {
+      var look = window.ArmorViewer.PATH_LOOK;
+      pathMat = new T.MeshBasicMaterial({ color: look.tint, transparent: true, opacity: look.opacity, depthWrite: false, side: T.DoubleSide,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
+      // the object as it stood: its remains' vertices (module code < 0, MOD_SHADER) left out
+      pathMat.onBeforeCompile = function (sh) {
+        sh.vertexShader = 'attribute float aMod;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n if (aMod < -0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
+      };
+      pathMat.customProgramCacheKey = function () { return 'path-ghost'; };
+      pathMarkMat = new T.MeshBasicMaterial({ color: look.tint, depthTest: false, transparent: true });
+      pathMarkGeo = new T.SphereGeometry(PATH_MARK, 12, 8);
+    }
+    pathGroup = new T.Group(); layers.visual.add(pathGroup); pathGroup.updateWorldMatrix(true, false);
+    var ghosts = [], undrawn = 0;
+    objs.passed.forEach(function (x) {
+      var pb = pathBox(x.item); if (!pb) { undrawn++; return; }
+      var m = new T.Mesh(pb.vo.r.mesh.geometry, pathMat);
+      m.matrixAutoUpdate = false; m.matrix.copy(pb.vo.r.base[pb.vo.k]); m.renderOrder = 5;
+      pathGroup.add(m); m.updateWorldMatrix(false, false); ghosts.push(m);
+    });
+    objs.undrawn = undrawn;
+    // where the path enters each: its first crossing of the object's standing faces along the flight (cast in the scene's
+    // axes; the dot placed back in the map's)
+    var pts = pathPoints(row.shot.index, true), rc = new T.Raycaster(), dir = new T.Vector3();
+    ghosts.forEach(function (m) {
+      var aMod = m.geometry.getAttribute('aMod');
+      for (var j = 1; j < pts.length; j++) {
+        var len = pts[j - 1].distanceTo(pts[j]); if (!(len > 0)) continue;
+        rc.set(pts[j - 1], dir.copy(pts[j]).sub(pts[j - 1]).divideScalar(len)); rc.far = len;
+        var hit = rc.intersectObject(m, false).filter(function (h) { return !aMod || !h.face || aMod.getX(h.face.a) > -0.5; })[0];
+        if (hit) { var dot = new T.Mesh(pathMarkGeo, pathMarkMat); dot.position.set(hit.point.x, hit.point.y, -hit.point.z); dot.renderOrder = 6; pathGroup.add(dot); break; }
+      }
+    });
+    pathGroup.updateMatrixWorld(true);
+  }
   // Y14 (22.11): the target's bounding sphere (scene coordinates) for the see-through cut-out, or null: off
   var cutWorld = null, cutR = 0;
   function shotCutaway(centre, radius) {
@@ -3959,26 +4069,24 @@
       store['ground5:' + MAP] = { key: MAP, glob: Object.assign({}, A.glob, { fit: M.globFit || null }), jsOnly: true };
       if (M.light) store['light5c:' + MAP] = Object.assign({ key: MAP }, M.light);
       // destruction: the mod keeps it raw (playback.py), the map's lookup resolves it (the trial's build_destruction)
-      var d = MapBuild.destruction(b.destroyed || [], M.lookup, b.scenario || []);
-      b.destruction = d.events; b.destructionStats = d.stats;
+      // 28.11 (BACKLOG 132): and the objects only a shell's explosion list names (no update of theirs reached the recording
+      // client) - shot-context.js shotObjects finds them, the map's lookup and each record's destructible kind resolve them
+      var SO = BullbaShotsPanel.objectsOf(b), objs = M.objects || [];
+      var d = MapBuild.destruction(b.destroyed || [], M.lookup, b.scenario || [], {
+        explosions: SO.explosions.filter(function (e) { return e.item < 0; }).map(function (e) { return [e.t, e.chunk, e.low, e.kind]; }),
+        kindOf: function (ri) { return objs[ri] ? objs[ri].destructible : null; } });
+      b.destruction = d.events; b.destructionStats = d.stats; destrByItem = d.byItem || [];
       jsBuild = r.info;
     });
   }
 
   // ------------------------------------------------------------------ the battle's vehicles from the product's own files
   // data/vehicles/<type>.js and data/models/<key>.js (the exporter's; contract: docs/contract-vehicles.md): each part's
-  // collision model in its rest transform, hull + chassis + wheels in one mesh, turret and gun about their pivots (the
-  // trial's build.build_vehicles). A vehicle without a file is drawn as a box.
-  function wheelMesh(w) {
-    var n = Math.max(6, (w.sides | 0) || 12), r = w.radius, hw = w.width / 2, vs = [], ids = [], k, a;
-    [-hw, hw].forEach(function (side) { for (k = 0; k < n; k++) { a = 2 * Math.PI * k / n; vs.push([side, r * Math.cos(a), r * Math.sin(a)]); } });
-    for (k = 0; k < n; k++) { a = k; var b2 = (k + 1) % n; ids.push(a, b2, n + a, b2, n + b2, n + a); }
-    [[0, 0], [1, n]].forEach(function (cb) {
-      vs.push([cb[0] === 0 ? -hw : hw, 0, 0]); var ctr = vs.length - 1;
-      for (k = 0; k < n; k++) { if (cb[0] === 0) ids.push(ctr, cb[1] + (k + 1) % n, cb[1] + k); else ids.push(ctr, cb[1] + k, cb[1] + (k + 1) % n); }
-    });
-    return { groups: [{ vertices: vs, indices: ids }] };
-  }
+  // collision model in its rest transform, in three meshes - the hull's (chassis, hull, wheels, an outer track pair, a
+  // hull prefab), the turret's and the gun's (each with the prefabs they carry) about their pivots. WHICH parts and on
+  // WHAT body are Bullba Hits' own rules (28.11.2026, the Ares 90 C drawn without its outer track pair since 1.11):
+  // local-data.js partBody (every listed part with a place; a wheel's procedural body) and viewer.js carrierOf; only the
+  // merging into three light meshes is this page's. A vehicle without a file is drawn as a box.
   function turretGun(cd) {
     if (!cd) return null;
     var s = atob(cd), p = (s.charCodeAt(0) & 2 ? 3 : 2) + 8;
@@ -3986,10 +4094,12 @@
     return [s.charCodeAt(p) | s.charCodeAt(p + 1) << 8, s.charCodeAt(p + 2) | s.charCodeAt(p + 3) << 8];
   }
   function vehicleModel(veh, docs) {
-    var parts = {}, wheels = [];
+    var parts = {}, wheels = [], carry = { 1: [], 2: [], 3: [] }, body = window.ArmorInspectorData.partBody, carrierOf = window.ArmorViewer.carrierOf;
     veh.parts.forEach(function (p) {
-      if (p.wheel) { parts[p.name] = [p.transform, wheelMesh(p.wheel)]; wheels.push(p.name); return; }
-      var m = docs[p.modelKey]; if (m) parts[p.name] = [p.transform, m];
+      var b = body(p), m = b && (b.wheel || docs[b.modelKey]); if (!m) return;
+      parts[p.name] = [p.transform, m];
+      if (p.id < 0) wheels.push(p.name);
+      if (p.id !== 2 && p.id !== 3) carry[carrierOf(p)].push(p.name);
     });
     ['chassis', 'hull', 'turret', 'gun'].forEach(function (n) { if (!parts[n]) throw new Error('part ' + n + ' missing'); });
     var tt = parts.turret[0], gt = parts.gun[0];
@@ -4019,15 +4129,15 @@
     }
     var samples = (veh.gunPitchLimits || {}).samples || [], pmin = -0.2, pmax = 0.1;
     if (samples.length) { pmin = Math.min.apply(null, samples.map(function (s) { return s[1]; })); pmax = Math.max.apply(null, samples.map(function (s) { return s[2]; })); }
-    var gun = geo(['gun'], gt.slice(12, 15)), gl0 = 0;
-    for (var q = 2; q < gun.v.length; q += 3) if (gun.v[q] > gl0) gl0 = gun.v[q];
+    var gun = geo(['gun'].concat(carry[3]), gt.slice(12, 15)), barrel = carry[3].length ? geo(['gun'], gt.slice(12, 15)) : gun, gl0 = 0;
+    for (var q = 2; q < barrel.v.length; q += 3) if (barrel.v[q] > gl0) gl0 = barrel.v[q];  // the barrel's own length, not a prefab's
     // tile: what Bullba Hits' vehicle tile shows (web/hit-rows.js) - the team lists and the shots panel (BACKLOG 109)
     return { model: true, name: veh.name, cls: veh['class'], tile: { name: veh.name, level: veh.level, 'class': veh['class'], role: veh.role, nation: veh.nation, type: veh.type }, turretAt: tt.slice(12, 15), gunAt: [gt[12] - tt[12], gt[13] - tt[13], gt[14] - tt[14]],
       pitch: [pmin, pmax], wheels: wheels.length, gunLength: gl0, turretGun: turretGun(veh.compactDescriptor),
-      // 20.11 (the shot view, shot-view.js partTransforms): each part's rest transform by its id, and which parts this page draws
-      rest: veh.parts.reduce(function (o, p) { if (p.id != null && p.transform) o[p.id] = { transform: p.transform, modelKey: p.modelKey || null }; return o; }, {}),
-      drawn: veh.parts.filter(function (p) { return p.wheel || ['chassis', 'hull', 'turret', 'gun'].indexOf(p.name) >= 0; }).map(function (p) { return p.id; }),
-      hull: geo(['chassis', 'hull'].concat(wheels), [0, 0, 0]), turret: geo(['turret'], tt.slice(12, 15)), gun: gun };
+      // 20.11 (the shot view, shot-view.js partTransforms): each part's rest transform by its id; 28.11 (shot-view.js
+      // modelMatch) the collision model drawn for it by its identity (local-data.js modelIdentity), not its file's name
+      rest: veh.parts.reduce(function (o, p) { if (p.id != null && p.transform) o[p.id] = { transform: p.transform, model: window.ArmorInspectorData.modelIdentity(p.modelKey ? docs[p.modelKey] : null) }; return o; }, {}),
+      hull: geo(carry[1], [0, 0, 0]), turret: geo(['turret'].concat(carry[2]), tt.slice(12, 15)), gun: gun };
   }
   // files (the battle file's vehicleFiles, 19.11): {hits: [ids of data/vehicles], viewer: [ids of data/playback/vehicles -
   // the mod's vehicles from the client's XML]}; a type in neither is not read (a missing file is a console error) but

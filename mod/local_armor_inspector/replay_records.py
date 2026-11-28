@@ -40,7 +40,12 @@ from . import replay_aim
 
 SOURCE = 'replay'
 # Version of this conversion, written in the header: a later, better conversion of the same replay is told apart.
-FORMAT = 1
+# 2 (28.11.2026, BACKLOG 132, outputs/shot-objects-2026-11-28.md): the map objects a shell broke - each AreaDestructibles
+# update as a 'destruction' record (DESTRUCTION_KINDS) and each explosion's raw 'damagedDestructibles'; the page ties them
+# to the shots (web/shot-context.js shotObjects). Records of format 1 have neither: their battles show no map objects.
+FORMAT = 2
+# The AreaDestructibles lists a chunk's broken objects are added to (web/playback/battle.js DESTRUCTION_KINDS, the same).
+DESTRUCTION_KINDS = ('destroyedFragiles', 'destroyedModules', 'fallenTrees', 'fallenColumns')
 # The hit fields a replay-made hit does not have (the client computes them at the moment of the hit).
 HIT_ABSENT = ('target', 'attacker', 'aim', 'points.resolved', 'shellCandidates', 'availableShells', 'shellStatus',
               'traceCandidates', 'rangeAtImpact', 'attackerPositionAtImpact')
@@ -284,6 +289,8 @@ class Converter(object):
         # (clock, record) whose block finish() builds once the stream is read.
         self.aim = replay_aim.Track()
         self.own_shots = []
+        # AreaDestructibles entity id -> its create packet's place [x, z] (destruction): the chunk its updates are of.
+        self.areas = {}
 
     # ---- output ---------------------------------------------------------------------------------------------
     def count(self, key, field='records'):
@@ -508,6 +515,9 @@ class Converter(object):
             self.component_property(ev, t)
         elif kind == 'component_method':
             self.component_method(ev, t)
+        elif ev.get('entity') == 'AreaDestructibles' and kind in ('entity_create', 'nested_property'):
+            try: self.destruction(kind, ev, t)
+            except (KeyError, TypeError, ValueError, IndexError): self.count('destruction ' + kind, 'skipped')
         elif kind == 'component_removed':
             if ev.get('component') == 'Fire': self.fire(self.fires.pop(ev.get('cid'), ev.get('owner')), 'removed', t)
             known = self.component_of.pop(ev.get('cid'), None)
@@ -541,6 +551,27 @@ class Converter(object):
                 if owner == vid:
                     del self.fires[cid]
                     self.fire(vid, 'removed', t)
+
+    def destruction(self, kind, ev, t):
+        """The map objects broken (28.11.2026, BACKLOG 132): each update of a chunk's lists of broken objects as it came, a
+        'destruction' record {event: the list's name, areaId, area: [x, z] of the chunk entity's create packet - the
+        decoder's pos[1] and dir[0], as web/playback/battle.js reads them; null when its create was not seen -, items: the
+        tuples added}. Only what the replay holds; which shell broke which object the page works out (shot-context.js
+        shotObjects). The lists a create packet carries (objects broken before the chunk came into view, when unknown) are
+        not written: no shell is tied to them."""
+        if kind == 'entity_create':
+            pos, direction = ev.get('pos') or (), ev.get('dir') or ()
+            self.areas[ev.get('id')] = [num(pos[1]), num(direction[0])] if len(pos) > 1 and len(direction) > 0 else None
+            return
+        name = ev.get('name')
+        if name not in DESTRUCTION_KINDS: return
+        items = [[int(x) for x in tup] for tup in ev.get('value') or () if isinstance(tup, (list, tuple))]
+        if not items: return
+        record = {'schema':1, 'type':'destruction', 'event':name, 'areaId':ev.get('id'), 'area':self.areas.get(ev.get('id')),
+                  'items':items}
+        when = self.game_time(t)
+        if when is not None: record['gameTime'] = when
+        self.put(record)
 
     def public_info(self, vehicle_id, info):
         self.public[vehicle_id] = copy.deepcopy(info)
@@ -611,8 +642,11 @@ class Converter(object):
         if name == 'showTracer': self.tracer(a, t)
         elif name == 'stopTracer': self.endpoint(a, t, 'stop')
         elif name == 'explodeProjectile':
+            # damagedDestructibles (28.11, BACKLOG 132): the map objects broken where the shell ended, one UINT32 each, raw
+            # (the page decodes them: web/shot-context.js explosionObjects)
             self.endpoint(a, t, 'explosion', {'direction':vec(a.get('velocityDir')), 'speed':num(a.get('speed')),
-                                              'material':int(a.get('effectMaterialIndex') or 0)})
+                                              'material':int(a.get('effectMaterialIndex') or 0),
+                                              'damagedDestructibles':[int(v) for v in a.get('damagedDestructibles') or ()]})
         elif name == 'showShotResults':
             rows = []
             for r in a.get('results') or ():

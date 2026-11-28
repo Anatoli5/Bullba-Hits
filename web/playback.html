@@ -8,7 +8,12 @@
   /* Z12 (23.11): --panel-a, Settings > panel opacity (0.2..1, default 1 = the look before it), scales the background of every
      panel: .panel (time bar, cost readout, destruction list, shot bar), #meter (top line and settings), the team rows and the
      shots panel (shots-panel.css); the special-mode warning and the battle menu stay opaque */
-  :root { color-scheme:dark; --panel-a:.55; --bg:#14171a; --panel:rgba(20,24,28,calc(.86*var(--panel-a))); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
+  /* 28.11 (the user: with the slider moved the menu, the team tiles and the shots panel each read differently dark, the
+     shot rows not at all): ONE strength for all that lies over the scene, --panel-s (.86 x panel opacity: the panels'
+     own, kept); every panel box takes --panel, every tile (the team rows, the shots panel's rows: shots-panel.css) --tile,
+     each the one layer between the scene and the eye - a list area behind its tiles has no background of its own. The
+     out-of-sight and dead team tiles keep their ratio to the live tile (.3 / .72 and .25 / .72 before). */
+  :root { color-scheme:dark; --panel-a:.55; --panel-s:calc(.86*var(--panel-a)); --bg:#14171a; --panel:rgba(20,24,28,var(--panel-s)); --tile:rgba(23,35,48,var(--panel-s)); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
   /* R6 (20.11, one type scale on the whole page): 12 px on a 16 px line - every text one reads (top line, settings, time bar,
      destruction list, team rows, shot rows, shot-view bar); 11 px on the same line - a small mark inside a row or a small
      button (tier, shot time, 'shots', the Hits link); 13 px - a heading standing alone (special-mode warning, loading) */
@@ -26,7 +31,7 @@
   select option, select optgroup { color:var(--text); background:#172330; }
   #time { font-variant-numeric:tabular-nums; min-width:150px; }
   /* top centre: the battle line and the settings button always; the settings body drops down under them */
-  #meter { top:8px; left:50%; transform:translateX(-50%); max-width:min(640px, calc(100% - 460px)); min-width:0; padding:4px 6px; font-variant-numeric:tabular-nums; background:rgba(20,24,28,calc(.72*var(--panel-a))); }
+  #meter { top:8px; left:50%; transform:translateX(-50%); max-width:min(640px, calc(100% - 460px)); min-width:0; padding:4px 6px; font-variant-numeric:tabular-nums; background:var(--panel); }
   /* 20.11 (the game's window, 1.13: the sky box drawn over Settings): when the line is short of room only the title and the
      battle choice give way, each clipping its own content; the buttons and the sky switch keep their size */
   #topline { display:flex; align-items:center; gap:6px; white-space:nowrap; justify-content:center; }
@@ -93,9 +98,9 @@
   .veh-out { position:relative; flex:0 0 auto; align-self:flex-end; width:0; height:0; margin:0 0 3px; border-left:4px solid transparent; border-right:4px solid transparent; border-bottom:7px solid #8a949e; cursor:help; }
   .veh-out::after { content:""; position:absolute; left:-8px; top:-10px; width:16px; height:16px; }
   .veh:not(.out) .veh-out { display:none; }
-  .veh.out .veh-tile { background-color:rgba(12,14,16,calc(.3*var(--panel-a))); }
+  .veh.out .veh-tile { background-color:rgba(12,14,16,calc(.417*var(--panel-s))); }
   .veh.out .nm, .veh.out .vt-player { color:var(--dim); }
-  .veh.dead .veh-tile { background-color:rgba(12,14,16,calc(.25*var(--panel-a))); }
+  .veh.dead .veh-tile { background-color:rgba(12,14,16,calc(.347*var(--panel-s))); }
   .veh.dead .nm, .veh.dead .vt-player { color:var(--dim); }
   .veh.follow.out .veh-tile, .veh.follow.dead .veh-tile { background-color:#302d25; }
   .dim { color:var(--dim); }
@@ -115,7 +120,7 @@
   #replay-menu .battle-option, #replay-home .battle-option { grid-template-columns:minmax(0,1fr) auto auto auto auto; }
   #replay-home { position:absolute; left:50%; top:96px; transform:translateX(-50%); z-index:5; width:min(820px, calc(100% - 32px)); max-height:calc(100% - 128px); overflow:auto; display:flex; flex-direction:column; gap:3px; padding:12px; box-sizing:border-box; border-radius:8px; background:#15212e; }
   #replay-home[hidden] { display:none; }
-  #follow-note { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:3px 10px; border-radius:4px; background:rgba(20,24,28,.82); color:#f0d890; font-size:12px; pointer-events:none; z-index:5; }
+  #follow-note { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:3px 10px; border-radius:4px; background:var(--panel); color:#f0d890; font-size:12px; pointer-events:none; z-index:5; }
   #follow-note[hidden] { display:none; }
   #help { color:var(--dim); }
   #destr summary { cursor:pointer; }
@@ -182,6 +187,8 @@
     <button id="close-view" type="button" hidden title="Close&#10;Closes Bullba Replays (the full-screen view has no window frame and no close button of its own).">&#10005;</button>
     </span>
   </div>
+  <!-- 28.11 (the owner): the open shot's link to Bullba Hits, a row of its own under this bar (shot-view.js jumpLink; rows.css #sv-jump-row) -->
+  <div id="sv-jump-row" hidden></div>
   <div id="settings" hidden>
   <div><b id="mapname">-</b> <span class="dim" id="gpu"></span></div>
   <div id="layers" style="margin-top:4px">
@@ -224,11 +231,17 @@
   <div style="margin-top:2px"><label title="Cost readout&#10;Shows what drawing the current view costs, in a panel at the bottom right.&#10;- fps and frame interval: how often frames come (capped by the display or the game)&#10;- page CPU: the page's own time to step and draw one frame&#10;- GPU: the graphics card's time for one frame, where the browser has the timer; otherwise it says not available&#10;- triangles, draw calls, shadow maps, ground textures: what the view sends to the graphics card and the memory it holds"><input type="checkbox" id="sw-cost"> cost readout</label>
     <label title="Destruction list&#10;Shows a list at the bottom right of everything the battle breaks: trees, fences, house parts, lamp posts, map events.&#10;- why: to find when and where something broke - a click on a row goes to 2 s before it with the camera on the object&#10;- off (default): no list; the breaking itself is drawn either way"><input type="checkbox" id="sw-destr"> destruction list</label>
     <label title="Outline on break&#10;Marks an object with a blinking yellow box for 2.5 s after it breaks, drawn over vehicles and walls.&#10;- works with the destruction list shown or not&#10;- off: no marks"><input type="checkbox" id="sw-flash" checked> outline when it breaks</label></div>
-  <div style="margin-top:2px"><label title="Panel opacity&#10;How solid the backgrounds of all panels are: top line, settings, team lists, shots panel, shot bar, time bar, cost readout, destruction list.&#10;- 55% (default)&#10;- 100%: solid, as before 1.30&#10;- lower: more of the view shows through; the text stays as it is">panel opacity <input type="range" id="rng-panel-a" min="0.2" max="1" step="0.05" value="0.55" style="width:70px;vertical-align:middle"></label> <span id="panel-a-v" class="dim">100%</span></div>
+  <div style="margin-top:2px"><label title="Panel opacity&#10;How solid the backgrounds of all panels and tiles over the scene are, all alike: top line, settings, team lists, shots panel and its rows, shot bar, time bar, cost readout, destruction list, the follow note.&#10;- 55% (default)&#10;- 100%: solid, as before 1.30&#10;- lower: more of the view shows through; the text stays as it is">panel opacity <input type="range" id="rng-panel-a" min="0.2" max="1" step="0.05" value="0.55" style="width:70px;vertical-align:middle"></label> <span id="panel-a-v" class="dim">100%</span></div>
   <div style="margin-top:2px"><label title="Mouse smoothing&#10;How the camera follows the mouse while you drag the scene.&#10;- Current: your camera moves glide over a few frames, the former smooth camera&#10;- Off: nothing smoothed; the camera jumps with each mouse, wheel or key step&#10;- 3 (default): the drag follows the mouse’s evened track, nothing eased on top; the wheel and the keys still glide">mouse smoothing <select id="mouse-smoothing" aria-label="Mouse smoothing"><option value="current">Current</option><option value="off">Off</option><option value="3" selected>3 - delayed</option></select></label></div>
   <div id="help">click a vehicle: follow it; drag: orbit; right or Shift + drag: pan; wheel: zoom; WASD or arrows: move; R/F: up/down; space: play</div>
   <label title="Impact mark color&#10;Chooses the recorded hit cross color; shared with Hits where the browser shares storage.&#10;Pinned points and red semantic marks keep their own colors.">Impact mark color <select id="impact-color" data-shared-setting aria-label="Impact mark color"><option value="#258cff" selected>Bright blue</option><option value="#79cfff">Light blue</option><option value="#ff5ad6">Magenta</option></select></label>
   <label title="Camera at the shell's speed (experimental)&#10;Sets how the shot view's camera travels along the shell's arc after the shot.&#10;- off (default): an eased glide over the flight, at least 0.6 s&#10;- on: at the shell's own speed, where the shell is at each moment&#10;- either way the camera looks along the flight"><input type="checkbox" id="sv-shell-clock"> camera at the shell's speed</label>
+  <!-- 28.11 (the owner): the shot view's target model (Bullba Hits' model drawn instead of the replay's vehicle), its own look;
+       Bullba Hits' own settings are not touched (shot-view.js ownLook, playback.js shotTargetLook) -->
+  <div style="margin-top:2px"><b title="Shot view target&#10;The look of the target's armour model in the shot view; Bullba Hits' own settings stay as they are.">Shot view target</b>
+    <span style="display:inline-block;max-width:100%;box-sizing:border-box;border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:1px 5px"><label title="Running gear lines: brightness&#10;How light the grid lines of the target's running gear, screens and the gun's zero-damage parts are drawn in the shot view.&#10;- 40% (default)&#10;- the armour's own lines keep Bullba Hits' Grid">running gear lines: brightness <input type="range" id="rng-sv-gear-bright" min="0" max="100" step="1" value="40" style="width:60px;vertical-align:middle"></label> <span id="sv-gear-bright-v" class="dim">40%</span>
+    <label title="Running gear lines: opacity&#10;How solid those grid lines are drawn in the shot view.&#10;- 50% (default)">opacity <input type="range" id="rng-sv-gear-alpha" min="5" max="100" step="1" value="50" style="width:60px;vertical-align:middle"></label> <span id="sv-gear-alpha-v" class="dim">50%</span>
+    <label title="Running gear opacity&#10;How solid the grey fill of the target's running gear and screens is drawn in the shot view.&#10;- default: Bullba Hits' Screen opacity as it is stored (20% without it)">running gear opacity <input type="range" id="rng-sv-gear-fill" min="5" max="85" step="1" value="20" style="width:60px;vertical-align:middle"></label> <span id="sv-gear-fill-v" class="dim">20%</span></span></div>
   <div class="settings-actions"><button type="button" id="reset-settings" title="All settings here back to default">Reset to defaults</button></div>
   </div>
 </div>

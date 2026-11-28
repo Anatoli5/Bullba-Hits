@@ -323,6 +323,8 @@ StubViewer.prototype.savedAimShown = function () { return (!!this.savedAim || !!
 // S0: no shell, no line - as viewer.js answers it. A hit opened on "Pick a shell" (several matches, none
 // resolved) used to get a line here without a shell and throw in shotStats, which the real page never does.
 StubViewer.prototype.shotProbability = function (shell) { return shell ? {chance: 42, reason: 'penetration', layers: [], nominal: 100, effective: 120, angle: 20} : null; };
+// 28.11 (BACKLOG 132): the map objects' signs on the hit line (viewer.js setPathObjects) - nothing to draw here
+StubViewer.prototype.setPathObjects = function () {};
 // The page logs a verdict line per resolved point of the hit on screen. The stub has no engine, so it has
 // nothing to say - but it must say it with a list: since 22.09 a hit whose shell the record does not name
 // still gets an assumed one, so this path is reached for hits that used to have no shell at all.
@@ -638,7 +640,7 @@ ok('and the live ring is the only cyan one left',
 // pointerdown on one of them alone, and the gun panel of stage 8 took the deleted switch's place there.
 // TTX (23.09): and on the characteristics panel in the bottom-right corner. Strip (23.09): and on the strip beside ⌖.
 ok('the viewer leaves a press on the gun panel, the strip beside ⌖, the characteristics panel and the tiles band (circle tiles, their ?, the ⚠; 24.09) to the panels themselves',
-   /closest\('\.viewport-tile,\.viewport-tiles,\.mod-slot,\.swap-roles,\.aim-gun,\.fun-strip,\.aim-drive,#aim-config,\.ttx-panel'\)/.test(viewerSrc)
+   /closest\('\.viewport-tile,\.viewport-tiles,\.mod-slot,\.swap-roles,\.aim-gun,\.fun-strip,\.aim-drive,#aim-config,\.ttx-panel,\.view-jump'\)/.test(viewerSrc)
    && viewerSrc.indexOf('aim-switch') < 0);
 // Settings left the scene heading for the header row (user, 20.09): the Statistics log status first, the
 // menu in the corner. Read off the markup, since this harness's querySelector is a stub.

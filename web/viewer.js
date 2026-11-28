@@ -129,7 +129,7 @@
     // Layout read once per resize instead of once per frame, and the geometry of the drawn pose.
     this.viewWidth=0;this.viewHeight=0;this.viewRect=null;this.poseGeometries=null;this.poseBuilt=null;this.poseStale=false;this.poseAt=0;
     this.quality='auto';this.bounceMode='always';this.bounceTimer=null;this.dots=true;this.dotSpacing=3;this.tint=.5;this.partEdges=true;this.zoneOutline=false;this.turretAngle=0;this.turretTimer=null;this.turretPending=false;
-    this.trackGroup=null;this.trackMesh=null;this.trackTriangles=[];this.trackOpacity=.2;this.trackKey=null;this.pinCache=null;this.liveRingMaterial=null;this.surface=null;this.surfaceAttempted=false;this.surfaceError=null;this.lighting=false;this.gunAngle=0;this.autoFrame=true;this.frameScale=this.defaults.scale;this.outline=null;this.outlineDepth=null;this.outlineStyle={brightness:.8,opacity:.06};this.showOutline=false;
+    this.trackGroup=null;this.trackMesh=null;this.trackTriangles=[];this.trackOpacity=.2;this.trackKey=null;this.pinCache=null;this.liveRingMaterial=null;this.surface=null;this.surfaceAttempted=false;this.surfaceError=null;this.lighting=false;this.gunAngle=0;this.autoFrame=true;this.frameScale=this.defaults.scale;this.outline=null;this.outlineDepth=null;this.outlineStyle={brightness:.8,opacity:.06};this.outlineOuterStyle=null;this.showOutline=false;
     if(this.hosted)this.autoFrame=false;   // the host's camera, the host's lens
     var drag = null;
     if (!this.hosted) {   // hosted: the input and the context are the host's
@@ -138,7 +138,7 @@
        press on the scene start the browser's own drag of that selection: pointercancel after a few pixels, and the
        vehicle turned a few degrees and stopped (user, 24.09). The press drops the selection and no drag may start here. */
     container.addEventListener('dragstart', function(e) { e.preventDefault(); });
-    container.addEventListener('pointerdown', function(e) { /* The scene tiles and the modifier groups beside them are controls of their own: capturing the pointer here would retarget the click to #viewport and the shooter tile would never fire. Leaving the drag unstarted also keeps the pointerup below from pinning a point under the control. */ if(e.target&&e.target.closest&&e.target.closest('.viewport-tile,.viewport-tiles,.mod-slot,.swap-roles,.aim-gun,.fun-strip,.aim-drive,#aim-config,.ttx-panel'))return; var selection=window.getSelection&&window.getSelection();if(selection&&!selection.isCollapsed)selection.removeAllRanges(); /* pan: right button, or Ctrl + left button (the in-game browser swallows the right button) */ if(e.button===2||(e.button===0&&e.ctrlKey)){drag={pan:true,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,moved:false,at:e.timeStamp};self.dragging=true;try{container.setPointerCapture(e.pointerId);}catch(ignore){}return;}if(e.button!==0)return;if(e.altKey){self.aimAt(e);return;}drag={x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,moved:false,at:e.timeStamp,part:self.pickPart(e)};if(drag.part===2||drag.part===3){/* a turret and gun the client holds still (poseLocks) are not dragged; with both held the drag orbits */drag.locks=self.poseLocks();if(drag.locks.turret&&drag.locks.gun)drag.part=1;}self.dragging=true; try{container.setPointerCapture(e.pointerId);}catch(ignore){} container.focus();
+    container.addEventListener('pointerdown', function(e) { /* The scene tiles and the modifier groups beside them are controls of their own: capturing the pointer here would retarget the click to #viewport and the shooter tile would never fire. Leaving the drag unstarted also keeps the pointerup below from pinning a point under the control. */ if(e.target&&e.target.closest&&e.target.closest('.viewport-tile,.viewport-tiles,.mod-slot,.swap-roles,.aim-gun,.fun-strip,.aim-drive,#aim-config,.ttx-panel,.view-jump'))return; var selection=window.getSelection&&window.getSelection();if(selection&&!selection.isCollapsed)selection.removeAllRanges(); /* pan: right button, or Ctrl + left button (the in-game browser swallows the right button) */ if(e.button===2||(e.button===0&&e.ctrlKey)){drag={pan:true,x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,moved:false,at:e.timeStamp};self.dragging=true;try{container.setPointerCapture(e.pointerId);}catch(ignore){}return;}if(e.button!==0)return;if(e.altKey){self.aimAt(e);return;}drag={x:e.clientX,y:e.clientY,sx:e.clientX,sy:e.clientY,moved:false,at:e.timeStamp,part:self.pickPart(e)};if(drag.part===2||drag.part===3){/* a turret and gun the client holds still (poseLocks) are not dragged; with both held the drag orbits */drag.locks=self.poseLocks();if(drag.locks.turret&&drag.locks.gun)drag.part=1;}self.dragging=true; try{container.setPointerCapture(e.pointerId);}catch(ignore){} container.focus();
       /* Hold to fire (user, 20.09): the press itself never shoots. The page starts a hold timer and decides -
          a short press is one shot on release, a long one a burst on the gun's cooldown - and a drag past the
          threshold below cancels the whole thing. aimHold marks the press as a shot so the emulation is not
@@ -541,11 +541,12 @@
   // left out of that pass, and the lines are drawn before the screens' own depth pass (renderOrder 1, in the
   // transparent list like the lines): the wireframe stays visible through a translucent screen, tinted by
   // it, and hidden only by the hull.
-  // 27.11 (the owner: from some angles the running gear seemed absent): the lines of the outer layers (externalLayer: the
-  // running gear, the screens, the gun's zero-damage parts) are a mesh of their own, a child of the outline (shown and
-  // hidden with it): opaque and a light grey (OUTER_LINE), whatever the Grid sliders say - those set the main armour's
-  // lines alone. Until 27.11 every line took the sliders' colour and opacity (by default 15 % grey at 6 %).
-  var OUTER_LINE=.62;
+  // 27.11: the lines of the outer layers (externalLayer: the running gear, the screens, the gun's zero-damage parts) are a
+  // mesh of their own, a child of the outline (shown and hidden with it), so that a page can give them a look of their own
+  // (setOuterOutline: meant for the replay viewer's shot view, whose look is still being agreed). 28.11 (the owner, of
+  // build 1.37's fixed opaque 62 % grey: in Hits it glared and the running gear read as see-through): with no style set -
+  // Hits never sets one - they take the Grid sliders' colour and opacity, exactly as every line did up to 1.36 (by default
+  // 15 % grey at 6 %).
   Viewer.prototype.updateOutline=function(){
     var T=THREE,positions=[],outer=[],solid=[],push=function(list,t){list.push(t.a[0],t.a[1],t.a[2],t.b[0],t.b[1],t.b[2],t.c[0],t.c[1],t.c[2]);};
     this.engine.triangles.forEach(function(t){push(externalLayer(t)?outer:positions,t);});this.samples.forEach(function(t){push(solid,t);});
@@ -556,14 +557,19 @@
       var lines={wireframe:true,transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1};
       this.outlineDepth=new T.Mesh(depthGeometry,new T.MeshBasicMaterial({colorWrite:false,depthWrite:true,depthTest:true,side:T.DoubleSide}));this.outlineDepth.renderOrder=.4;
       this.outline=new T.Mesh(geometry,new T.MeshBasicMaterial(lines));this.outline.renderOrder=.5;
-      this.outlineOuter=new T.Mesh(outerGeometry,new T.MeshBasicMaterial(Object.assign({color:new T.Color(OUTER_LINE,OUTER_LINE,OUTER_LINE),opacity:1},lines)));this.outlineOuter.renderOrder=.5;
+      this.outlineOuter=new T.Mesh(outerGeometry,new T.MeshBasicMaterial(lines));this.outlineOuter.renderOrder=.5;
       this.outline.add(this.outlineOuter);
       this.root.add(this.outlineDepth,this.outline);
     }else{this.outline.geometry.dispose();this.outlineOuter.geometry.dispose();this.outlineDepth.geometry.dispose();this.outline.geometry=geometry;this.outlineOuter.geometry=outerGeometry;this.outlineDepth.geometry=depthGeometry;}
     this.applyOutline();
   };
-  Viewer.prototype.applyOutline=function(){if(!this.outline)return;var b=this.outlineStyle.brightness;this.outline.material.color.setRGB(b,b,b);this.outline.material.opacity=this.outlineStyle.opacity;this.outline.visible=this.showOutline;this.outlineDepth.visible=this.showOutline;};
-  Viewer.prototype.setOutline=function(brightness,opacity){this.outlineStyle={brightness:Math.max(0,Math.min(1,brightness)),opacity:Math.max(.05,Math.min(1,opacity))};this.applyOutline();this.draw();};
+  function paintLines(mesh,style){if(!mesh)return;var b=style.brightness;mesh.material.color.setRGB(b,b,b);mesh.material.opacity=style.opacity;}
+  function lineStyle(brightness,opacity){return {brightness:Math.max(0,Math.min(1,brightness)),opacity:Math.max(.05,Math.min(1,opacity))};}
+  Viewer.prototype.applyOutline=function(){if(!this.outline)return;paintLines(this.outline,this.outlineStyle);paintLines(this.outlineOuter,this.outlineOuterStyle||this.outlineStyle);this.outline.visible=this.showOutline;this.outlineDepth.visible=this.showOutline;};
+  Viewer.prototype.setOutline=function(brightness,opacity){this.outlineStyle=lineStyle(brightness,opacity);this.applyOutline();this.draw();};
+  // The outer layers' lines in a look of their own (brightness and opacity 0..1, clamped as the sliders' are); null: they
+  // follow the Grid sliders again - the default, and all Hits ever uses.
+  Viewer.prototype.setOuterOutline=function(brightness,opacity){this.outlineOuterStyle=brightness==null?null:lineStyle(brightness,opacity);this.applyOutline();this.draw();};
   Viewer.prototype.setQuality=function(value){this.quality=value;if(!this.surface)this.surfaceAttempted=false;this.draw();};
   Viewer.prototype.setBounceMode=function(value){this.bounceMode=value==='idle'?'idle':'always';this.draw();};
   // Soft lighting: the one Settings checkbox. A smoothed visual normal per vertex lights the main armour in
@@ -751,9 +757,15 @@
     if(gun&&gun.transform){var g=new T.Matrix4().fromArray(gun.transform).premultiply(rotation),gp=new T.Vector3().setFromMatrixPosition(g),ga=new T.Vector3(1,0,0).transformDirection(g);var info=source.hit.target.gunPitchLimits,yaw0=(source.hit.aim||[])[0]||0,yaw=yaw0+this.turretAngle*Math.PI/180;var correction=function(y){y=Math.atan2(Math.sin(y),Math.cos(y));return info?info.hullTurretPitch*(1-2*Math.abs(y)/Math.PI)+info.gunJointPitch:0;};var delta=this.gunAngle*Math.PI/180+correction(yaw0)-correction(yaw);gunRotation=new T.Matrix4().makeTranslation(gp.x,gp.y,gp.z).multiply(new T.Matrix4().makeRotationAxis(ga,delta)).multiply(new T.Matrix4().makeTranslation(-gp.x,-gp.y,-gp.z));}
     var out={2:rotation,3:gunRotation?gunRotation.clone().multiply(rotation):rotation};
     // A part carried by the turret or the gun (an armoured prefab, 27.09: the CAV mod. 71's crest rides the gun) turns with it.
-    parts.forEach(function(p){if(p&&p.id!==2&&p.id!==3&&(p.parentPart===2||p.parentPart===3))out[p.id]=out[p.parentPart];});
+    parts.forEach(function(p){var c=p&&p.id!==2&&p.id!==3?carrierOf(p):1;if(c!==1)out[p.id]=out[c];});
     return out;
   };
+  // WHAT CARRIES A PART (28.11.2026, the one rule both pages pose a vehicle by): 2 the turret, 3 the gun - those two and a
+  // part whose parentPart is one of them (an armoured prefab); 1 the hull for every other part (the chassis, the hull, the
+  // wheels, an outer track pair, a hull prefab), which stand at the hull's rest. The replay viewer (playback.js
+  // vehicleModel) builds its three meshes a vehicle by this, so a part Hits draws is drawn there on the same body.
+  function carrierOf(part){return part.id===2||part.id===3?part.id:part.parentPart===2||part.parentPart===3?part.parentPart:1;}
+  Viewer.carrierOf=carrierOf;
   Viewer.prototype.applyTurret=function(){
     this.turretPending=false;this.poseStale=false;clearTimeout(this.turretTimer);this.turretTimer=null;
     if(!this.loadedData)return;var T=THREE,source=this.loadedData,parts=source.hit.target.parts,extra=this.poseExtra();if(!extra)return;
@@ -1161,6 +1173,78 @@
       else if(p.stretch&&i>a)this.root.add(this.shotSegment(p.stretch.from,p.stretch.to,TRACER,p.stretch.dashed));}
     // A ricochet that ends the record - the shell left the vehicle: its bounce, for the picture (bounceLeg below).
     if(pts.bounce)this.root.add(this.bounceLeg(pts.bounce.start,pts.bounce.out,undefined,TRACER));
+  };
+  /* THE MAP OBJECTS ON THE HIT LINE (28.11.2026, BACKLOG 132): the fences and posts the replay says this shell flew through
+     before the vehicle (the hit line's shell: app.js shotStats, shot-shell.js onPath - its `outer`, the list the armour
+     line's "+ N map objects" chip counts) drawn as signs on the incoming line: one plate per object, square to the line,
+     outside the vehicle, in the order the shell met them (the first object passed farthest out, the last nearest the
+     tank). Their places are a convention, never the real distance - the real objects stood tens of metres out (median
+     36-49 m, outputs/shot-objects-2026-11-28.md), and the scene has no map. A plate is the tint for objects on the path
+     (Viewer.PATH_LOOK, its one owner: the Replays shot view's playback.js pathGhosts reads it too) with a hole where the shell
+     went, so the hit point stays in sight from the shooter's view (the camera stands on that line), and a rim at
+     MARK_RIM so it reads edge-on too. Guesses, for the view only: MARK_CLEAR m past where the line leaves the vehicle's box,
+     MARK_GAP m apart (in view at the usual framing), MARK_SIZE m a side, a MARK_HOLE m hole.
+     Viewer.objectMarks(objects, line, box): objects - that list (one mark an entry); line - the drawn incoming line as
+     [x, y, z] points from afar to the first contact (the full tracer's arc, else the stub); box - the vehicle's {min, max}
+     or null. -> [{pos, dir (the line's travel there, unit), along (metres back from the contact along the line)}] in the
+     order of passage; [] without objects or a line. Plain arrays: no WebGL. */
+  // THE LOOK OF A MAP OBJECT ON THE SHELL'S PATH (28.11.2026): its colour and opacity, for both pages - Hits' signs here and
+  // the Replays shot view's see-through objects (playback.js pathGhosts); viewer.js is loaded by both before their own code.
+  Viewer.PATH_LOOK={tint:0xffa640,opacity:.35};
+  var MARK_RIM=.8,MARK_CLEAR=1,MARK_GAP=1,MARK_SIZE=.8,MARK_HOLE=.3;
+  Viewer.objectMarks=function(objects,line,box){
+    var n=Array.isArray(objects)?objects.length:0;if(!n||!Array.isArray(line)||line.length<2)return [];
+    function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
+    function len(a){return Math.hypot(a[0],a[1],a[2]);}
+    var tip=line[line.length-1],d=null,j;
+    for(j=line.length-2;j>=0&&!d;j--){var c=sub(tip,line[j]),l=len(c);if(l>1e-6)d=[c[0]/l,c[1]/l,c[2]/l];}
+    if(!d)return [];
+    // where the line, followed back from the contact, leaves the vehicle's box (0: no box, or the contact outside it)
+    var exit=0;
+    if(box&&Array.isArray(box.min)&&Array.isArray(box.max)){exit=Infinity;
+      for(var i=0;i<3;i++){var b=-d[i];
+        if(Math.abs(b)<1e-12){if(tip[i]<box.min[i]||tip[i]>box.max[i]){exit=0;break;}continue;}
+        exit=Math.min(exit,Math.max((box.min[i]-tip[i])/b,(box.max[i]-tip[i])/b));}
+      if(!(exit>0)||exit===Infinity)exit=0;}
+    // the point `s` metres back along the line from its contact (past its far end: on along its first stretch)
+    function back(s){var left=s,k,seg,l;
+      for(k=line.length-1;k>0;k--){seg=sub(line[k],line[k-1]);l=len(seg);if(!(l>1e-9))continue;
+        if(left<=l||k===1){var u=[seg[0]/l,seg[1]/l,seg[2]/l];return {pos:[line[k][0]-u[0]*left,line[k][1]-u[1]*left,line[k][2]-u[2]*left],dir:u};}
+        left-=l;}
+      return {pos:[tip[0]-d[0]*s,tip[1]-d[1]*s,tip[2]-d[2]*s],dir:d.slice()};}
+    var out=[];
+    for(var m=0;m<n;m++){var s=exit+MARK_CLEAR+(n-1-m)*MARK_GAP,at=back(s);out.push({pos:at.pos,dir:at.dir,along:s});}
+    return out;
+  };
+  // The marks of the shown hit's line (`objects`: the hit line's shell's `outer`, from app.js shotStats; nothing, or an
+  // empty list: none). Kept while the same hit's line has the same number of them, so the page's frequent figure updates
+  // cost nothing; part of the root like the tracers, so they show and hide with them (syncRecorded) and go with clear().
+  Viewer.prototype.setPathObjects=function(objects){
+    var pts=this.shotPoints,n=Array.isArray(objects)?objects.length:0,old=this.pathMarks;
+    if(old&&old.parent===this.root&&this.pathMarksOf===pts&&this.pathMarksN===n)return;
+    if(!old&&!n)return;
+    if(old){if(old.parent)old.parent.remove(old);var freed=new Set();old.traverse(function(o){[o.geometry,o.material].forEach(function(r){if(r&&!freed.has(r)){freed.add(r);r.dispose();}});});}
+    this.pathMarks=null;this.pathMarksOf=pts;this.pathMarksN=n;
+    var p=pts&&pts.length?pts[pts.anchor||0]:null,marks=[];
+    if(p&&n){var line=pts.path?pts.path.points:[p.pos.clone().addScaledVector(p.line,-ARROW_LENGTH),p.pos];
+      marks=Viewer.objectMarks(objects,line.map(function(v){return v.toArray();}),this.bounds?{min:this.bounds.min.toArray(),max:this.bounds.max.toArray()}:null);}
+    if(marks.length){
+      var T=THREE,o=MARK_SIZE/2,h=MARK_HOLE/2,shape=new T.Shape([new T.Vector2(-o,-o),new T.Vector2(o,-o),new T.Vector2(o,o),new T.Vector2(-o,o)]);
+      shape.holes.push(new T.Path([new T.Vector2(-h,-h),new T.Vector2(-h,h),new T.Vector2(h,h),new T.Vector2(h,-h)]));
+      var plate=new T.ShapeGeometry(shape),edge=[],fill=new T.MeshBasicMaterial({color:Viewer.PATH_LOOK.tint,transparent:true,opacity:Viewer.PATH_LOOK.opacity,depthWrite:false,side:T.DoubleSide}),
+        rim=new T.LineBasicMaterial({color:Viewer.PATH_LOOK.tint,transparent:true,opacity:MARK_RIM,depthWrite:false}),group=new T.Group(),up=new T.Vector3(0,1,0);
+      [o,h].forEach(function(r){var c=[[-r,-r],[r,-r],[r,r],[-r,r]];for(var k=0;k<4;k++){var a=c[k],b=c[(k+1)%4];edge.push(new T.Vector3(a[0],a[1],0),new T.Vector3(b[0],b[1],0));}});
+      var edges=new T.BufferGeometry().setFromPoints(edge);
+      marks.forEach(function(m,i){
+        // square to the line, one side level with the vehicle's ground where the line is not vertical
+        var z=new T.Vector3().fromArray(m.dir),x=new T.Vector3().crossVectors(up,z);if(x.lengthSq()<1e-8)x.set(1,0,0);x.normalize();
+        var y=new T.Vector3().crossVectors(z,x),sign=new T.Group();sign.position.fromArray(m.pos);sign.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z));
+        var face=new T.Mesh(plate,fill),frame=new T.LineSegments(edges,rim);face.renderOrder=frame.renderOrder=3;face.frustumCulled=frame.frustumCulled=false;
+        sign.add(face);sign.add(frame);sign.userData.pathObject={index:i,along:m.along};group.add(sign);});
+      // one plate, one rim and their two materials for all signs, freed once each (above, and by clear())
+      group.userData.pathObjects=marks.length;group.visible=this.recordedShown();this.root.add(group);this.pathMarks=group;
+    }
+    this.draw();
   };
   /* THE LEG AFTER A RICOCHET, DRAWN: ONE OWNER for every path that shows a shot - the recorded hit (drawTracers) and the
      analysed line (refreshPin: a pinned point, the vehicle mode's own shot, the shots of the aim emulation).

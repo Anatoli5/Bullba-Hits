@@ -56,6 +56,17 @@
     var gap=Number.isFinite(contact.gap)?'\n• The game’s point: '+Math.round(contact.gap*100)+' cm from the server’s':'';
     return {kind:'contact',text:w.text,title:w.title+gap};
   }
+  // THE MAP OBJECTS THE SHELL FLEW THROUGH (28.11, BACKLOG 132; ballistics.js outer, outerLoss): their own chip, apart from
+  // the vehicle's screens - the loss is the client file's listed value, never a measured one, and the tooltip says so.
+  function objectsGroup(r){
+    var o=r&&r.outer;if(!Array.isArray(o)||!o.length||!(r.outerLoss>0))return null;
+    var n=o.length,each=o[0].loss,names=o.map(function(x){return x.name;}).filter(Boolean);
+    return {kind:'objects',text:'+ '+n+' map object'+(n>1?'s':'')+' '+Math.round(r.outerLoss)+' mm',
+      title:'Map objects on the path\nThe shell flew through '+(n>1?'these objects':'this object')+' before the vehicle; the replay records '+(n>1?'them':'it')+' broken by this shell.'+
+        (names.length?'\n• '+names.join('\n• '):'')+
+        '\n\n• Loss: '+Math.round(each)+' mm each, '+Math.round(r.outerLoss)+' mm in all - the value the game client’s file lists for map objects (destructibles.xml); not measured, and whether the server applies the same is not confirmed'+
+        '\n• HE: the same loss (no ×3 as on a screen)\n• HEAT: the jet’s loss over distance is not started by them (how the server treats it is not known)'};
+  }
   function line(r,pen,range,c){
     var out=reading(r,pen,range,c),where=contactGroup(r&&r.contact);
     if(where)out.groups=out.groups.concat([where]);
@@ -77,6 +88,7 @@
             '\n• Left at the ricochet: '+Math.round(b.remaining)+' mm\n• After it: '+Math.round(b.carried)+' mm (×'+(1-b.loss).toFixed(2)+')'+
             '\n\n• The chance is scaled by '+Math.round(b.penetration)+' mm ('+Math.round((1-b.loss)*100)+' % of the shell)':'')});}
     var layers=r.layers||[],screens=layers.filter(function(l){return !l.main;}),extra=screens.length?[{kind:'screen',text:'+ '+screens.map(function(s){return Math.round(s.nominal)+' mm';}).join(' + ')+' screen'}]:[];
+    var objects=objectsGroup(r);if(objects)extra=[objects].concat(extra);
     // The penetration stands on the armour's line, next to the effective armour it is read against (12.11, BACKLOG 91: the
     // block one line shorter); the range it is taken at is no longer written on the line - its tooltip says it.
     // 23.11 (NOTEBOOK Z3): "pen" next to "Ricochet" read as two outcomes. The shell's penetration is no figure of a ricochet
@@ -143,6 +155,6 @@
     return 'Model: '+label+', 256 rays, misses = 0; no map obstacles, target motion or '+
       (damage?'splash onto other parts':'blast damage')+'; server formula not confirmed'+(damage?', the non-penetration part a reconstruction':'');
   }
-  root.BullbaArmorLine={line:line,contactGroup:contactGroup,damageShare:damageShare,damageGroups:damageGroups,circleFigure:circleFigure,circleText:circleText,
+  root.BullbaArmorLine={line:line,contactGroup:contactGroup,objectsGroup:objectsGroup,damageShare:damageShare,damageGroups:damageGroups,circleFigure:circleFigure,circleText:circleText,
     circleModel:circleModel,SHARE:SHARE,NO_ALPHA:NO_ALPHA,CIRCLE_TITLES:CIRCLE_TITLES};
 })(window);

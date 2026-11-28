@@ -595,6 +595,17 @@
   // What the leg after a ricochet starts with (variant B): (1 - loss) x what the first leg had left there, never below
   // zero - screens thicker than the shell leave it nothing to carry (review 26.09 D1: a negative remainder used to read
   // as "unknown" and restart the leg from 0.75 x P). Unknown (no number): the nominal. The GPU leg clamps the same way.
+  // MAP OBJECTS ON THE SHOT'S PATH (28.11.2026, BACKLOG 132): outer layers the shell met before the vehicle - the fences and
+  // posts the replay says it broke in flight (shot-context.js shotObjects). s.outer = [{kind: 'object', name, loss}]; the
+  // walk starts with the penetration less their losses, flat: no angle, HE x1 (WG 1.13: 1.0 for destructible objects, not
+  // the x3 of a screen), and a HEAT jet's loss over distance is not started by them (how the server treats HEAT after an
+  // object is not known). OBJECT_LOSS: destructibles.xml projectilePiercingPowerReduction (0, 25) - the value the game
+  // client's file lists for every material; the server's own file is not readable, so not confirmed as what it applies.
+  // Only a caller that hands such a shell gets the loss (the replay viewer's hit line: shot-shell.js onPath); the results
+  // carry `outer` (the layers) and `outerLoss` (their sum, mm).
+  var OBJECT_LOSS=25;
+  function outerLoss(s){var o=s&&s.outer,t=0;if(!Array.isArray(o))return 0;for(var i=0;i<o.length;i++)if(o[i]&&o[i].loss>0)t+=o[i].loss;return t;}
+  function withOuter(r,s,lost){r.outer=s.outer.slice();r.outerLoss=lost;return r;}
   function carried(s,remaining){return (known(remaining)?Math.max(0,Math.min(remaining,s.penetration)):s.penetration)*(1-(s.ricochetLoss||0));}
   // Every result carries `remaining`: what the shell had left on reaching the contact it ended on (a ricochet, the main
   // plate - before that plate) or after its last screen (no-hull). The leg after a ricochet starts from it.
@@ -736,7 +747,9 @@
     engine.ray=function(o,d,s){
       if(!s||!(s.penetration>0)||!(s.caliber>0))return evaluate([],s);
       // A fresh cut-off for every ray, the second leg after a ricochet included (castCore above).
-      var r=cast(o,d,s,undefined,s.penetration,false,null);d=r.direction;
+      // Map objects the shell flew through before the vehicle (s.outer, outerLoss below): the walk starts with what they left.
+      var lost=outerLoss(s),r=cast(o,d,s,lost>0?s.penetration-lost:undefined,s.penetration,false,null);d=r.direction;
+      if(lost>0)withOuter(r,s,lost);
       // Client rule since 9.3: after a ricochet the shell flies on along the mirrored direction (engine.bounced) and may
       // hit the same vehicle again; a second ricochet destroys it, and a shell with traceRicochet false is lost at the
       // first. The first-contact picture (heat map, GPU cross-check) passes ricochetContinue:false and stops here.
@@ -750,6 +763,7 @@
         // from, along: the first leg's own line - where its plates (layers, each with its distance along it) were met.
         second.bounce={point:point,normal:n,direction:out,nominal:r.nominal,angle:r.angle,penetration:s.penetration*keep,remaining:r.remaining,
           carried:carried(s,r.remaining),shell:s.penetration,loss:s.ricochetLoss,layers:r.layers,part:h.triangle.part,from:o,along:d};
+        if(lost>0)withOuter(second,s,lost);
         return second;
       }
       return r;
@@ -759,7 +773,7 @@
     // own object, overwritten by the next lean ray. tests/test_ray_worker.cjs and the golden comparisons hold it to ray().
     engine.lean=function(o,d,s){
       if(!s||!(s.penetration>0)||!(s.caliber>0)){lean.chance=null;lean.reason='parameters';lean.expected=undefined;return lean;}
-      var r=cast(o,d,s,undefined,s.penetration,false,lean);
+      var lost=outerLoss(s),r=cast(o,d,s,lost>0?s.penetration-lost:undefined,s.penetration,false,lean);
       if(r.reason==='ricochet'&&r.hitK>=0&&!r.final&&s.ricochetContinue!==false&&s.ricochetLoss!==undefined){
         var dist=C.dist[r.hitK],n=tris[C.tri[r.hitK]].normal,k=2*dot(dir,n);
         bdir[0]=dir[0]-k*n[0];bdir[1]=dir[1]-k*n[1];bdir[2]=dir[2]-k*n[2];unitInto(bdir,bdir);
@@ -1080,7 +1094,7 @@
     var stops=palettes[palette]||palettes.accessible,p=share*2,i=Math.min(1,Math.floor(p)),f=p-i;
     return stops[i].map(function(v,k){return v+(stops[i+1][k]-v)*f;});
   }
-  root.ArmorBallistics={TIE:TIE,build:build,fromTriangles:fromTriangles,triangle:triangle,subdivide:subdivide,evaluate:evaluate,shell:shell,atDistance:atDistance,penetrationAt:penetrationAt,alphaAt:alphaAt,chance:chance,effective:effective,ricochet:ricochet,color:color,value:value,nonPenetration:nonPenetration,transform:transform,unit:unit,sub:sub,aimFactor:aimFactor,
+  root.ArmorBallistics={TIE:TIE,OBJECT_LOSS:OBJECT_LOSS,outerLoss:outerLoss,build:build,fromTriangles:fromTriangles,triangle:triangle,subdivide:subdivide,evaluate:evaluate,shell:shell,atDistance:atDistance,penetrationAt:penetrationAt,alphaAt:alphaAt,chance:chance,effective:effective,ricochet:ricochet,color:color,value:value,nonPenetration:nonPenetration,transform:transform,unit:unit,sub:sub,aimFactor:aimFactor,
     aimStep:aimStep,aimShot:aimShot,shotTerm:shotTerm,reloadSeconds:reloadSeconds,autoreloadScaled:autoreloadScaled,moveStep:moveStep,motionLimits:motionLimits,turretChase:turretChase,
     aimProfiles:AIM_PROFILES,aimProfile:aimProfile,aimProfileDefault:DEFAULT_PROFILE,moveDefaults:MOVE,
     circlePoint:circlePoint,CircleSampler:CircleSampler,verdicts:verdicts,packEngine:packEngine,unpackEngine:unpackEngine,packModel:packModel,

@@ -629,6 +629,7 @@ def space_plants(sptr, st, box):
 # objects_visual.texture_of / skip_path, the same rules (the copy step must copy what the builder will read)
 SKIP_PREFIX = ('particles/', 'objects/misc/', 'system/')
 TEX_MAX = 128          # the builder reads texture mips no larger than this (leaves 128, bark 64)
+KIND_V = 2             # the plant kind product's version in its key (mapbuild9.js KIND_V; 2 (28.11): textures from the render states)
 VIS_TEX_MAX = 512      # the visual models' textures (23.11, NOTEBOOK A6): atlas tiles sized to one texel density, up to 512 px (mapbuild9.js TILE_MAX)
 
 
@@ -1185,10 +1186,10 @@ def collect_resources(R, objects, plants):
                 R.add_sparse(vs + '.primitives_processed', info[1], cover=R.lod_cover(vs)[:1])
     for path in plants:
         yield
-        if R.add(path, cover=[R.key('kind', path)]) is None:
+        if R.add(path, cover=[R.key('kind', path, KIND_V)]) is None:
             continue
         folder = path.rsplit('/', 1)[0]
-        for n in R.refs(path, lambda b: sorted(set(m.decode('ascii') for m in re.findall(br'([A-Za-z0-9_\-]+_AM\.dds)\x00', b) if b'billboard' not in m.lower())), cover=[R.key('kind', path)]):
+        for n in R.refs(path, lambda b: sorted(set(m.decode('ascii') for m in re.findall(br'([A-Za-z0-9_\-]+_AM\.dds)\x00', b) if b'billboard' not in m.lower())), cover=[R.key('kind', path, KIND_V)]):
             t = folder + '/' + n   # a leaf (128 px) or a bark (64 px) texture: the kind says which (mapbuild9.js plants)
             R.add(t, texture=True, cover=[(R.key('ptex', t, 128), R.key('ptex', t, 64))])
     for p, kind in (('scripts/destructibles.xml', 'destr'), ('vegetation/bushes.xml', 'bush')):

@@ -9,7 +9,7 @@
    - a SHOT: a tracer the replay carries (showTracer; 'shots', a ricochet's own tracer not counted as a shot), with the
      hit the battle's TABLE OF SHOTS AND HITS pairs with it (web/shot-context.js pairShots, 27.11: every tracer and every
      hit laid out and paired one to one by the shooter, the shell, its speed at impact, the order and the tracer's end at
-     the hit's contact point; a ricochet's own tracer hands its hit to the shot it came from). A tracer with no hit: 'no hit in the replay' - the replay names no
+     the hit's contact point; a ricochet's own tracer hands its hit to the shot it came from). A tracer with no hit: 'No hit' (28.11; 'No hit in the replay' before) - the replay names no
      vehicle it hit, which is not "missed" (a vehicle the recording client did not see is not in it);
    - a HIT TAKEN: every showDamageFromShot on the vehicle ('hitEvents'), with its shooter's tracer when one is linked;
    - a hit BY the vehicle that no tracer of his is linked to (his tracer was not in the replay): a row of its own.
@@ -18,7 +18,7 @@
    the shell (the replay gives the shell's index in the shooter's gun and its calibre; the calibre is in the row's words).
    Nothing is guessed in their place.
 
-   BullbaShotsPanel {rows(battle, id), linkHits(battle), positionAt(vehicle, t), frame(a, b), create(options)}; create ->
+   BullbaShotsPanel {rows(battle, id), linkHits(battle), objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), create(options)}; create ->
    {toggle(id, anchor, side), open(id, anchor, side), close(), shown(), filter([f]), count() (the rows the filter shows),
    place()}. Under the title: Bullba Hits' direction filter (All / incoming / outgoing, 20.11 U1) and the rows' count. The page (playback.js) gives the
    anchor (its team list's box) and the side ('own' left, 'enemy' right), and the actions (pick, hits). */
@@ -37,7 +37,7 @@
   }
   var BEFORE = 2;           // s: the battle rewinds this far before the shot (the user's word, 19.11)
   var FULL_TEAM = 15;      // rows: the panel is as tall as a team list of a standard battle (the user's word, 20.11)
-  var SHOT = { t: 0, shooter: 1, ricochet: 2, sx: 3, sy: 4, sz: 5, vx: 6, vy: 7, vz: 8, g: 9, tEnd: 10, ex: 11, ey: 12, ez: 13, caliber: 15, effects: 17 };
+  var SHOT = { t: 0, shooter: 1, ricochet: 2, sx: 3, sy: 4, sz: 5, vx: 6, vy: 7, vz: 8, g: 9, tEnd: 10, ex: 11, ey: 12, ez: 13, caliber: 15, effects: 17, objects: 18 };
 
   // ---- the model: rows from the battle object (pure, also under node) ---------------------------------------------------
   // Each hit event to its shot: [tracer index or -1] by hit event index, from the battle's table of shots and hits
@@ -83,6 +83,26 @@
     Object.defineProperty(b, '_shotLinks', { value: { hitShot: link, shotHits: byShot, hitWhy: T.hitWhy, shotWhy: T.shotWhy, placeKnown: T.placeKnown, contactAt: contactAt },
       enumerable: false, configurable: true });
     return b._shotLinks;
+  }
+  // THE MAP OBJECTS OF EACH SHOT (28.11, BACKLOG 132): the battle's shots and destruction items handed to the one function
+  // (shot-context.js shotObjects) in its plain shape; `near` (optional, playback.js: from the built map's object places) the
+  // metres from shot i's path to item k's object. Kept on the battle per `near`, as the table of shots and hits is.
+  function objectInputs(b) {
+    var shots = (b.shots || []).map(function (s) {
+      return { t: s[SHOT.t], tEnd: s[SHOT.tEnd], start: [s[SHOT.sx], s[SHOT.sy], s[SHOT.sz]], end: [s[SHOT.ex], s[SHOT.ey], s[SHOT.ez]],
+        objects: s.length > SHOT.objects ? s[SHOT.objects] : null };
+    });
+    var destroyed = (b.destroyed || []).map(function (d) { return { t: d[0], initial: d[1], chunk: d[2], kind: d[3], tuple: d[4] }; });
+    return { shots: shots, destroyed: destroyed };
+  }
+  function objectsOf(b, near) {
+    near = typeof near === 'function' ? near : null;
+    if (b._shotObjects && b._shotObjects.near === near) return b._shotObjects.value;
+    var SC = root.ArmorShotContext || (typeof globalThis !== 'undefined' ? globalThis.ArmorShotContext : null);
+    if (!SC && typeof require === 'function') { require('../shot-context.js'); SC = globalThis.ArmorShotContext; }
+    var I = objectInputs(b), value = SC.shotObjects(I.shots, I.destroyed, near ? { near: near } : null);
+    Object.defineProperty(b, '_shotObjects', { value: { near: near, value: value }, enumerable: false, configurable: true });
+    return value;
   }
   function hitOf(b, hi) {
     var h = b.hitEvents[hi];
@@ -203,10 +223,10 @@
       if (!box.hidden) render();
     }
     // the list as the filter leaves it, the picked row kept pressed; the count in the title tooltip's words
-    function render() {
-      var shown = state.rows.filter(function (r) { return state.filter === 'all' || r.view === state.filter; });
+    function render(only) {
+      var f = only || state.filter, shown = state.rows.filter(function (r) { return f === 'all' || r.view === f; });
       var by = shown.filter(function (r) { return r.view === 'outgoing'; }).length, on = shown.length - by;
-      count.textContent = state.filter === 'outgoing' ? by + ' by it' : state.filter === 'incoming' ? on + ' on it' : by + ' by it · ' + on + ' on it';
+      count.textContent = f === 'outgoing' ? by + ' by it' : f === 'incoming' ? on + ' on it' : by + ' by it · ' + on + ' on it';
       list.replaceChildren();
       if (!shown.length) list.appendChild(R.node('p', state.rows.length ? 'No shots or hits for the chosen filter.' : 'No shots or hits of this vehicle in the replay.', 'sp-empty'));
       shown.forEach(function (r) { list.appendChild(rowEl(r)); });
@@ -214,7 +234,7 @@
     }
     function name(id,at) { var v = id == null ? null : o.info(id,at); return (v && v.name) || (id == null ? 'not named' : 'Unknown vehicle'); }
     function words(row, shown) {
-      var who = row.view === 'outgoing' ? (row.target == null ? 'Shot: no hit in the replay' : 'Shot at ' + name(row.target,row.t)) : 'Hit by ' + (row.shooter == null ? 'a vehicle the replay does not name' : name(row.shooter,row.t));
+      var who = row.view === 'outgoing' ? (row.target == null ? 'Shot: no hit\nThe replay names no hit for this shot.' : 'Shot at ' + name(row.target,row.t)) : 'Hit by ' + (row.shooter == null ? 'a vehicle the replay does not name' : name(row.shooter,row.t));
       var lines = [who];
       if (row.hits.length) lines.push('• Result: ' + R.result(shown).replace(/^Result (\d)/, 'Effect $1').replace(/^Result not/, 'Not'));
       if (row.hits.length > 1) lines.push('• Hits of this shell: ' + row.hits.map(function (h) { return name(h.target,h.t) + ' ' + (h.damage > 0 ? h.damage + ' HP' : (R.effects[(h.points[h.points.length - 1] || {}).effect] || 'no effect')); }).join(', '));
@@ -227,7 +247,7 @@
     }
     function rowEl(row) {
       var shown = shownHit(row), other = row.view === 'outgoing' ? row.target : row.shooter;
-      var tile = other == null ? { name: row.view === 'outgoing' ? 'No hit in the replay' : 'Shooter not named' } : (o.info(other,row.t) || { name: 'Unknown vehicle' });
+      var tile = other == null ? { name: row.view === 'outgoing' ? 'No hit' : 'Shooter not named' } : (o.info(other,row.t) || { name: 'Unknown vehicle' });
       // 20.11 (the user on 1.14): the row coloured by its shooter's team (side)
       var shooter = row.view === 'outgoing' ? state.id : row.shooter, side = shooter == null || !o.side ? null : o.side(shooter);
       var b0 = R.hitRow(shown, row.view, tile, { time: o.clock(row.t), crits: [], side: side || 'unknown' });
@@ -251,10 +271,17 @@
       var pl = o.player ? o.player(id) : '';
       title.textContent = name(id) + (pl ? ' · ' + pl : '');
       title.title = name(id) + '\n' + state.rows.filter(function (r) { return r.view === 'outgoing'; }).length + ' shots and hits by it, ' + state.rows.filter(function (r) { return r.view === 'incoming'; }).length + ' hits on it in the replay.';
-      render();
       box.setAttribute('data-side', side === 'enemy' ? 'enemy' : 'own');
-      box.hidden = false; place();
+      box.hidden = false; fitWidth(); render(); place();
       if (o.changed) o.changed(id);
+    }
+    // 28.11 (the user: rows more than half empty at 300 px): the panel as wide as its content needs (shots-panel.css: width
+    // max-content up to 300 px) - its widest row or its head - taken once per vehicle shown, over ALL its rows and the
+    // longest count, then held: a filter press or a hover never changes the width while this list is on screen
+    function fitWidth() {
+      box.style.width = ''; render('all');
+      var w = box.getBoundingClientRect().width;
+      if (w > 0) box.style.width = Math.ceil(w) + 'px';
     }
     function hide() { state.id = null; box.hidden = true; if (o.changed) o.changed(null); }
     // beside the team list it belongs to, from the list's top: right of the left list, left of the right one. Its height is
@@ -286,6 +313,6 @@
     return b;
   }
 
-  var api = { rows: rows, linkHits: linkHits, shownHit: shownHit, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
+  var api = { rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);

@@ -166,8 +166,9 @@ def battle_pair(name, arena, folder):
 # ---- comparison -----------------------------------------------------------------------------------------------------
 HIT_TIME = ('gameTime',)
 # 'replayAim': the own tracer's aim block rebuilt from the replay (BACKLOG 82) - the replay's own addition, checked by
-# tests/test_replay_aim.py.
-SHOT_IGNORED = ('gameTime', 'source', 'replayAim')
+# tests/test_replay_aim.py. 'damagedDestructibles': an explosion's map objects (28.11, BACKLOG 132), the replay's own
+# addition (the live recorder never kept them), checked by tests/test_shot_objects_hits.py.
+SHOT_IGNORED = ('gameTime', 'source', 'replayAim', 'damagedDestructibles')
 
 
 def diff_fields(a, b, ignored=()):
@@ -441,7 +442,8 @@ class FourBattlesTests(unittest.TestCase):
             self.assertTrue(set(r['fields']) <= set(['defaultMaxHealth: live only', 'healthFactor: live only', 'maxHealthFrom: differ',
                                                      'maxHealth: differ']), (name, r['fields']))
             self.assertTrue(all(row[3] == 'descriptor' for row in r['maxHealth']), (name, r['maxHealth']))
-            self.assertTrue(set(c['header']) <= set(['replay', 'source', 'warnings']), (name, c['header']))
+            # 'destruction' (28.11, BACKLOG 132): the map objects broken, the replay's own (tests/test_shot_objects_hits.py)
+            self.assertTrue(set(c['header']) <= set(['replay', 'source', 'warnings', 'destruction']), (name, c['header']))
 
 
 def kill_cam_ready():

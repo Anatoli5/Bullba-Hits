@@ -85,6 +85,16 @@
     var shell=c?shellAt(c,c.kind,c.penetration100,c.caliber,range,hit,undefined,undefined,liner):null;
     return {context:context,choice:c,range:range,shell:shell,guess:context.index<0};
   }
+  // THE SHELL ON THE SHOT'S OWN PATH (28.11, BACKLOG 132): a copy of `shell` that carries the map objects this shot flew
+  // through before the vehicle (shot-context.js shotObjects: [{name}]) as its outer layers, each losing the client file's
+  // listed value (ballistics.js OBJECT_LOSS). For the recorded shot's line only - the heat map and the circles are no real
+  // shot and keep the plain shell. No objects: the shell itself.
+  function onPath(shell,objects){
+    if(!shell||!Array.isArray(objects)||!objects.length)return shell;
+    var B=root.ArmorBallistics,out={},k;for(k in shell)if(Object.prototype.hasOwnProperty.call(shell,k))out[k]=shell[k];
+    out.outer=objects.map(function(o){return {kind:'object',name:o&&o.name||'',loss:B.OBJECT_LOSS};});
+    return out;
+  }
   // THE SHELL CHIP (21.11, BACKLOG 122; moved out of app.js paintShellLists): one button of a gun's shell - Hits' scene heading
   // and the replay viewer's shot bar, one widget. f: {actual (the shell that flew: ●), assumed (◌, with assumedWhy and
   // assumedNotes), second (◐ - the vehicle's second mode), mode (its client name), gunNotes (the gun at the shot)}. The label
@@ -110,6 +120,6 @@
     if(onclick)b.onclick=onclick;
     return b;
   }
-  root.BullbaShotShell={shellAt:shellAt,manualDamageFrom:manualDamageFrom,recorded:recorded,linerFactor:linerFactor,MANUAL_DAMAGE_KEYS:MANUAL_DAMAGE_KEYS,
+  root.BullbaShotShell={shellAt:shellAt,onPath:onPath,manualDamageFrom:manualDamageFrom,recorded:recorded,linerFactor:linerFactor,MANUAL_DAMAGE_KEYS:MANUAL_DAMAGE_KEYS,
     SHELL_NAMES:SHELL_NAMES,chip:chip,chipLabel:chipLabel,chipTitle:chipTitle};
 })(typeof window!=='undefined'?window:this);

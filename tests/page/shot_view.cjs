@@ -224,7 +224,7 @@ async function until(page, expr, ms) {
     } else console.log('note no shot without a hit among the own vehicle’s rows: the path without Hits’ view not exercised');
     console.log('note the shot view: ' + reg.painted + ' painted pixels inside a silhouette of ' + reg.silhouette + ', ' + reg.outside + ' outside; ' + heat.faces + ' faces in Hits’ composition; paused at ' + (stopped ? stopped.t.toFixed(3) : '-') +
       ' s, the hit at ' + (stopped ? stopped.hitT.toFixed(3) : '-') + ' s; the eye ' + gap.toFixed(2) + ' m from the tracer’s start, zoom x' + first.lens.zoom.toFixed(2) + '; shell ' + JSON.stringify(heat.shell) + '; aim ' + heat.aim +
-      '; parts drawn for the shot view only: ' + JSON.stringify(heat.extras) + ' (headless software WebGL)');
+      ' (headless software WebGL)');
     // A REPLAY FILE WITH NO HITS BATTLE (the owner, 19.11: the shot view for any replay the viewer opens): the same battle as
     // a file of the viewer's list ('f-' id, its playback file copied under it, as playback_page.cjs copies one), no Hits battle
     // of it in the index. The row's click asks the mod 'prepareBattle' with the file's id; the mod's route (Exporter.

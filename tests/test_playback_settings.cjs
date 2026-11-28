@@ -120,4 +120,45 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(m.kept() === '0.2', 'a move in the shot view is the user\'s own value', m.kept());
   m.sb.shotFoliage(null); ok(+m.slider.value === 0.2, 'that value stays after the shot view', { value: m.slider.value }); m.agree('after the shot view');
 }
+// 28.11 (the owner, of 1.37): Settings > Shot view target - three sliders of the shot view's target model, remembered with
+// the page's settings (inside #settings, so the store's selector takes them), each with its readout: the outer layers'
+// grid lines' brightness 40 % and opacity 50 %, the running gear's fill whose default is Bullba Hits' stored Screen opacity
+// (playback.js gearFillDefault writes it as the control's HTML default before the store binds), else the HTML's 20.
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const settingsAt = html.indexOf('<div id="settings"'), resetAt = html.indexOf('id="reset-settings"');
+  const want = { 'rng-sv-gear-bright': ['0', '100', '40'], 'rng-sv-gear-alpha': ['5', '100', '50'], 'rng-sv-gear-fill': ['5', '85', '20'] };
+  for (const id of Object.keys(want)) {
+    const m = new RegExp('<input type="range" id="' + id + '" min="([^"]*)" max="([^"]*)" step="1" value="([^"]*)"').exec(html), at = html.indexOf('id="' + id + '"');
+    ok(m && m.slice(1).join() === want[id].join(), id + ': min, max and default', m && m.slice(1));
+    ok(at > settingsAt && at < resetAt, id + ': inside #settings, one of the remembered controls');
+    const out = new RegExp('<span id="' + id.slice(4) + '-v" class="dim">([^<]*)</span>').exec(html);
+    ok(out && out[1] === want[id][2] + '%', id + ': its readout beside it shows the default', out && out[1]);
+  }
+  ok(/Shot view target/.test(html.slice(settingsAt, resetAt)), 'the three under the heading Shot view target');
+  const gb = {};
+  vm.runInNewContext(cut('web/playback/playback.js', '  function gearFillDefault', '  try { gearFillDefault') + '\nthis.gearFillDefault = gearFillDefault;', gb);
+  const S = storeBox({ v: 6, values: {} });
+  const fill = () => ({ id: 'rng-sv-gear-fill', type: 'range', tagName: 'INPUT', min: '5', max: '85', defaultValue: '20', value: '20' });
+  let el = fill();
+  ok(gb.gearFillDefault(el, { 'track-opacity': '35' }, S.valid) && el.defaultValue === '35' && el.value === '35', 'Hits\' stored 35: the default is 35', el);
+  ok(S.byDefault(el) === '35', 'the store\'s default (and Reset) is that value');
+  el = fill(); ok(!gb.gearFillDefault(el, null, S.valid) && el.defaultValue === '20', 'Hits\' store unreadable: the HTML\'s 20');
+  el = fill(); ok(!gb.gearFillDefault(el, { 'track-opacity': '95' }, S.valid) && el.defaultValue === '20', 'a value outside the slider: the HTML\'s 20');
+  const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
+  ok(pb.indexOf('try { gearFillDefault') < pb.indexOf('var settingStore = BullbaSettings.bind'), 'the default is written before the store binds');
+}
+// 28.11 (the user moved Settings > panel opacity: the menu, the team tiles and the shots panel read differently dark, the
+// shot rows not at all): one strength over the scene. Read from the CSS text: each element's background rule.
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>')) + '\n' + fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8');
+  const rule = (sel) => { const at = css.indexOf(sel + ' {') >= 0 ? css.indexOf(sel + ' {') : css.indexOf(sel + '{'); assert.ok(at >= 0, sel + ' has a rule'); return css.slice(at, css.indexOf('}', at)); };
+  const bg = (sel) => (/background(?:-color)?:\s*([^;}]+)/.exec(rule(sel)) || [])[1];
+  ok(/--panel-s:calc\(\.86\*var\(--panel-a\)\)/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(css), 'one strength: --panel and --tile on --panel-s');
+  for (const sel of ['.panel', '#meter', '#follow-note', '.sp-head', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
+  for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--tile)', sel + ': the tiles\' background', bg(sel));
+  ok(bg('.shots-panel') === 'transparent', 'the shots panel box itself: none (its rows are the layer)', bg('.shots-panel'));
+  ok(/--panel-s/.test(bg('.veh.out .veh-tile')) && /--panel-s/.test(bg('.veh.dead .veh-tile')), 'out of sight and dead tiles relative to the one strength');
+}
 console.log('test_playback_settings: ' + checks + ' checks passed');

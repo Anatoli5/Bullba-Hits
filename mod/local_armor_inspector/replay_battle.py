@@ -58,7 +58,12 @@ COLLISION_WINDOW = 2.0
 SHOT_WINDOW = 5.0
 SHOT_KINDS = ('tracer', 'stop', 'explosion')
 # Keys of read_battle's result that are not the header.
-BODY = ('hits', 'shotEvents', 'critEvents', 'warnings', 'roster', 'playerTeam', 'rosters')
+BODY = ('hits', 'shotEvents', 'critEvents', 'warnings', 'roster', 'playerTeam', 'rosters', 'destruction')
+# The map objects broken in the battle (28.11.2026, BACKLOG 132): the replay's 'destruction' records (replay_records
+# Converter.destruction) under this key of the battle, as they came - the live record has none. The page ties them to the
+# shots (web/shot-context.js recordObjects); a battle without the key (records of format 1) shows no map objects.
+DESTRUCTION = 'destruction'
+DESTRUCTION_FIELDS = ('gameTime', 'event', 'areaId', 'area', 'items')
 # A matched hit's own fields that the replay hit carries only because it had no scene.
 HIT_REPLAY_ONLY = ('replayAbsent', 'source', 'warnings')
 POINT_RAW = ('part', 'effect', 'hitType', 'shellType', 'caliber')
@@ -185,6 +190,8 @@ def build(records, live=None, battle_id=None):
     hits = [r for r in records if r.get('type') == 'hit']
     shots = [r for r in records if r.get('type') == 'shot']
     crits = [r for r in records if r.get('type') == 'crit']
+    destruction = [dict((k, copy.deepcopy(r[k])) for k in DESTRUCTION_FIELDS if k in r)
+                   for r in records if r.get('type') == DESTRUCTION]
     live = live or {}
     l_hits, l_shots, l_crits = live.get('hits') or [], live.get('shotEvents') or [], live.get('critEvents') or []
     l_kept_shots = [r for r in l_shots if r.get('event') in SHOT_KINDS]
@@ -332,6 +339,7 @@ def build(records, live=None, battle_id=None):
               'crits':len(out_crits) - len(extra['crit']), 'critsMatched':len(crit_live), 'liveOnly':live_only,
               'livePublished':published_live, 'clockOffset':offset, 'aimBlocks':aim_blocks, 'aimCompared':aim_compared,
               'aimEstimates':estimates, 'aimEstimateCircles':estimated}
+    if destruction: report['destruction'] = len(destruction)
     for k, name in (('replayServerTimeAtStart', 'serverTimeAtStart'), ('replayClientVersion', 'clientVersion')):
         if header.get(k) is not None: report[name] = header[k]
     if wall is not None or live.get('recording') == SNAPSHOTS:
@@ -356,6 +364,7 @@ def build(records, live=None, battle_id=None):
                         % (sum(published_live.values()), ', '.join('%s %d' % kv for kv in sorted(published_live.items()))))
     roster = rosters[-1] if rosters else None
     battle.update({'hits':out_hits, 'shotEvents':published_shots, 'critEvents':out_crits, 'warnings':warnings})
+    if destruction: battle[DESTRUCTION] = destruction
     if roster is not None:
         battle.update({'roster':copy.deepcopy(roster.get('vehicles') or []), 'playerTeam':roster.get('playerTeam'), 'rosters':rosters})
         if roster.get('playerVehicleId'): battle['playerVehicleId'] = roster['playerVehicleId']

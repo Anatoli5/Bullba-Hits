@@ -113,22 +113,36 @@
 .sp-open.mod-link{flex:0 0 auto;width:auto;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:transparent}
 .sp-open.mod-link:hover{background:transparent}
 .sp-open-icon.mod-icon{display:block;width:20px;height:20px;mix-blend-mode:lighten}
-/* 27.11 (the owner): the link between the two viewers stands on the screen, not on a shot's tile - in Hits' heading line
-   beside the battle tile while a hit is selected, in the replay viewer's shot view beside its title while a shot is open
-   (.view-jump on both). A button in the page's own language, standing apart from its neighbours (a gap wider than the
-   line's: 12 px more beside the battle tile, 10 px more before the shot view's title): the icon (24 px) on its own dark square (no lighten
-   blend: the backing shows), framed 1 px in the page's accent, as tall as the line's controls (align-self:stretch) and
-   with their corner radius (Hits' battle tile 6 px, the shot view bar's buttons 4 px); the padding wears the square's
+/* 27.11 (the owner): the link between the two viewers stands on the screen, not on a shot's tile - in Hits beside the
+   Collision model tile while a hit is selected (28.11; 27.11 it stood in the heading line by the battle tile), in the replay
+   viewer under its top bar while a shot view is open (28.11; 27.11 beside the shot bar's title) (.view-jump on both). A button in the page's own language,
+   standing apart from its neighbours (12 px from the model tile, 10 px more than the bar's gap before the shot view's
+   title): the icon (24 px) on its own dark square (no lighten blend: the backing shows), framed 1 px in the page's accent,
+   as tall as its neighbour (the model tile; the shot view bar's controls: align-self:stretch) and with its corner radius
+   (Hits' scene tiles 6 px, the shot view bar's buttons 4 px); the padding wears the square's
    colour after the glyph's brightening (brightness 1.25: rgb(17,26,36) -> about rgb(21,33,45)), so button and square
    read as one; a lighter frame on hover. */
 .sp-open.mod-link.view-jump{flex:0 0 auto;align-self:stretch;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
   padding:0 5px;border:1px solid var(--gold,#eac36e);border-radius:6px;background:#152129;cursor:pointer}
-.heading-line .sp-open.mod-link.view-jump{margin-left:12px}
-.sv-top .sp-open.mod-link.view-jump{border-radius:4px;padding:0 4px;margin-right:10px}
+/* 28.11 (the owner): Hits' button stands in the scene before (left of) the Collision model tile (app.js placeReplayLink,
+   placeJump), out of the row's flow so neither the row nor its tiles move; 12 px apart from the tile (the row's gap is 8).
+   A button of the tile's rank (the owner, of 1.37's: a tiny icon in a tall narrow frame): as tall as the tile (placeJump
+   writes the height), a little wider than tall (7:6), the picture filling it to 3 px of the frame top and bottom at its own
+   square aspect (contain, never stretched). Its own rule: the shot view's .view-jump keeps the base above. */
+#hits-replay-link.view-jump{position:absolute;right:100%;top:0;bottom:0;margin-right:12px;z-index:1;padding:3px;aspect-ratio:7/6}
+#hits-replay-link.view-jump .sp-open-icon.mod-icon{height:100%;width:auto;max-width:100%;object-fit:contain}
+/* 28.11 (the owner): the replay viewer's twin - a row of its own right under the page's top bar (playback.html
+   #sv-jump-row, inside #meter: under its bottom edge, so with Settings open it stands under them, never over them), centred,
+   out of the flow so the bar does not move; the row lets the scene's drags through, the button alone takes the pointer. As
+   tall as the bar's battle tile (shot-view.js jumpLink writes the height; 36 px until it does), 7:6, the picture filling it
+   to 3 px of the frame as in Hits. */
+#sv-jump-row{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:6px;display:flex;justify-content:center;pointer-events:none}
+#sv-jump-row[hidden]{display:none}
+#sv-jump-row .sp-open.mod-link.view-jump{pointer-events:auto;height:36px;padding:3px;aspect-ratio:7/6}
+#sv-jump-row .view-jump .sp-open-icon.mod-icon{height:100%;width:auto;max-width:100%;object-fit:contain}
 .sp-open.mod-link.view-jump:hover{border-color:#f7dea0;background:#152129}
 .sp-open.mod-link.view-jump:focus-visible{outline:2px solid var(--gold,#eac36e);outline-offset:2px}
 .view-jump .sp-open-icon.mod-icon{width:24px;height:24px;mix-blend-mode:normal;filter:brightness(1.25)}
-.sv-top .view-jump .sp-open-icon.mod-icon{width:20px;height:20px}
 /* The special-mode mark (22.11, BACKLOG 129): its one style, for BullbaRows.modeMark wherever a battle is listed or headed;
    yellow, to be seen. A native <option> (BullbaRows.modeOption) holds text only, so the whole option is coloured. host.js's own list draws modeMark from the option's data-special. */
 .mode-mark{color:#f2c94c}

@@ -6720,8 +6720,15 @@
     var choice=$('shell-choice').value,c=choice.indexOf('saved:')===0?candidates[Number(choice.slice(6))]:null;
     var range=shotRange();
     var pen=Number($('penetration').value),cal=Number($('caliber').value),alphaValue=$('alpha').value,pool=manualPool();
-    var shell=shellAt(c,choice,pen,cal,range,activeHit,pool,alphaValue),r=viewer&&viewer.shotProbability(shell),output=$('shot-chance');
-    var pinned=!!(viewer&&viewer.pinned),line=armorLine(r,shell?shell.penetration:null,range,{shell:shell,hit:pinned?null:activeHit});fillPanel('shot',line,shell&&shell.alpha);
+    // 28.11 (BACKLOG 132): on the recorded line the shell first flew through the map objects the replay says it broke
+    // (shot-context.js passedObjects, the replay viewer's shotObjects; shot-shell.js onPath) - not on a pinned line, which
+    // is not the shot's path; the circles below keep the plain shell
+    var pinned=!!(viewer&&viewer.pinned),shell=shellAt(c,choice,pen,cal,range,activeHit,pool,alphaValue),
+      lineShell=shell&&!pinned?BullbaShotShell.onPath(shell,ArmorShotContext.passedObjects(current,shotContext&&shotContext.tracer)):shell,
+      r=viewer&&viewer.shotProbability(lineShell),output=$('shot-chance');
+    // the same objects drawn as signs on the hit line (viewer.js setPathObjects): the list the chip below counts
+    if(viewer)viewer.setPathObjects(lineShell&&lineShell.outer);
+    var line=armorLine(r,shell?shell.penetration:null,range,{shell:lineShell,hit:pinned?null:activeHit});fillPanel('shot',line,shell&&shell.alpha);
     // A shell of a gun picked on the characteristics panel (24.09) is not the record's: the Statistics log keeps one
     // line per point and shell TYPE (tools/verdicts_from_log.py), and another gun's AP would take the recorded AP's place.
     if(!(c&&c.emuGun)){logVerdicts(shell);compareScenes(shell);}
@@ -8167,8 +8174,10 @@
   function markHits(){var rows=$('hits').children||[];for(var i=0;i<rows.length;i++){var id=rows[i].getAttribute&&(rows[i].getAttribute('data-hit')||rows[i].getAttribute('data-event'));if(id!==null&&id!==undefined)rows[i].setAttribute('aria-pressed',String(id===String(selected)&&!poseDetached));}placeReplayLink();}
   // THE SELECTED HIT IN THE 3D REPLAY VIEWER (21.11, BACKLOG 118): the rows' link to the other page (hit-rows.js openLink -
   // the widget the viewer's shot view carries back here), opening the viewer on this hit's shot view; the whole-battle menu
-  // link stays independent. 27.11 (the owner): the link stands in the heading's line beside the battle tile (rows.css .view-jump),
-  // not inside the pressed row, shown while a hit is selected. replayShot: the command's fields of a hit - its gameTime
+  // link stays independent. 27.11: the link left the pressed row for a button of its own (rows.css .view-jump), shown while a
+  // hit is selected. 28.11 (the owner: by the battle tile nobody can tell it is about this shot): it stands in the scene, in
+  // the Collision model tile's row right before the tile (#model-tile's parent), hung off the row's left end so the row and
+  // its tiles do not move (placeJump, in the layout pass). replayShot: the command's fields of a hit - its gameTime
   // (the viewer finds its shot by it, the attacker and the target: playback.js openShotParam), the vehicle in focus - or null.
   function replayShot(h){
     if(!current||!h||h.synthetic||h.damageEvent||!Number.isFinite(h.gameTime)||h.attackerId==null||h.targetId==null)return null;
@@ -8185,15 +8194,16 @@
     return replayShot((current.hits||[]).filter(function(h){return h.id===selected;})[0]);
   }
   function placeReplayLink(){
-    var old=$('hits-replay-link');if(old)old.remove();
+    var old=$('hits-replay-link');if(old){old.remove();scheduleLayout(LAYOUT_MODS);}
     if(!current)return;
-    var id=current.id,line=$('battle-pick').parentNode.parentNode;
+    var id=current.id,tile=$('model-tile');
     (current.hits||[]).forEach(function(h){
       if(h.id!==selected||poseDetached)return;
       var route=replayShot(h);if(!route)return;
       var link=Rows.openLink('Open shot in Bullba Replays','Bullba Replays\nPlays this recorded shot episode from release to contact.\n• An ambiguous or missing shot is not replaced by a neighbouring shot',
         function(){openPlayback(id,route);},'button','web/replays-icon.png');
-      link.id='hits-replay-link';link.classList.add('view-jump');line.appendChild(link);
+      link.id='hits-replay-link';link.classList.add('view-jump');tile.parentNode.insertBefore(link,tile);
+      scheduleLayout(LAYOUT_MODS);
     });
   }
   // ===================== THE TWO SCENES OF A HIT (11.11) =====================
@@ -10372,13 +10382,27 @@
     if(narrow){var tile=$('model-tile');return Math.max(natural(tile),natural($('fun-mode-toggle'))+36);}
     var s=row.style,m=s.maxWidth,w=s.width;s.maxWidth='none';s.width='max-content';var out=row.offsetWidth;s.maxWidth=m;s.width=w;return out;
   }
+  // The jump to Bullba Replays (placeReplayLink) stands right before the Collision model tile, out of the row's flow
+  // (rows.css: absolute, its gap to the tile its margin-right), so the row is centred and laid out as without it. The room it
+  // needs left of the tile; and its place: its right edge a gap before the tile's left edge, as tall as the tile - in every
+  // form of the row, the tile being where it is (data-narrow centres the head's lines).
+  function jumpRoom(){
+    var link=$('hits-replay-link'),tile=$('model-tile');if(!link||!tile||tile.hidden)return 0;
+    return link.offsetWidth+(parseFloat(getComputedStyle(link).marginRight)||0);
+  }
+  function placeJump(){
+    var link=$('hits-replay-link'),tile=$('model-tile');if(!link||!tile||tile.hidden||!link.parentNode)return;
+    var h=link.parentNode.getBoundingClientRect(),t=tile.getBoundingClientRect(),s=link.style;
+    s.right=(h.right-t.left)+'px';s.top=(t.top-h.top)+'px';s.height=t.height+'px';s.bottom='auto';
+  }
   function layoutModelRow(){
     var row=$('model-row'),box=$('viewport');
     if(!row||!box||!box.clientWidth)return 'top';
     var s=row.style;s.left='';s.transform='';s.top='';s.width='';s.maxWidth='';
     if($('model-tile').hidden){rowForm(row,ROW_FORMS[0]);return 'top';}
-    var w=box.clientWidth,b0=box.getBoundingClientRect(),L=14,low=12,tp=ttxTargetRect();
+    var w=box.clientWidth,b0=box.getBoundingClientRect(),L=14,low=12,tp=ttxTargetRect(),jump=jumpRoom();
     TOP_TILES.forEach(function(id){var p=$(id),r=p&&!p.hidden?p.getBoundingClientRect():null;if(r&&r.width>0){L=Math.max(L,r.right-b0.left+8);low=Math.max(low,r.bottom-b0.top+8);}});
+    L+=jump;   // the jump to Bullba Replays hangs off the row's left end (placeJump): the row keeps that room free of the info panels
     var R=tp?tp.left-b0.left-8:w-14,under=tp&&tp.height<60?tp.bottom-b0.top+8:null;
     // The strip on its own line is all a stack changes: with no strip the stacked form is the same as the line.
     var strip=$('fun-strip'),forms=strip&&!strip.hidden?ROW_FORMS:ROW_FORMS.filter(function(f){return !f[0]||f[1];});
@@ -10392,7 +10416,7 @@
       else if(rw<=R-L)place={left:f[2]?L:L+(R-L-rw)/2,top:null,how:'top',width:f[2]?R-L:0};
       else if(under!==null&&rw<=w-14-L)place={left:f[2]?L:w-14-rw,top:under,how:'under',width:f[2]?w-14-L:0};
     }
-    if(!place)place={left:14,top:low,how:'low',width:f[2]?Math.max(rw,L-22):0};
+    if(!place)place={left:14+jump,top:low,how:'low',width:f[2]?Math.max(rw,L-jump-22):0};
     if(place.left!==null){s.left=place.left+'px';s.transform='none';}
     if(place.top!==null)s.top=place.top+'px';
     if(place.width){s.width=place.width+'px';s.maxWidth=place.width+'px';}
@@ -10401,7 +10425,9 @@
   function layoutMods(){
     // First: where the row stands decides the band's edge. A row that found no place in the top band beside the target's
     // whole panel folds that panel into its ▤ and is placed again (the folding pattern of the modifier groups).
+    placeJump();   // first too: its width follows the tile's height, and the row's place keeps that width free
     if(layoutModelRow()==='low'&&ttxTargetRect()&&!TTX_TARGET.folded){ttxWith(TTX_TARGET,function(){ttxFold(true);});layoutModelRow();}
+    placeJump();
     // Measured against the model tile's whole ROW since 22.09: the health bar and its ↺ stand in it, so
     // the room left for the group starts to the right of them, not of the tile.
     placeMods(targetMods,$('target-mods-slot'),modelOnScreen()?$('model-row')||$('model-tile'):null);

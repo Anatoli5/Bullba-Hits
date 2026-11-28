@@ -89,7 +89,7 @@ header{height:68px;padding:0 22px}main{height:calc(100vh - 68px);height:calc(100
 .model-row[data-compact] #model-caption{display:none}
 .model-row[data-narrow]{width:auto}
 .model-row[data-narrow] .model-head{flex-wrap:wrap;justify-content:center;row-gap:6px}
-.model-head{display:flex;flex-wrap:nowrap;align-items:center;gap:8px;min-width:0;max-width:100%}
+.model-head{position:relative;display:flex;flex-wrap:nowrap;align-items:center;gap:8px;min-width:0;max-width:100%}/* relative: the jump to Bullba Replays hangs off its left end (rows.css .model-head>.view-jump) */
 .model-head>#model-tile{position:static;transform:none;max-width:100%}
 /* ⌖, the crosshair the emulation is switched by (user, 23.09: the ✸ said nothing): drawn in currentColor, so it is
    lit in the accent with the switch like every glyph of a .swap-roles button, at the glyph's own size. */
