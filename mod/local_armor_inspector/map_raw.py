@@ -23,7 +23,8 @@ import array, bisect, io, json, math, os, re, shutil, struct, sys, time, zlib, b
 
 PART_BYTES = 8 << 20       # raw bytes per part script (~11 MB of base64 text)
 INDEX_VERSION = 3
-MANIFEST_VERSION = 4       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
+MANIFEST_VERSION = 5       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
+#                            5 (29.11, BACKLOG 148): sky.dds (the forward sky panorama) and the objects / plants to the chunks' end
 HASH_STEP = 20000          # index entries hashed a step (Packages.build_steps)
 SORT_BITS = 6              # the table sorted in 2**SORT_BITS runs, a run a step (Packages.build_steps)
 # Arenas whose minimap is a rendered top view: the page balances the global colour map on it (the trial's
@@ -1215,6 +1216,31 @@ SPACE_SECTIONS = ('BWT2', 'BWWa', 'UDOS', 'BWST', 'BSMI', 'BSMO', 'SpTr', 'WGDE'
 GLOBAL_LEVELS = 3                          # global_am.dds: the 2048, 1024 and 512 levels
 
 
+def chunk_box(names, sp):
+    """(x0, z0, x1, z1) of the terrain chunks named (spaces/<arena>/<x><z>o.cdata_processed, x and z 16-bit signed hex,
+    100 m a chunk) - the builder's chunkExtent -, or None without names."""
+    xs, zs = [], []
+    for p in names:
+        h = p[len(sp):len(sp) + 8]
+        try:
+            x, z = int(h[:4], 16), int(h[4:], 16)
+        except ValueError:
+            continue
+        xs.append(x - 65536 if x >= 32768 else x)
+        zs.append(z - 65536 if z >= 32768 else z)
+    if not xs:
+        return None
+    return (min(xs) * 100.0, min(zs) * 100.0, (max(xs) + 1) * 100.0, (max(zs) + 1) * 100.0)
+
+
+def sky_texture(b):
+    """The diffuse texture a sky dome visual (skyDome/forward/skybox.visual_processed) names, or None."""
+    for k, tex in visual_textures(b):
+        if k == 'diffuseMap':
+            return tex
+    return None
+
+
 def collect(pk, arena, minimap, out, found):
     """The arena's default-view inputs, each handed to out(name, bytes, source dict); `found` gets the 'objects' and
     'plants' inside the terrain box. A generator: it yields every 32 terrain chunks and after them."""
@@ -1253,13 +1279,15 @@ def collect(pk, arena, minimap, out, found):
             secs[m] = pk.read(pkg, e, o, l)
             out('space.bin/' + m, secs[m], dict(path=e[0], pkg=pkg, crc=e[5], section=m, version=v, offset=o))
             yield
-    # round 9: the objects and plants inside the terrain box (spacebin.bwt2's bbox + build.MARGIN), any gameplay
+    # round 9: the objects and plants inside the terrain box, any gameplay. 29.11 (BACKLOG 148): to the terrain chunks'
+    # end (+-700 m on the usual maps), so the page can draw the whole chunked ground (its Settings' extent); without
+    # chunk names the playable box + 60 m as before (spacebin.bwt2's bbox + build.MARGIN)
     b2 = secs['BWT2']
     q = 4 + 32
     q += 8 + struct.unpack_from('<I', b2, q)[0] * struct.unpack_from('<I', b2, q + 4)[0]
     q += 8 + struct.unpack_from('<I', b2, q)[0] * struct.unpack_from('<I', b2, q + 4)[0]
     bb = struct.unpack_from('<4f', b2, q + 4 + 128 - 16)
-    box = (bb[0] - 60.0, bb[1] - 60.0, bb[2] + 60.0, bb[3] + 60.0)
+    box = chunk_box(names, sp) or (bb[0] - 60.0, bb[1] - 60.0, bb[2] + 60.0, bb[3] + 60.0)
     st = space_strings(secs['BWST'])
     yield
     found['objects'] = space_objects(secs['BSMI'], secs['BSMO'], st, box)
@@ -1293,6 +1321,15 @@ def collect(pk, arena, minimap, out, found):
     guid = packed_text(env, 'activeEnvironment').strip().replace('.', '-')
     pkg, e = get(sp + 'environments/%s/environment.xml' % guid)
     out('environment.xml', pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5], guid=guid))
+    # 29.11 (BACKLOG 148): the sky panorama of the standard-graphics renderer, the texture its forward sky dome names
+    # (a 4096x1024 DXT1 picture of the sky and the map's far surroundings), copied whole as sky.dds; a map without one
+    # has none (the page draws its own sky then)
+    pkg, e = get(sp + 'environments/%s/skyDome/forward/skybox.visual_processed' % guid, False)
+    tex = sky_texture(pk.read(pkg, e)) if e else None
+    if tex:
+        pkg, e = get(tex, False)
+        if e:
+            out('sky.dds', pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5]))
     # the arena definition (bases, control point, spawns per gameplay)
     pkg, e = get('scripts/arena_defs/%s.xml' % arena)
     out('arena_defs.xml', pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5]))

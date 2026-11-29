@@ -576,26 +576,8 @@
       '• Click again: towards the target\n• Following a vehicle: the camera comes back to the shot\n• From the free camera: back onto the shot’s line first\n• The aim circles and the sight are not drawn while looking back';
     back.onclick = function () { lookBack(); };
     stubWarn.hidden = true; reconWarn.hidden = true; shown(shellWarn, false);
-    // 27.11 (the owner): the open shot's link to Bullba Hits (until then on each shots panel row): hit-rows.js openLink, the
-    // widget Hits carries back here (rows.css .view-jump). 28.11 (the owner: before the shot bar's title it read as the
-    // bar's icon): a row of its own under the page's top bar (o.jumpRow, playback.html #sv-jump-row), as tall as the bar's
-    // battle tile (o.jumpTile) - shown while a shot with something to open in Hits is open; jumpLink places it on open,
-    // dropJump takes it away on leaving
-    var jump = null;
-    function dropJump() {
-      if (jump) { jump.remove(); jump = null; }
-      if (o.jumpRow) o.jumpRow.hidden = true;
-    }
-    function jumpLink(row) {
-      dropJump();
-      var place = o.jumpRow || null, open = place && o.hits && root.BullbaRows ? o.hits(row) : null;
-      if (!open) return;
-      jump = root.BullbaRows.openLink('Bullba Hits', 'Open in Bullba Hits\nOpens this shot in the Bullba Hits window: the target’s armour from the shooter’s point of view.\n' +
-        '• Shown for a shot with a hit whose shooter the replay names, in a battle Bullba Hits recorded\n• This window closes once Bullba Hits stands', open, null, 'menu-icon.png');
-      jump.classList.add('view-jump'); place.appendChild(jump); place.hidden = false;
-      var h = o.jumpTile && o.jumpTile.getBoundingClientRect ? o.jumpTile.getBoundingClientRect().height : 0;
-      if (h > 0) jump.style.height = h + 'px';
-    }
+    // (27.11-29.11 the open shot's link to Bullba Hits stood here, then under the page's top bar - jumpLink/dropJump; removed
+    // 29.11 after 1.41, the user: the link is on the shot's shooter's team tile, playback.js shotActions)
     // 29.11 (the user on 1.40: the marks stood "at random places" - the title grew over the line's free room, so its marks
     // stood at the room's far end, by the shells): each mark beside what it warns about. The title's two (what is rebuilt,
     // where the shooter stood - both of the shot the title names) right after its text in one group, .sv-head, that takes
@@ -1204,7 +1186,6 @@
       S.lookLine = false;
       S.stopAt = S.arrivedAt = null; S.glided = false; S.lineEngine = null; S.lineJob = null; S.lineFig = null;
       pose.fov = S.saved ? S.saved.fov : o.camera.fov;
-      jumpLink(row);
       title.textContent = 'Shot view · ' + o.name(row.shooter,row.t) + ' → ' + (S.target == null ? 'no hit' : o.name(S.target,S.hitT||row.t)) + ' · ' + o.clock(row.t);
       say(S.view.words.charAt(0).toUpperCase() + S.view.words.slice(1)); bar.hidden = false; shown(unpin, false); syncTop(); paintShells();
       placeholder(cellA, 'Hit line', 'preparing…', HIT_TIP); fillCircle(cellA, null); placeholder(cellB, 'Pinned point', 'preparing…', PIN_TIP); fillCircle(cellB, null);
@@ -2033,7 +2014,6 @@
       impactMarker.hidden = true;
       if (S.pathObjs && o.pathGhosts) o.pathGhosts(null, null);
       S.pathObjs = null;
-      dropJump();
       S.followedFrom = null;
       S.mode = null; S.row = null; S.armed = false; S.held = null; S.haveA = false; S.data = null; S.rec = null; S.veiled = false; S.posed = false; S.match = null;
       shown(unpin, false); shown(cellA.tile, false); shown(cellB.tile, false);

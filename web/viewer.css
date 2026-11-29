@@ -48,13 +48,18 @@
 /* The list under the tile: map, the player's vehicle tile, and the start day and time kept secondary. */
 /* 28.11 (D-128): the cap 560 px (430 before): Replays' row took 430 px with its map column at 0 since 1.33 added the format
    column - the map name read one letter; at 560 the map column has ~150 px (tests/test_battle_rows_layout.cjs, computed) */
-.battle-list{position:absolute;left:0;top:calc(100% + 8px);z-index:14;min-width:100%;width:max-content;max-width:min(560px,calc(100vw - 40px));max-height:min(60vh,420px);overflow:auto;display:flex;flex-direction:column;gap:3px;padding:12px;border-radius:8px;background:var(--panel);box-shadow:0 15px 50px #0009}
+/* 29.11 (D-133, the user on 1.41: a horizontal scrollbar in the opened list): Replays is content-box (playback.html has no
+   universal box-sizing, Hits' style.css has), so there the cap held the list's CONTENT at 560 px and each div row, width
+   100%, stood its padding and border (2 x 10 + 1 + 1, 3 + 1 with the result stripe: 22-24 px) wider than the list - the
+   overflow the scrollbar scrolled. Both boxes border-box on both pages: the cap is the list's outer width and a row's
+   padding is inside its 100% (tests/test_battle_rows_layout.cjs adds the row's minimum up against it). */
+.battle-list{box-sizing:border-box;position:absolute;left:0;top:calc(100% + 8px);z-index:14;min-width:100%;width:max-content;max-width:min(560px,calc(100vw - 40px));max-height:min(60vh,420px);overflow:auto;display:flex;flex-direction:column;gap:3px;padding:12px;border-radius:8px;background:var(--panel);box-shadow:0 15px 50px #0009}
 .battle-list[hidden]{display:none}
 /* A row: map, vehicle tile, day and time, and in Replays the format and the keep-forever star (28.11, D-128: Hits' rows no
    longer link to Replays; the map is the one flexible column). The button base
    Hits' rows take from its style.css 'button' rules (colour, font, cursor, hover, focus ring) is written here, so Replays'
    rows (a div: a row holding the star button cannot be a button) have it too; the hover comes before the selected look. */
-.battle-option{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;width:100%;text-align:left;min-height:48px;padding:3px 10px;font-size:15px;border:1px solid #293849;border-radius:4px;background:var(--tile);color:inherit;font-family:inherit;cursor:pointer}
+.battle-option{box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;width:100%;text-align:left;min-height:48px;padding:3px 10px;font-size:15px;border:1px solid #293849;border-radius:4px;background:var(--tile);color:inherit;font-family:inherit;cursor:pointer}
 .battle-option:hover{background:#263749;border-color:#9daebf}
 .battle-option:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .battle-option[aria-selected=true]{border-color:var(--gold);background:#302d25;box-shadow:inset 3px 0 var(--gold)}

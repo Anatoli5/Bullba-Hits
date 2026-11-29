@@ -2,6 +2,20 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.42 (2026-11-29)
+
+- Hits and Replays: the opened battle list no longer scrolls sideways; every row fits inside the list, a long map name is shortened instead.
+- Replays: the shots button beside a vehicle's tile tells its two meanings apart: a gold frame while that vehicle's shots list is open, a gold icon while the vehicle takes part in the shot being looked at (both vehicles of an open shot view).
+- Replays: while the replay plays, a vehicle that fires is pointed out on its tile for 2 s, or while its shell flies: its shots button's icon lights, an outgoing arrow shows, and two small icons play that shot in the shot view or open it in Bullba Hits (when Bullba Hits has it). The vehicle it hit shows an incoming arrow. The marks stay while paused and come back when you go back in time.
+- Replays: with a shot view open, the shooter's tile carries the same two icons for that shot.
+- Replays: the Bullba Hits icon under the top line during a shot view is gone; the way to Bullba Hits is the icon on the shooter's tile.
+- Replays: the water slider starts at 0.50 (was 0.78).
+- Replays: the client delay switch is gone; the delay is always applied, also when an earlier version remembered it as off.
+- Replays: the shots list no longer shows the count beside its direction filter, and the list is only as wide as its rows; a long vehicle name with its player's name in the list's title is shortened (the full words are in its tooltip).
+- Replays: the sky switch on the top line is a choice - game (default), drawn or off. Game shows the map's own sky picture from the game's standard graphics, with its far surroundings painted in, and the scenery beyond the drawn ground fades into its colours; a map without one shows the drawn sky. The map no longer hangs in black unless the sky is off.
+- Replays: Settings > outside can draw the ground, objects and trees up to the end of the map's own terrain (map's end, 200 m past the border on most maps) instead of 60 m; 60 m stays the default. A change opens the map again, built once the first time.
+- Replays: each map is built again once after this update (the game copies its map files again, now with the sky picture).
+
 ## 1.41 (2026-11-29)
 
 - Replays: the shot view's shell tiles show the shell's name again beside its type's icon, with the fired / assumed / second-mode marks and the penetration.

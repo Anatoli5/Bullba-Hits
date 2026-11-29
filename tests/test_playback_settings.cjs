@@ -285,21 +285,22 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const r0 = read({ v: 3, values: { 'ly-objects': false } });
   ok(!('ly-objects' in r0), 'an old box too', r0);
 }
-// 29.11 (the user: water is fairly transparent - to see it): Settings > water, the surface's opacity; default exactly today's 0.78
+// 29.11 (the user: water is fairly transparent - to see it): Settings > water, the surface's opacity; default 0.50 since the
+// user's word on 1.41 (0.78 before - the look before the setting); a stored value is not migrated, Reset gives 0.50
 {
   const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
   const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
   const m = /<input type="range" id="rng-water" min="([\d.]+)" max="([\d.]+)" step="([\d.]+)" value="([\d.]+)"/.exec(html), at = html.indexOf('id="rng-water"');
-  ok(m && m.slice(1).join() === '0,1,0.01,0.78' && at > html.indexOf('<div id="settings"') && at < html.indexOf('id="reset-settings"'), 'water: 0..1, default 0.78, inside #settings (stored, restored, reset)', m && m.slice(1));
-  ok(/<span id="water-v" class="dim val">0\.78<\/span>/.test(html) && /<label title="Water&#10;[^"&]+&#10;• /.test(html), 'its read-out and its tooltip (title, a sentence, points)');
+  ok(m && m.slice(1).join() === '0,1,0.01,0.50' && at > html.indexOf('<div id="settings"') && at < html.indexOf('id="reset-settings"'), 'water: 0..1, default 0.50, inside #settings (stored, restored, reset)', m && m.slice(1));
+  ok(/<span id="water-v" class="dim val">0\.50<\/span>/.test(html) && /• 0\.50 \(default\)/.test(html) && !/0\.78/.test(html.slice(html.indexOf('title="Water'), at)) && /<label title="Water&#10;[^"&]+&#10;• /.test(html), 'its read-out and its tooltip (title, a sentence, points)');
   ok(/\$\('rng-water'\)\.oninput = function \(\) \{ setWater\(\); \};/.test(pb), 'its handler, the one the store runs on restore and reset');
-  const els = { 'rng-water': { value: '0.78' }, 'water-v': { textContent: '' } }, made = [];
+  const els = { 'rng-water': { value: '0.50' }, 'water-v': { textContent: '' } }, made = [];
   const T = { MeshLambertMaterial: function (o) { Object.assign(this, { visible: true }, o); made.push(this); }, PlaneGeometry: function () { this.rotateX = () => {}; },
     Mesh: function (g, mt) { this.material = mt; this.position = { set() {} }; } };
   const wb = { T, $: (id) => els[id], layers: { water: { children: [], add(x) { this.children.push(x); } } }, isFinite, Math };
   vm.runInNewContext(cut('web/playback/playback.js', '  var waterMat = null', '  // ------------------------------------------------------------------ destruction') + '\nthis.setWater = setWater; this.buildWater = buildWater;', wb);
   wb.buildWater([{ x0: 0, x1: 10, z0: 0, z1: 10, y: 1 }]);
-  ok(made.length === 1 && made[0].opacity === 0.78 && made[0].transparent && made[0].color === 0x3a6f9a && made[0].visible, 'default: the material as before (0x3a6f9a, 0.78)', made[0]);
+  ok(made.length === 1 && made[0].opacity === 0.5 && made[0].transparent && made[0].color === 0x3a6f9a && made[0].visible, 'default: the material 0x3a6f9a at 0.50', made[0]);
   els['rng-water'].value = '0.3'; wb.setWater();
   ok(made[0].opacity === 0.3 && made[0].visible && els['water-v'].textContent === '0.30', 'a stored 0.3 applies to the built water at once', made[0]);
   els['rng-water'].value = '0'; wb.setWater();
@@ -326,5 +327,9 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(/title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, replays, panels: cost readout, panel opacity, style\."/.test(html), 'the Settings button says what Settings holds now');
   const r2 = read({ v: 7, values: { 'sw-destr': true, 'sel-vcolor': 'khaki' } });
   ok(!('sw-destr' in r2) && r2['sel-vcolor'] === 'khaki', 'the destruction switch dropped on read; the colour left to the store\'s option check', r2);
+  // 29.11 (the user on 1.41): the client delay switch removed - a stored "off" must not turn the delay off: dropped on read
+  const r3 = read({ v: 7, values: { 'sw-delay': false, 'sw-shadows': true } });
+  ok(!('sw-delay' in r3) && r3['sw-shadows'] === true, 'a stored client delay switch dropped on read, at any version', r3);
+  ok(!/id="sw-delay"/.test(html), 'no client delay control on the page');
 }
 console.log('test_playback_settings: ' + checks + ' checks passed');

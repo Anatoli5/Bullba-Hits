@@ -97,13 +97,34 @@
     prohorovka: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1.0 },
     lakeville: { D: 0.0012, H: 50, F: 0.005, S: 25, k: 0.5 } };
   var SKY_FN = '';
-  var SKY_COL = { zen: [0.62, 0.75, 0.90], band: [0.56, 0.58, 0.60], below: [0.33, 0.34, 0.35], black: [0.012, 0.014, 0.016] };  // display (sRGB) values
-  // round 14 (the user, 19.11): two looks only - sky off (the default): black all round, the map hangs in the dark, and
-  // nothing fades toward a sky colour; sky on: the sky above, the grey below the horizon. The in-between (sky over black)
-  // and its grey switch are gone.
-  var hazeOn = false, skyOn = false, skyMesh = null, skyU = { uHor: { value: new T.Vector3() }, uZen: { value: new T.Vector3() }, uLow: { value: new T.Vector3() }, uSunD: { value: new T.Vector3(0, 1, 0) } };
+  var SKY_COL = { zen: BullbaSky.DRAWN.zen, band: BullbaSky.DRAWN.band, below: BullbaSky.DRAWN.below, black: BullbaSky.BLACK };  // display (sRGB) values
+  // round 14 (the user, 19.11): two looks only - sky off: black all round, the map hangs in the dark, and nothing fades
+  // toward a sky colour; sky on: the sky above, the grey below the horizon. The in-between (sky over black) and its grey
+  // switch are gone.
+  // 29.11 (BACKLOG 148, the user: a better picture beyond the map for little cost): the switch is a choice `#sel-sky` -
+  // off / drawn (the gradient above) / game (default): the map's own panorama (the arena's sky, mapbuild.js skyOf) on
+  // the sphere, the haze and the rim fade going into ITS mean colours by elevation (SKY_GAME); a map without one draws
+  // the gradient (BullbaSky.mode). skyMode is the sky drawn, skyChoice the user's choice (kept as it is).
+  var hazeOn = false, skyOn = false, skyMode = 'off', skyChoice = BullbaSky.DEFAULT, skyMesh = null, skyTexture = null, SKY_GAME = null;
+  var skyU = { uHor: { value: new T.Vector3() }, uZen: { value: new T.Vector3() }, uLow: { value: new T.Vector3() }, uSunD: { value: new T.Vector3(0, 1, 0) },
+    uSkyTex: { value: null }, uSkyGame: { value: 0 }, uSkyR: { value: new T.Vector4(1, 0, 0, 1) }, uSkyV: { value: new T.Vector3(0.72, 0.821, 0.25) },
+    uGHor: { value: new T.Vector3() }, uGLow: { value: new T.Vector3() } };
+  // the panorama as a texture: its DXT1 blocks uploaded as they are where S3TC exists (2 MiB for 4096x1024), else
+  // decoded to RGBA (16 MiB); one level - on screen the picture is magnified (11 px a degree against ~20-35 on screen)
+  function skyTex(sky) {
+    var data = u8(sky.bc1), tex;
+    if (s3tc) tex = new T.CompressedTexture([{ data: data, width: sky.w, height: sky.h }], sky.w, sky.h, T.RGB_S3TC_DXT1_Format);
+    else tex = new T.DataTexture(bc1Decode(data, sky.w, sky.h), sky.w, sky.h, T.RGBAFormat);
+    tex.minFilter = T.LinearFilter; tex.magFilter = T.LinearFilter; tex.generateMipmaps = false;
+    tex.wrapS = T.RepeatWrapping; tex.wrapT = T.ClampToEdgeWrapping;
+    tex.colorSpace = T.NoColorSpace; tex.flipY = false; tex.needsUpdate = true;
+    return tex;
+  }
   function setupHaze() {
     var E = HAZE_ENV[MAP] || mapData.haze || HAZE_ENV.prohorovka, ar = mapData.arena, bx = mapData.box || ar, margin = Math.max(5, Math.min(bx[2] - ar[2], ar[0] - bx[0], bx[3] - ar[3], ar[1] - bx[1]));
+    var fade = BullbaSky.fade(margin);   // 29.11: over the last 45 m of the built margin (60 m: 15..60 as before; the chunks' end 200 m: 155..200)
+    var game = BullbaSky.usable(mapData.sky) ? mapData.sky : null, GC = BullbaSky.colours('game', game);
+    SKY_GAME = game ? GC : null;
     var num = function (x) { var s = String(+x); return s.indexOf('.') < 0 && s.indexOf('e') < 0 ? s + '.0' : s; };
     var C = T.ShaderChunk;
     C.fog_pars_vertex += '\n#ifdef USE_FOG\nvarying vec3 vHazeW;\n#endif\n';
@@ -113,8 +134,10 @@
     // round 14: g = the sky switch (fogFar carries it to the fog chunk). Off: black in every direction - before, the haze
     // and the rim fade took the sky's colours by direction whatever the switch said, so with the sky off whatever stood
     // beyond the border or far up a height still faded toward the pale sky (above) or the horizon grey (along it)
+    // 29.11: g 2 = the game's sky - the same shape with the panorama's own colours (baked here: the map is known)
     SKY_FN = ['vec3 skyCol5d( vec3 d, float g ) { float e = d.y;',
       ' if ( g < 0.5 ) return ' + v3(SKY_COL.black) + ';',
+      ' if ( g > 1.5 ) return e >= 0.0 ? mix( ' + v3(GC.band) + ', ' + v3(GC.zen) + ', pow( smoothstep( 0.03, 0.45, e ), 0.8 ) ) : mix( ' + v3(GC.band) + ', ' + v3(GC.below) + ', smoothstep( 0.0, 0.10, - e ) );',
       // above: the grey band (to ~2 deg) lightening into the sky by ~27 deg; below: the band darkening into the grey by ~6 deg down
       ' return e >= 0.0 ? mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.zen) + ', pow( smoothstep( 0.03, 0.45, e ), 0.8 ) ) : mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.below) + ', smoothstep( 0.0, 0.10, - e ) ); }'].join('\n');
     C.fog_pars_fragment += ['', '#ifdef USE_FOG', 'varying vec3 vHazeW;', SKY_FN,
@@ -125,7 +148,7 @@
       ' float f = 1.0 - exp( - k * od );',
       ' vec2 g = vec2( P.x, - P.z );',  // game axes (the root mirrors z)
       ' float dOut = max( max( ' + num(ar[0]) + ' - g.x, g.x - ' + num(ar[2]) + ' ), max( ' + num(ar[1]) + ' - g.y, g.y - ' + num(ar[3]) + ' ) );',
-      ' return max( f, smoothstep( ' + num(margin * 0.25) + ', ' + num(margin) + ', dOut ) ); }',
+      ' return max( f, smoothstep( ' + num(fade[0]) + ', ' + num(fade[1]) + ', dOut ) ); }',
       '#endif', ''].join('\n');
     C.fog_fragment = C.fog_fragment.replace('float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );',
       'float fogFactor = fogNear >= 0.0 ? smoothstep( fogNear, fogFar, vFogDepth ) : hazeFactor( - fogNear );');
@@ -135,17 +158,33 @@
     // the sky: a sphere round the camera, drawn first, written in display (sRGB) values like three.js's fog colour, so
     // the band at the horizon is exactly the colour the outer rim fades into
     skyU.uHor.value.fromArray(SKY_COL.band); skyU.uZen.value.fromArray(SKY_COL.zen); skyU.uLow.value.fromArray(SKY_COL.below);
+    skyU.uGHor.value.fromArray(GC.band); skyU.uGLow.value.fromArray(GC.below);
+    if (game) {
+      skyTexture = skyU.uSkyTex.value = skyTex(game);
+      skyU.uSkyR.value.set(game.row0[0], game.row0[1], game.row2[0], game.row2[1]); skyU.uSkyV.value.set(game.v0, game.per90, game.u0);
+    }
     var sm = new T.MeshBasicMaterial({ side: T.BackSide, depthTest: false, depthWrite: false, fog: false });
     sm.onBeforeCompile = function (sh) {
       Object.assign(sh.uniforms, skyU);
       sh.vertexShader = 'varying vec3 vSkyD;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vSkyD = position;');
-      sh.fragmentShader = 'varying vec3 vSkyD;\nuniform vec3 uHor, uZen, uLow, uSunD;\n' + SKY_FN + '\n' + sh.fragmentShader.replace('#include <colorspace_fragment>', [
+      sh.fragmentShader = 'varying vec3 vSkyD;\nuniform vec3 uHor, uZen, uLow, uSunD, uGHor, uGLow;\nuniform sampler2D uSkyTex;\nuniform float uSkyGame;\n' + SKY_FN + '\n' + BullbaSky.GLSL + '\n' + sh.fragmentShader.replace('#include <colorspace_fragment>', [
         '#include <colorspace_fragment>',
-        ' vec3 sd = normalize( vSkyD ); float e = sd.y; vec3 sc = skyCol5d( sd, 1.0 );',  // drawn only while the sky is on
-        ' sc += vec3( 1.0, 0.95, 0.85 ) * 0.06 * pow( max( dot( sd, uSunD ), 0.0 ), 8.0 ) * step( 0.0, e );',
+        ' vec3 sd = normalize( vSkyD ); float e = sd.y; vec3 sc;',  // drawn only while the sky is on
+        ' if ( uSkyGame > 0.5 ) {',
+        // the game's panorama (game axes: the scene mirrors z); past its last row (below ~27 degrees down) into its
+        // ground colour; at the horizon a narrow half-strength band of its horizon colour, the colour the rim fades into
+        // (the band's width and strength: a guess, by eye)
+        '  vec2 st = skyUv( vec3( sd.x, sd.y, - sd.z ) );',
+        '  sc = texture2D( uSkyTex, vec2( st.x, clamp( st.y, 0.0, 1.0 ) ) ).rgb;',
+        '  sc = mix( sc, uGLow, smoothstep( 1.0, 1.08, st.y ) );',
+        '  sc = mix( sc, uGHor, 0.5 * ( 1.0 - smoothstep( 0.0, 0.035, abs( e ) ) ) );',
+        ' } else {',
+        '  sc = skyCol5d( sd, 1.0 );',
+        '  sc += vec3( 1.0, 0.95, 0.85 ) * 0.06 * pow( max( dot( sd, uSunD ), 0.0 ), 8.0 ) * step( 0.0, e );',
+        ' }',
         ' gl_FragColor = vec4( sc, 1.0 );'].join('\n'));
     };
-    sm.customProgramCacheKey = function () { return 'sky14'; };
+    sm.customProgramCacheKey = function () { return 'sky148'; };
     skyMesh = new T.Mesh(new T.SphereGeometry(3000, 32, 16), sm);
     skyMesh.frustumCulled = false; skyMesh.renderOrder = -1000; skyMesh.matrixAutoUpdate = true;
     skyMesh.onBeforeRender = function (r, s, c) { skyMesh.position.copy(c.position); skyMesh.updateMatrixWorld(); };
@@ -154,13 +193,22 @@
   // fog uniforms (three.js's own): fogNear < 0 selects the round-5d fog, -fogNear = the haze strength (0: the outer rim
   // fade alone); fogNear >= 0 = round 5's linear fog
   function applySky() {
+    skyMode = BullbaSky.mode(skyChoice, skyTexture ? mapData.sky : null); skyOn = skyMode !== 'off';
     if (skyMesh) skyMesh.visible = skyOn;
+    skyU.uSkyGame.value = skyMode === 'game' ? 1 : 0;
     scene.background = skyOn ? null : new T.Color().setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);  // round 12: no sky = black, the pale fill is gone
-    if (skyOn || hazeOn) { var c = skyOn ? SKY_COL.band : SKY_COL.black; scene.fog.color.setRGB(c[0], c[1], c[2], T.SRGBColorSpace); scene.fog.near = hazeOn ? -(HAZE_ENV[MAP] || mapData.haze || HAZE_ENV.prohorovka).k : -1e-6; scene.fog.far = skyOn ? 1 : 0; }  // fogFar is free in this mode: it carries the sky switch to skyCol5d
+    // fogFar is free in this mode: it carries the sky's look to skyCol5d (0 black, 1 drawn, 2 game)
+    if (skyOn || hazeOn) { var c = BullbaSky.colours(skyMode, mapData && mapData.sky).band; scene.fog.color.setRGB(c[0], c[1], c[2], T.SRGBColorSpace); scene.fog.near = hazeOn ? -(HAZE_ENV[MAP] || mapData.haze || HAZE_ENV.prohorovka).k : -1e-6; scene.fog.far = skyMode === 'game' ? 2 : skyOn ? 1 : 0; }
     else { scene.fog.color.setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace); scene.fog.near = 700; scene.fog.far = 2600; }
   }
   function setHaze(on) { hazeOn = !!on; $('sw-haze').checked = hazeOn; applySky(); }
-  function setSky(on) { skyOn = !!on; $('sw-sky').checked = skyOn; applySky(); }
+  // 29.11: the choice (off / drawn / game); a game choice on a map without a panorama stays the choice and draws the
+  // gradient (the select's class sky-fallback, its tooltip says so)
+  function setSky(choice) {
+    var o = $('sel-sky');
+    skyChoice = BullbaSky.CHOICES.indexOf(choice) >= 0 ? choice : BullbaSky.DEFAULT; o.value = skyChoice; applySky();
+    o.classList.toggle('sky-fallback', skyChoice === 'game' && skyMode !== 'game');
+  }
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.4;
@@ -278,7 +326,7 @@
   Object.keys(layers).forEach(function (k) { root.add(layers[k]); });
   layers.helpers.visible = false;
   layers.objects.visible = false;  // collision: on the 'objects' switch; the game model is drawn by default
-  var shadowsOn = true, delayOn = true;
+  var shadowsOn = true;
 
   function resize() {
     var w = window.innerWidth, h = window.innerHeight;
@@ -1694,10 +1742,10 @@
   }
 
   // 29.11 (the user: water is a fairly transparent substance, to see how it looks): Settings > water, the surface's opacity
-  // (0..1, 0.78 = the look before it); at 0 the surface is not drawn at all - a plane of opacity 0 would still write depth
+  // (0..1; default 0.50 since the user's word on 1.41, 0.78 before - the look before the setting; no stored value migrated); at 0 the surface is not drawn at all - a plane of opacity 0 would still write depth
   // and hide what is drawn after it (tracers, effects). One material for every water plane of the map (space.bin BWWa:
   // flat rectangles at the water level, mapbuild.js water); under it the map's own terrain.
-  var waterMat = null, WATER_A = 0.78;
+  var waterMat = null, WATER_A = 0.5;
   function waterAlpha() { var a = +$('rng-water').value; return isFinite(a) ? Math.max(0, Math.min(1, a)) : WATER_A; }
   function setWater() {
     var a = waterAlpha(); $('water-v').textContent = a.toFixed(2);
@@ -2210,9 +2258,10 @@
   }
   function angLerp(a, b, f) { var d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * f; }
   // the draw delay of vehicle r's hull (its position track time = the clock less this), and how much later on that track
-  // its turret and gun are read: one pair for every vehicle (battle.js DELAY, 29.11); the "client delay" switch off: none
-  function delayOf(r) { return delayOn ? PlaybackBattle.DELAY.position : 0; }
-  function angleLead() { return delayOn ? PlaybackBattle.DELAY.position - PlaybackBattle.DELAY.angles : 0; }
+  // its turret and gun are read: one pair for every vehicle (battle.js DELAY, 29.11); always on (29.11, the user on 1.41: the
+  // "client delay" switch was a technical setting, tuned so the picture agrees - removed, a stored value dropped by settingsRead)
+  function delayOf(r) { return PlaybackBattle.DELAY.position; }
+  function angleLead() { return PlaybackBattle.DELAY.position - PlaybackBattle.DELAY.angles; }
   // the shooter on its tracer (battle.js aimAt / aimBlend): each part's table of shot offsets (computeMuzzles), added to the
   // packets' turret yaw and gun pitch by poseInto; aimRaw: computeMuzzles' first pass, the packets alone
   var aimRaw = false, aimOut = [0, 0, 0, 0, 0];
@@ -3222,7 +3271,6 @@
   $('sw-hits').onchange = function () { setHits(this.checked); };
   $('sel-shadowq').onchange = function () { setShadowQuality(this.value); };
   $('sel-shadowd').onchange = function () { shDetail = +this.value; setShadowQuality(SHQ); };
-  $('sw-delay').onchange = function () { delayOn = this.checked; computeMuzzles(); shadowDirty(); };
   // ground grain (round 5b): one strength for every ground mode, 0 when the box is off
   function setGrain(on, k) {
     if (k != null) $('rng-grain').value = k;
@@ -3261,7 +3309,17 @@
   $('sw-halo').onchange = function () { setHalo(this.checked); };
   $('rng-halo').oninput = $('rng-halo-all').oninput = $('rng-halo-reach').oninput = $('rng-halo-shade').oninput = $('rng-halo-grad').oninput = function () { setHalo($('sw-halo').checked); };
   $('sw-haze').onchange = function () { setHaze(this.checked); };
-  $('sw-sky').onchange = function () { setSky(this.checked); };
+  $('sel-sky').onchange = function () { setSky(this.value); };
+  // 29.11 (BACKLOG 148): how far the map is drawn beyond the border - a map of its own (mapbuild-page.js keeps both),
+  // so a change opens the page again where it stands (viewState), building that map once if it is not stored yet;
+  // a restore of the value the map was opened with does nothing
+  $('sel-extent').onchange = function () {
+    if (!mapData || (this.value === 'chunks' ? 'chunks' : 'border') === (mapData.extent || 'border')) return;
+    // the one value written at once (a saveNow inside Reset to defaults would write the controls not reset yet)
+    try { settingStore.remember(this, this.value); } catch (e) {}
+    location.hash = (host.game ? 'host=game&' : '') + (FULL_VIEW ? 'view=full&' : '') + viewState();
+    location.reload();
+  };
   $('sw-light').onchange = function () { setLight(this.checked); };
   $('rng-light').oninput = function () { setLight($('sw-light').checked); };
   $('rng-water').oninput = function () { setWater(); };
@@ -3311,16 +3369,49 @@
   // a vehicle's team as the replay's player sees it: 'ally' | 'enemy', null not known (the shots panel's rows, the team
   // list's mark of the open shot)
   function sideOf(id) { var r = id == null ? null : fxById[id]; return r ? (r.role === 'enemy' ? 'enemy' : 'ally') : null; }
-  // THE OPEN SHOT'S OTHER VEHICLE in the team lists (29.11, the user: of the two vehicles of the open shot he knows the
-  // one whose shots list it came from; the other was pointed out nowhere). Its tile carries the row's own direction arrow
-  // in the row's colour (rows.css: the shooter's team) - the glyph that row shows, on the vehicle it names; the tile's
-  // gold stays "the camera follows it". {id, key (the row), glyph, side, tip} or null: no shot view open, the other
-  // vehicle not named by the replay or not in the lists.
-  function shotMark() {
-    var row = shotView && shotView.active() ? shotView.row() : null, m = row ? BullbaShotsPanel.other(row) : null;
-    if (!m || !fxById[m.id]) return null;
-    return { id: m.id, key: row.key, glyph: BullbaRows.dirGlyph(m.view), side: sideOf(row.shooter) || 'unknown',
-      tip: m.view === 'outgoing' ? 'Target of the open shot\nThe vehicle the shot in the shot view hit.' : 'Shooter of the open shot\nThe vehicle that fired the shot in the shot view.' };
+  // THE TEAM TILES' MARKS (29.11; 29.11 after 1.41, the user): BullbaShotsPanel.marks over the open shot (both its vehicles'
+  // shots buttons lit inside, the other one with the row's own arrow - 1.41's mark -, the shooter's tile the shot's two
+  // actions) or, with no shot view open, the shots of the moment (BullbaShotsPanel.firing at the replay's time t: a pure
+  // function of it, so the marks stand on pause and come back on a seek). Each mark gets the arrow's colour (its shot's
+  // shooter's team, rows.css .veh-shot[data-side]) and words; only vehicles in the lists. -> {open, by: {id: mark}}
+  function tileMarks() {
+    var open = shotView && shotView.active() ? shotView.row() : null;
+    var m = BullbaShotsPanel.marks(open, open || !battle ? null : BullbaShotsPanel.firing(battle, t)), by = {};
+    Object.keys(m).forEach(function (id) {
+      var k = m[id];
+      if (!fxById[id]) return;
+      k.side = sideOf(k.of.shooter) || 'unknown';
+      k.tip = open ? (k.arrow === 'outgoing' ? 'Target of the open shot\nThe vehicle the shot in the shot view hit.' : 'Shooter of the open shot\nThe vehicle that fired the shot in the shot view.')
+        : k.arrow === 'outgoing' ? 'Fired just now\nThis vehicle\u2019s latest shot, pointed out for ' + BullbaShotsPanel.LIT_MIN + ' s or while the shell flies.\n\u2022 The icons on the tile: play it in the shot view, open it in Bullba Hits'
+        : 'Hit just now\nThe vehicle the shot of the moment hit; its shooter\u2019s tile carries the shot\u2019s icons.';
+      by[id] = k;
+    });
+    return { open: !!open, by: by };
+  }
+  // A SHOT'S ROW PLAYED (the shots panel's row click and the team tile's play icon: one action): the shot view of that row,
+  // else (no shot view possible) the stage-1 jump - 2 s before the shot, the camera on shooter and target
+  function playRow(row, j) {
+    var sv = shotViewer();
+    if (sv) { setFollow(null); sv.open(row); return; }
+    if (!j) { var p = BullbaShotsPanel.places(battle, row); j = { t: Math.max(0, row.t - BullbaShotsPanel.BEFORE), camera: BullbaShotsPanel.frame(p.shooter, p.target) }; }
+    jumpTo(j);
+  }
+  // the link to Bullba Hits for a row (hitsOpener: only for a battle Hits has and a row with a hit), the Hits icon the page
+  // uses for it (29.11 after 1.41: on the shooter's team tile; the icon under the top bar is gone), or null
+  function hitsLink(row, focus) {
+    var open = hitsOpener(row, focus);
+    return open ? BullbaRows.openLink('Bullba Hits', 'Open in Bullba Hits\nOpens this shot in the Bullba Hits window: the target\u2019s armour from the shooter\u2019s point of view.\n' +
+      '\u2022 Shown for a shot with a hit whose shooter the replay names, in a battle Bullba Hits recorded\n\u2022 This window closes once Bullba Hits stands', open, 'button', 'menu-icon.png') : null;
+  }
+  // the two actions of a shot on its shooter's tile: play it (the replay player's icon), open it in Bullba Hits (when Hits
+  // can show it). The focus Hits opens on: the open shot's - the shots panel's vehicle, as its link had it -, else the shooter
+  function shotActions(row, open) {
+    var play = BullbaRows.openLink('Play this shot', 'Play this shot\nOpens this shot in the shot view: from the shooter\u2019s spot, ' + BullbaShotsPanel.BEFORE + ' s before the shot, slowed, stopped at the hit.\n' +
+      '\u2022 The same as a click on its row in the shots list', function () { playRow(row); }, 'button', 'replays-icon.png');
+    var out = [play], hits = hitsLink(row, open ? (panel ? panel.shown() : null) : row.shooter);
+    if (hits) out.push(hits);
+    out.forEach(function (a) { a.setAttribute('data-tip-own', ''); });
+    return out;
   }
   // a team list scrolled just enough to show row `el` - only a list that scrolls (its content taller than its box)
   function showInList(list, el) {
@@ -3338,13 +3429,12 @@
       side: sideOf,
       clock: function (s) { return fmt(s - tBattle); },
       // the shot view takes the camera: no vehicle followed (the shots button follows its vehicle), free after Leave
-      pick: function (row, j) { var sv = shotViewer(); if (sv) { setFollow(null); sv.open(row); } else jumpTo(j); },
+      pick: function (row, j) { playRow(row, j); },
       changed: function () { renderList(false); } });
     return panel;
   }
-  // The link to Bullba Hits (on a shots panel row until 27.11, before the shot view's title until 28.11, now in a row
-  // under the top bar while a shot view is open: shot-view.js jumpLink,
-  // its option `hits`): that shot in Bullba Hits' window - only for a battle Hits has (its index, data/index.js) and a row with
+  // The link to Bullba Hits (on a shots panel row until 27.11, before the shot view's title until 28.11, under the top bar
+  // until 29.11, now on the shot's shooter's team tile: hitsLink, shotActions): that shot in Bullba Hits' window - only for a battle Hits has (its index, data/index.js) and a row with
   // a hit (Hits lists hits, not shots that met nothing). 'at' is the hit on the server's clock: the replay's server start +
   // the replay's time, the gameTime a Hits battle made from this replay stamps (replay_records.game_time); Hits looks the
   // hit up by attacker, target and that time (web/app.js openShot). In the game the mod opens or tells Hits' window
@@ -3409,9 +3499,9 @@
       foliage: shotFoliage, cutaway: shotCutaway, plantStencil: shotPlantStencil, sight: shotSight, contact: shotContact, seen: shotSeen,
       pathObjects: shotPathObjects, pathGhosts: pathGhosts,   // 28.11 (BACKLOG 132): the map objects on the shell's path
       ownLook: shotTargetLook,   // 28.11: Settings > Shot view target
-      jumpRow: $('sv-jump-row'), jumpTile: $('replay-pick'),   // 28.11: the link to Bullba Hits, a row under the top bar
-      // the open shot's link to Bullba Hits (27.11): the shots panel's vehicle is the focus, as the row's link had it
-      hits: function (row) { return hitsOpener(row, panel ? panel.shown() : null); } });
+      // 29.11 after 1.41 (the user): no link to Bullba Hits under the top bar - the open shot's is on its shooter's team
+      // tile (tileMarks, shotActions)
+    });
     return shotView;
   }
   // The battle's cached tracks already contain everything dynamic. Ask only for
@@ -3689,7 +3779,7 @@
   }
   function renderList(force) {
     if (!force && listRows.length) {
-      var mk = shotMark();
+      var mk = tileMarks();
       listRows.forEach(function (row) {
         var r = row.r, hp = rowHp(r), dead = hp != null && hp <= 0;
         var known=PlaybackBattle.lifeAt(r.v,t),configKey=known?known.index:'unknown';
@@ -3701,12 +3791,20 @@
         row.el.className = row.base + (r.visible ? '' : ' out') + (dead ? ' dead' : '') + (follow === r ? ' follow' : '');
         if (!r.visible) { var why = outWhy(r); if (row.why !== why) { row.why = why; row.mark.title = why; } }
         row.bar.style.width = (maxHp(r)>0&&Number.isFinite(hp)?Math.max(0,Math.min(100,100*hp/maxHp(r))):0)+'%';
-        if (row.hb) { var lit = !!panel && panel.shown() === r.v.id; row.hb.classList.toggle('on', lit); row.hb.setAttribute('aria-pressed', String(lit)); }
-        // the open shot's other vehicle (shotMark): marked, and its list scrolled to it once a shot names it
-        var mkKey = mk && mk.id === r.v.id ? mk.key : null;
+        // the tile's marks (tileMarks): the shots button's frame = its panel open, its inner icon = in the shot of the moment
+        var mm = mk.by[r.v.id] || null;
+        if (row.hb) BullbaShotsPanel.light(row.hb, !!panel && panel.shown() === r.v.id, !!(mm && mm.lit));
+        // the arrow; the open shot's other vehicle: its list scrolled to it once a shot names it (not for the passing shots)
+        var mkKey = mm && mm.arrow ? mm.of.key + ':' + mm.arrow : null;
         if (row.shotKey !== mkKey) {
           row.shotKey = mkKey; row.shot.hidden = mkKey == null;
-          if (mkKey != null) { row.shot.textContent = mk.glyph; row.shot.setAttribute('data-side', mk.side); row.shot.title = mk.tip; showInList(row.el.parentNode, row.el); }
+          if (mkKey != null) { row.shot.textContent = BullbaRows.dirGlyph(mm.arrow); row.shot.setAttribute('data-side', mm.side); row.shot.title = mm.tip; if (mk.open) showInList(row.el.parentNode, row.el); }
+        }
+        // the shot's two actions on its shooter's tile (an overlay: nothing in the tile moves when they come)
+        var actKey = mm && mm.row ? (mk.open ? 'o' : 'l') + mm.row.key : null;
+        if (row.actKey !== actKey) {
+          row.actKey = actKey; row.acts.replaceChildren(); row.acts.hidden = actKey == null;
+          if (actKey != null) shotActions(mm.row, mk.open).forEach(function (a) { row.acts.appendChild(a); });
         }
       });
       return;
@@ -3729,12 +3827,14 @@
       // Z15 (23.11): the greyed row's mark - its words say why (outWhy); a click on it shows them, not the row's follow
       var mark = document.createElement('span'); mark.className = 'veh-out'; mark.setAttribute('data-tip-own', '');
       var hb =BullbaShotsPanel.button(function () { shotsPanel().toggle(r.v.id, box, side); followFromList(r); });
-      // 29.11: the open shot's other vehicle - the row's direction arrow (shotMark; hidden while no shot names it)
+      // 29.11: the direction arrow of the open shot or of the shot of the moment (tileMarks; hidden while none names it)
       var shotMk = document.createElement('span'); shotMk.className = 'veh-shot outcome-dir'; shotMk.hidden = true; shotMk.setAttribute('aria-hidden', 'true');
-      tile.appendChild(bar); tile.appendChild(made.nm); tile.appendChild(shotMk); tile.appendChild(mark); el.appendChild(tile); el.appendChild(hb);
+      // 29.11 after 1.41: the shot's two actions on its shooter's tile (shotActions), out of the tile's flow
+      var acts = document.createElement('span'); acts.className = 'veh-acts'; acts.hidden = true;
+      tile.appendChild(bar); tile.appendChild(made.nm); tile.appendChild(shotMk); tile.appendChild(mark); tile.appendChild(acts); el.appendChild(tile); el.appendChild(hb);
       // 29.11: the same with a shot view open - the follow takes the camera from it (setFollow), the view stays
       tile.onclick = function () { followFromList(follow === r ? null : r); };
-      box.appendChild(el); listRows.push({ r: r, el: el, tile: tile, mark: mark, bar: bar, base: base, hb: hb, shot: shotMk, shotKey: null, config: known ? known.index : 'unknown' });
+      box.appendChild(el); listRows.push({ r: r, el: el, tile: tile, mark: mark, bar: bar, base: base, hb: hb, shot: shotMk, shotKey: null, acts: acts, actKey: null, config: known ? known.index : 'unknown' });
     });
     if (listRows.length) renderList(false);  // round 9: a map alone has no vehicles
   }
@@ -4170,12 +4270,13 @@
     return MapBuildPage.obtain({ arena: arena, gameplay: gameplay, minimapFit: !!MapBuild.MINIMAP_RENDERED[arena], rawRoot: BASE + 'mapraw/', builderBase: PAGE_BASE + 'playback/',
       client: FILE && FILE.record && FILE.record.client || null, ask: host.canSend() ? askMap : null,
       maxTexture: renderer.capabilities.maxTextureSize,   // 23.11: the objects' atlas fits this renderer (mapbuild9.js fitAtlas)
+      extent: settingStore.peek($('sel-extent')) === 'chunks' ? 'chunks' : null,   // 29.11 (BACKLOG 148): Settings > outside's extent
       progress: function (text) { $('msg').textContent = text; } }).then(function (r) {
       var A = r.arena, M = r.map;
       var t = Object.assign({}, A.terrain, { groundGlobal: { x0: A.glob.x0, z0: A.glob.z0, px: A.glob.px, w: A.glob.w, h: A.glob.h, bc1: A.glob.bc1 }, groundDefault: 'groundGlobal' });
       store['map:' + MAP] = { key: MAP, title: b.meta.mapTitle || arena.replace(/^\d+_/, '').replace(/_/g, ' '), arena: A.arenaBox, box: A.box, gameplay: gameplay,
         visibilityBit: M.visibilityBit, terrain: t, objects: M.objects, visual: M.visual, atlas: M.atlas, visualStats: M.visualStats, trees: M.trees,
-        water: A.water, mode: M.mode, sun: A.sun, lookup: M.lookup,
+        water: A.water, mode: M.mode, sun: A.sun, lookup: M.lookup, sky: A.sky || null, extent: A.extent || 'border',
         haze: HAZE_ENV[{ '05_prohorovka': 'prohorovka', '07_lakeville': 'lakeville' }[arena]] };  // the two maps the trial read fog values of
       store['ground5:' + MAP] = { key: MAP, glob: Object.assign({}, A.glob, { fit: M.globFit || null }), jsOnly: true };
       if (M.light) store['light5c:' + MAP] = Object.assign({ key: MAP }, M.light);
@@ -4923,16 +5024,17 @@
       v = Object.assign({}, v); v['rng-foliage'] = String(Number((1 - Math.max(0, Math.min(1, +v['rng-foliage']))).toFixed(2)));
     }
     // 29.11 (the user on 1.40), any version: the controls taken off the page - the layer switches (a layer is always drawn),
-    // the marker opacity (the markers are drawn whole) and the destruction list's switch - are dropped from what was stored, so no stored value of theirs
+    // the marker opacity (the markers are drawn whole) and the destruction list's switch - and (29.11, the user on 1.41) the
+    // client delay switch (the delay is always on; a stored "off" must not turn it off) are dropped from what was stored, so no stored value of theirs
     // is ever read (the store restores only the page's controls anyway; this makes it hold for any later control too)
-    if (v) { v = Object.assign({}, v); Object.keys(v).forEach(function (k) { if (/^ly-/.test(k) || k === 'rng-marker-a' || k === 'sw-destr') delete v[k]; }); }
+    if (v) { v = Object.assign({}, v); Object.keys(v).forEach(function (k) { if (/^ly-/.test(k) || k === 'rng-marker-a' || k === 'sw-destr' || k === 'sw-delay') delete v[k]; }); }
     return v;
   }
   // end settingsRead
   var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 7,
     read: settingsRead,
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
-    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-sky, #rng-foliage, #rng-tint, #sw-flash, #speed-value, #sv-aim-circle')),
+    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sel-sky, #rng-foliage, #rng-tint, #sw-flash, #speed-value, #sv-aim-circle')),
     own: settingOwn });
   // Z12: the panel opacity holds from the first paint, the battle list page with no battle too (restore comes after the map)
   (function () { var pa = $('rng-panel-a'); pa.value = settingStore.peek(pa); pa.oninput(); })();
@@ -5030,7 +5132,8 @@
     setVehicleColor();  // round 14: before the tint and the halo (the halo takes the model's colour)
     setTeamTint(null);  // round 13: the slider's value (its default or the remembered one)
     setHalo(true, null);
-    setHaze(true); setSky($('sw-sky').defaultChecked);  // 22.11: the HTML's default (off); the remembered value comes with restore
+    // 29.11: the HTML's default choice (game); the remembered value comes with restore
+    setHaze(true); setSky(([].filter.call($('sel-sky').options, function (o) { return o.defaultSelected; })[0] || {}).value);
     resize(); renderList(true);
     var startKind = startView(own);
     var tBuilt = performance.now();

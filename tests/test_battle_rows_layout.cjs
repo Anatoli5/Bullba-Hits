@@ -129,5 +129,37 @@ ok(mapLong >= 120, 'and with the longest name at the cap: still >= 120 px (compu
 // the user's case, the same arithmetic over 1.33-1.39's CSS (cap 430 px, the day and time on one line ~70 px, the tile 168 px)
 const before = 430 - (3.4 * 15 + 168 + 70 + star + 4 * gap + rowPad + listPad + scrollbar);
 ok(before < 20, '(1.33-1.39: the map column got about nothing at the 430 px cap - the first letter, beyond the head tile\'s width)', Math.round(before));
+// ---- D-133 (29.11, the user on 1.41: a horizontal scrollbar in the opened list): the rows must really fit the list ------
+// Each page's box model as its CSS gives it: Hits' style.css makes every box border-box, playback.html does not (content-box
+// unless a rule says otherwise). The list is capped by max-width (applied to its content box when content-box); a row is
+// width:100% of what the list's content box leaves beside a classic vertical scrollbar; a content-box row adds its padding
+// and border OUTSIDE that 100%. Nothing may stand past the list's content box: the row's border box, and the row's minimum
+// (every column but the map at its widest the rules allow, gaps, padding, border) - the map column alone gives way.
+const universal = (css) => /(?:^|[}\s])\*\s*\{[^}]*box-sizing:\s*border-box/.test(css);
+function boxOf(pageCss, selector) {
+  const own = rule(VIEWER, selector) || {};
+  return own['box-sizing'] || (universal(pageCss) ? 'border-box' : 'content-box');
+}
+const rowBorder = 1 + 1, rowStripe = 3 + 1, rowPadX = 2 * (pad[1] || pad[0]);
+const NAME_CAP = Number(tileCap[1]) + 40;                                          // the vehicle column at the longest name
+const FORMAT_WIDEST = 7 * 12 * 0.6;                                                // "100x100" at 12 px (estimate, 0.6 em a character)
+const WHEN_MIN = 5 * 12 * 0.6;                                                     // min-width 5ch at 12 px (estimate)
+const pages = [
+  { name: 'Hits', css: STYLE, fixed: NAME_CAP + WHEN_MIN + 2 * gap, border: rowBorder },
+  { name: 'Replays', css: PLAYBACK, fixed: FORMAT_WIDEST + NAME_CAP + WHEN_MIN + star + 4 * gap, border: rowStripe }];
+const SCROLLBAR = 17, CAP = Number(listCap[1]);
+pages.forEach((p) => {
+  const listBox = boxOf(p.css, '.battle-list'), rowBox = boxOf(p.css, '.battle-option');
+  const content = listBox === 'border-box' ? CAP - listPad : CAP;                 // the list's content box at the cap
+  const avail = content - SCROLLBAR;                                               // beside the vertical scrollbar
+  const rowOuter = avail + (rowBox === 'border-box' ? 0 : rowPadX + p.border);     // width:100% plus what content-box adds
+  ok(rowOuter <= avail, p.name + ': a row (width 100%) stands inside the list - its padding and border inside the 100% (box ' + rowBox + ')', rowOuter - avail);
+  const rowMin = p.fixed + rowPadX + p.border;                                     // the map column at 0
+  ok(rowMin <= avail, p.name + ': the row\'s minimum (longest name, widest format, gaps, padding) fits the list at the cap (computed)', Math.round(rowMin) + ' of ' + Math.round(avail));
+  p.floor = Math.ceil(rowMin + SCROLLBAR + listPad + 40);                          // the window from which the 100vw - 40px cap still holds it
+});
+ok(boxOf(STYLE, '.battle-list') === boxOf(PLAYBACK, '.battle-list') && boxOf(STYLE, '.battle-option') === boxOf(PLAYBACK, '.battle-option'),
+  'the cap and the rows mean the same box on both pages (one owner: viewer.css)');
 console.log('battle rows layout: ' + passed + ' passed (Replays map column at the cap ' + Math.round(mapCol) + ' px with a 128 px longest name, ' + Math.round(mapLong) +
-  ' px at the name cap; Hits ' + Math.round(hitsCol) + ' px; 1.33-1.39 ' + Math.round(before) + ' px; computed)');
+  ' px at the name cap; Hits ' + Math.round(hitsCol) + ' px; 1.33-1.39 ' + Math.round(before) + ' px; rows fit from a window of ' +
+  pages.map((p) => p.name + ' ' + p.floor + ' px').join(', ') + '; computed)');

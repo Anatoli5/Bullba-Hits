@@ -34,17 +34,19 @@
 /* 28.11 (one layer over the scene, playback.html --panel-s): the box has no background - its head (title, close, filters)
    wears the panels' --panel, its rows the tiles' --tile, the list area behind the rows nothing, as the team lists */
 .sp-head{display:flex;align-items:center;gap:6px;padding:5px 6px 5px 9px;margin-right:var(--sp-gutter,0px);border:1px solid #293544;background:var(--panel);border-radius:6px 6px 0 0}
-.sp-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.5px;color:var(--muted)}
+/* 29.11 (the user on 1.41: the panel as wide as its rows): the title takes the head's room but asks for none (width 0: no
+   share of the box's max-content), so a long name with its nickname ellipsizes at the rows' width; its tooltip has both */
+.sp-title{flex:1;width:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.5px;color:var(--muted)}
 .sp-close{flex:0 0 auto;min-height:0;padding:1px 6px;background:transparent;border:1px solid #35475a;border-radius:4px;color:var(--muted)}
 /* U1 (20.11): Bullba Hits' direction filter (style.css .filters, both its rules: a row of framed buttons, the pressed one
-   filled) at the panel's type scale, and the rows' count beside it */
+   filled) at the panel's type scale; 29.11 (the user on 1.41) without the rows' count beside it - it made the panel wider
+   than its rows (tests/test_shots_panel_width.cjs) */
 .sp-tools{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 9px;margin-right:var(--sp-gutter,0px);border:1px solid #293544;border-top:0;background:var(--panel);border-radius:0 0 6px 6px}
 .shots-panel .filters{display:flex;border:0;gap:4px;overflow:visible;flex:0 0 auto}
 .shots-panel .filters button{flex:1;min-width:30px;min-height:0;padding:1px 8px;background:transparent;border:1px solid #35475a;border-radius:4px;
   white-space:nowrap;font:inherit;font-size:12px;line-height:16px;color:inherit;cursor:pointer}
 .shots-panel .filters button:hover{background:#263749}
 .shots-panel .filters button[aria-pressed=true]{background:#354251;color:#fff;border-color:#8094a7}
-.sp-count{flex:1;min-width:0;text-align:right;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sp-list{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:6px 0 0}
 /* the rows: Hits' tile colour at the one strength (Hits' own page keeps rows.css .hit opaque); pressed and hover as before */
 .shots-panel .hit:not([aria-pressed=true]){background-color:var(--tile)}
@@ -67,4 +69,8 @@
 /* Hits' pressable tile (style.css .swap-roles, .filter-pill): a frame always, gold and filled while pressed - here while
    this vehicle's panel is open; its own control beside the vehicle's tile (N10, 19.11) */
 .sp-btn:hover{background:#263749}
-.sp-btn.on,.sp-btn[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:#302d25}
+/* 29.11 (the user on 1.41: he saw the tile change but not what): the button's two meanings apart - its FRAME gold and filled
+   while this vehicle's panel is open (.on / aria-pressed), its INNER ICON gold while this vehicle takes part in the shot of
+   the moment (.shot: the open shot's two vehicles, a shooter that fired just now; shots-panel.js light) */
+.sp-btn.on,.sp-btn[aria-pressed=true]{border-color:var(--gold);background:#302d25}
+.sp-btn.shot{color:var(--gold)}

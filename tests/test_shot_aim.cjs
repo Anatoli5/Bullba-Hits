@@ -28,8 +28,8 @@ function cut(name) {
 }
 // three.js for the page's own functions (poseInto with real Object3D matrices)
 const T = (() => { const sb = { window: {}, self: {} }; sb.globalThis = sb; vm.createContext(sb); vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'web', 'vendor', 'three.min.js'), 'utf8'), sb); return sb.THREE || sb.window.THREE || sb.self.THREE; })();
-function page(delayOn) {
-  const box = { PlaybackBattle: PB, T, delayOn, aimRaw: false, aimOut: [0, 0], tmpEuler: new T.Euler(0, 0, 0, 'YXZ'), Math, Number, Infinity, Float64Array };
+function page() {
+  const box = { PlaybackBattle: PB, T, aimRaw: false, aimOut: [0, 0], tmpEuler: new T.Euler(0, 0, 0, 'YXZ'), Math, Number, Infinity, Float64Array };
   vm.runInNewContext(['search', 'angLerp', 'delayOf', 'angleLead', 'poseInto', 'gunPitchRange'].map(cut).join('\n'), box);
   return box;
 }
@@ -47,19 +47,19 @@ function poseOf(R) { return { p: [R.g.position.x, R.g.position.y, R.g.position.z
 // ---- part 1
 ok('one owner of the draw delays: battle.js DELAY {position 0.21, angles 0.11}; the page reads it, nothing else holds one', () => {
   assert.deepStrictEqual(PB.DELAY, { position: 0.21, angles: 0.11 });
-  const box = page(true), boxOff = page(false);
+  const box = page();
   assert.strictEqual(box.delayOf({ v: { own: true } }), 0.21, 'own');
   assert.strictEqual(box.delayOf({ v: { own: false } }), 0.21, 'others');
   assert.ok(Math.abs(box.angleLead() - 0.10) < 1e-12, 'angles 0.10 s ahead of the position');
-  assert.strictEqual(boxOff.delayOf({ v: {} }), 0, 'the switch off: no delay');
-  assert.strictEqual(boxOff.angleLead(), 0, 'the switch off: angles with the position');
   const web = ['battle.js', 'playback.js', 'shot-view.js'].map((f) => fs.readFileSync(path.join(WEB, f), 'utf8')).join('\n');
   assert.ok(!/DELAY_OWN|DELAY_OTHER|delayOwn|delayOther/.test(web), 'an old per-side delay is still read somewhere');
-  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8'), tip = (html.match(/<label title="([^"]*)"><input type="checkbox" id="sw-delay"/) || [])[1] || '';
-  assert.ok(/0\.21 s/.test(tip) && /0\.11 s/.test(tip) && !/0\.15 s/.test(tip), 'the switch\'s tooltip gives the new figures: ' + tip);
+  // 29.11 (the user on 1.41: a technical setting, tuned so the picture agrees): no client delay switch - always on
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  assert.ok(!/sw-delay|Client delay/.test(html), 'no client delay control or tooltip on the page');
+  assert.ok(!/delayOn|\$\('sw-delay'\)/.test(SRC), 'no switch state or handler left in playback.js');
 });
 ok('poseInto: the position at t, the turret and gun 0.10 s later on the packets (the server\'s moments)', () => {
-  const box = page(true), md = { turretAt: [0, 1, 0], gunAt: [0, 0.5, 1], gunLength: 5, pitch: [-0.2, 0.1] };
+  const box = page(), md = { turretAt: [0, 1, 0], gunAt: [0, 0.5, 1], gunLength: 5, pitch: [-0.2, 0.1] };
   // a vehicle at rest whose turret turns 1 rad/s: yaw(t) = t
   const pos = [], gun = [];
   for (let i = 0; i <= 40; i++) { pos.push(i * 0.1, 0, 0, 0, 0, 0, 0); gun.push(i * 0.1, i * 0.1, 0.5); }
@@ -130,7 +130,7 @@ ok('two shells of one gun at one tick (an autocannon on the move): each its own 
   // a shooter driving +x at 18 m/s (Fjords 24.11, Tesak, 4:08: 1.8 m apart); its packets every 0.1 s
   const pos = [], gun = [];
   for (let i = 0; i <= 60; i++) { pos.push(i * 0.1, i * 1.8, 0, 0, Math.PI / 2, 0, 0); gun.push(i * 0.1, 0, 0.5); }
-  const track = { pos: new Float64Array(pos), np: 61, gun: new Float64Array(gun), ng: 61 }, box = page(true), md = MD, R = rig(md);
+  const track = { pos: new Float64Array(pos), np: 61, gun: new Float64Array(gun), ng: 61 }, box = page(), md = MD, R = rig(md);
   const r = { v: { own: false, sight: [[0, 10]] }, md, track };
   // the recorded starts: the barrel's start at the tick and 0.05 s later, both stamped at 3.0 s; shotIDs in firing order
   function startAt(clock) { box.aimRaw = true; box.poseInto(r, clock - box.delayOf(r), R.g, R.t, R.k); box.aimRaw = false; R.g.updateMatrixWorld(true); return new T.Vector3().applyMatrix4(R.k.matrixWorld); }
@@ -179,7 +179,7 @@ ok('aimBlend: two shots 0.1 s apart (an autoloader) blend from one recorded dire
   const B = PB.aimTable([[10, 0.03, 0.01], [10, 0.01, 0.01]]); PB.aimBlend(B, 10, o); assert.ok(o.every(Number.isFinite));
 });
 ok('the page poses the shooter with the correction at every clock (pure in time: back and forth the same)', () => {
-  const box = page(true), md = MD, R = rig(md);
+  const box = page(), md = MD, R = rig(md);
   const pos = [], gun = [];
   for (let i = 0; i <= 40; i++) { pos.push(i * 0.1, 0, 0, 0, 0, 0, 0); gun.push(i * 0.1, 0.5, 0.5); }
   const r = { v: { own: false }, md, track: { pos: new Float64Array(pos), np: 41, gun: new Float64Array(gun), ng: 41 }, aim: PB.aimTable([[2, 0.04, -0.01, 0, 0.2, 0, 0]]) };
@@ -191,7 +191,7 @@ ok('the page poses the shooter with the correction at every clock (pure in time:
   box.aimRaw = true; assert.ok(Math.abs(at(2)[0] - 0.5) < 1e-9, 'aimRaw: the packets only (computeMuzzles\' first pass)');
 });
 ok('the pitch range is the gun\'s absolute limits (Ares 90 C: table -0.7854, absolute -0.8085 fitted 12.11), the tables only without them', () => {
-  const box = page(true);
+  const box = page();
   // Ares 90 C: the extremes of its per-yaw table (the mod's vehicle file) against the absolute limits the packets are packed over
   const ares = { gunPitchLimits: { samples: [[-3.14, -0.7854, 0.1745], [0, -0.30, 0.10], [3.14, -0.7854, 0.1745]], absolute: [-0.8085, 0.1573] } };
   assert.deepStrictEqual(Array.from(box.gunPitchRange(ares)), [-0.8085, 0.1573]);
@@ -212,7 +212,7 @@ function data(file) { let out; vm.runInNewContext(fs.readFileSync(file, 'utf8'),
   const ID = 539166654, v = b.vehicles.find((q) => q.id === ID), md = JSON.parse(fs.readFileSync(GEO, 'utf8'));
   const x = b.shots.find((q) => Math.abs(q[0] - start - 64) < 0.05 && q[1] === ID), life = PB.lifeAt(v, x[0]);
   const r = { v, md, track: PB.trackOf({ pos: v.pos, np: v.np, gun: v.gun, ng: v.ng, hp: v.hp, nh: v.nh }, life) };
-  const box = page(true), R = rig(md);
+  const box = page(), R = rig(md);
   // computeMuzzles' two passes: the packets' pose at the shot -> the offset of every non-ricochet shot of this vehicle
   box.aimRaw = true;
   const rows = b.shots.filter((q) => q[1] === ID && !q[2] && !PB.aimWhy(r.track, v.sight, q[0], q[0] - box.delayOf(r))).map((q) => { box.poseInto(r, q[0] - box.delayOf(r), R.g, R.t, R.k); const a = PB.aimAt(poseOf(R), md, q); return [q[0], a.dyaw, a.dpitch, a.half].concat(a.shift); });

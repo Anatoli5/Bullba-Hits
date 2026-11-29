@@ -13,7 +13,8 @@
 (function (G) {
   'use strict';
   var MB = G.MapBuild, f = Math.fround, C = MB.counts;
-  MB.VERSION = 'r9.7';   // r9.7 (28.11, after 1.38): a structure's materials by module id and its carried modules (lookup.carry)   // r9.6 (28.11): plant kinds drawn with their render states' textures, no collision meshes (KIND_V 2)   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
+  MB.VERSION = 'r9.8';   // r9.8 (29.11, BACKLOG 148): the arena's sky (arena.sky, the game's panorama) and extent; maps of extent 'chunks'
+  //   // r9.7 (28.11, after 1.38): a structure's materials by module id and its carried modules (lookup.carry)   // r9.6 (28.11): plant kinds drawn with their render states' textures, no collision meshes (KIND_V 2)   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
   var RESV = 'p3';   // version of the per-resource products (p2: a LOD's numeric material properties and uv2; p3 (23.11): textures from 512 px down)
   MB.RESV = RESV;   // the page names it with its digest of the products it holds (mapbuild-page.js heldDigest)
   // the plant kind product's own version, in its key ('kind|<path>|<crc>|<KIND_V>|<RESV>'; the mod's map_raw.py asks for

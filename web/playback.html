@@ -77,6 +77,10 @@
   /* 28.11 (D-128): the foliage read-out is always d.dd in tabular figures - no reserve (.val) in the line the battle tile
      shares; 1.39's 3.5 em cost the tile ~18 px */
   #topline .val { min-width:0; }
+  /* 29.11 (BACKLOG 148): the sky choice kept narrow (the battle tile shares the line, D-128); dashed while "game" is
+     chosen on a map that has no panorama (the drawn sky is shown) */
+  #sel-sky { padding:1px 2px; }
+  #sel-sky.sky-fallback { border-style:dashed; }
   #topline button[hidden] { display:none; }
   /* R9 (20.11, the user on 1.14): the line in three groups by meaning, a thin divider between them - the battle (the battle
      choice: the battle named once, by the choice; 22.11: no Hits button - the shot rows link to Hits), the view (Settings, the sky switch a little apart to its right),
@@ -135,6 +139,13 @@
   .tlist.enemy .veh .nm .vt-player { padding-left:0; padding-right:39px; text-align:right; }
   /* Z15 (23.11): a row with no position at this moment - greyed, with a small grey triangle whose words say why */
   .veh-shot { position:relative; flex:0 0 auto; align-self:center; text-shadow:0 1px 1px #000; }   /* 29.11: the open shot's other vehicle (playback.js shotMark; colour rows.css) */
+  /* 29.11 after 1.41 (the user): the shot's two actions on its shooter's tile (playback.js shotActions: play it, open it in
+     Bullba Hits) - an overlay at the tile's inner edge over the player line, the arrow's room kept beside it, so nothing
+     in the tile moves when they come; on the tile's colour, the icons' dark squares blend into it (rows.css .mod-link) */
+  .veh-acts { position:absolute; right:16px; bottom:1px; z-index:1; display:flex; gap:3px; padding:0 2px; border-radius:3px; background:#172330; }
+  .veh-acts[hidden] { display:none; }
+  .tlist.enemy .veh-acts { right:auto; left:16px; }
+  .veh-acts .sp-open-icon.mod-icon { width:16px; height:16px; }
   .veh-out { position:relative; flex:0 0 auto; align-self:flex-end; width:0; height:0; margin:0 0 3px; border-left:4px solid transparent; border-right:4px solid transparent; border-bottom:7px solid #8a949e; cursor:help; }
   .veh-out::after { content:""; position:absolute; left:-8px; top:-10px; width:16px; height:16px; }
   .veh:not(.out) .veh-out { display:none; }
@@ -207,7 +218,8 @@
     <span class="tl-sep" aria-hidden="true"></span>
     <span class="tl-group tl-view">
     <button id="settings-btn" title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, replays, panels: cost readout, panel opacity, style.">Settings &#9662;</button>
-    <label title="Sky&#10;Draws the sky: light overhead, a dull grey haze at the horizon, grey below it.&#10;• on: the scenery beyond the playable border fades into that haze instead of ending in a cut&#10;• off (default): black all round - the map hangs in the dark and fades into black"><input type="checkbox" id="sw-sky"> sky</label>
+    <!-- 29.11 (BACKLOG 148): the sky switch became a choice, the same place; game (default) = the map's own panorama -->
+    <label title="Sky&#10;Chooses what is drawn round the map: the game's sky, a drawn sky or none.&#10;• game (default): the map's own sky picture from the game's standard graphics, its far surroundings painted in; a map without one shows the drawn sky&#10;• drawn: light overhead, a dull grey haze at the horizon, grey below it&#10;• off: black all round - the map hangs in the dark&#10;• with a sky the scenery beyond the drawn ground fades into its horizon colour">sky <select id="sel-sky"><option value="off">off</option><option value="drawn">drawn</option><option value="game" selected>game</option></select></label>
     <!-- 27.11 (the user): the foliage slider moved here from the settings, the same control (id, stored value, handler) -->
     <label title="Foliage&#10;Sets how much of the tree crowns and the bushes is drawn, to see vehicles inside them.&#10;• 1 (default): drawn whole; 0.75: a quarter of their pixels left out; 0: not drawn (far trees, flat pictures, go whole)&#10;• trunks and shadows stay as they are&#10;• the shot view draws at most 0.5 while it is open; the slider shows the value in force, and moving it there sets it">Foliage <input type="range" id="rng-foliage" min="0" max="1" step="0.05" value="1" style="width:56px"></label> <span id="foliage-v" class="dim val">1.00</span>
     <!-- 28.11 after 1.39 (the user): team tint moved here from Settings > vehicle, the same control (id, stored value, handler) -->
@@ -215,13 +227,11 @@
     </span>
     <span class="tl-sep" aria-hidden="true"></span>
     <span class="tl-group tl-window">
-    <button type="button" id="help-replays" class="help-dot" data-help-for="help-replays replay-pick keep-replay settings-btn sw-sky rng-foliage rng-tint fullscreen close-view" aria-label="Help" title="Help mode&#10;Explains anything on this page: click a button, switch, row or panel to read what it does - nothing acts while help is on.&#10;• Start: click this ?; its list sums up the top line&#10;• Leave: Esc, this ? again, or a click on an empty place&#10;• Without help mode: rest the pointer on a control for 2 s for a short hint; a click on a figure or a label shows its words">?</button>
+    <button type="button" id="help-replays" class="help-dot" data-help-for="help-replays replay-pick keep-replay settings-btn sel-sky rng-foliage rng-tint fullscreen close-view" aria-label="Help" title="Help mode&#10;Explains anything on this page: click a button, switch, row or panel to read what it does - nothing acts while help is on.&#10;• Start: click this ?; its list sums up the top line&#10;• Leave: Esc, this ? again, or a click on an empty place&#10;• Without help mode: rest the pointer on a control for 2 s for a short hint; a click on a figure or a label shows its words">?</button>
     <button id="fullscreen" type="button" aria-pressed="false" title="Full screen"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
     <button id="close-view" type="button" hidden title="Close&#10;Closes Bullba Replays (the full-screen view has no window frame and no close button of its own).">&#10005;</button>
     </span>
   </div>
-  <!-- 28.11 (the owner): the open shot's link to Bullba Hits, a row of its own under this bar (shot-view.js jumpLink; rows.css #sv-jump-row) -->
-  <div id="sv-jump-row" hidden></div>
   <div id="settings" hidden>
   <div><b id="mapname">-</b> <span class="dim" id="gpu"></span></div>
   <div style="margin-top:4px">
@@ -231,20 +241,19 @@
     <select id="sel-shadowd" title="Sharp shadow detail&#10;The size of sharp's near shadow map; the cost readout shows the memory it takes.&#10;• 4096: as fine close up as the old one-map sharp&#10;• 2048 (default), 1024: coarser, less memory&#10;• soft is not affected"><option value="4096">4096</option><option value="2048" selected>2048</option><option value="1024">1024</option></select>
     <label title="Grain&#10;Adds a fine neutral grain to the ground, the same in every ground mode.&#10;• the slider sets how strong it is; 0.72 is the «texture kinds» grain&#10;• off: the ground as its mode colours it"><input type="checkbox" id="sw-grain" checked> grain</label>
     <input type="range" id="rng-grain" min="0" max="1.5" step="0.01" value="1.5" style="width:70px;vertical-align:middle" title="Grain strength&#10;How strong the ground grain is (0 to 1.5)."> <span id="grain-v" class="dim val">0.72</span>
-    <label title="Client delay&#10;Draws every vehicle at the server's moment of its packets: the hull 0.21 s, the turret and gun 0.11 s behind them."><input type="checkbox" id="sw-delay" checked> client delay</label>
   </div>
   <div style="margin-top:2px">
     <label title="Relief&#10;How strongly slopes facing the sun and hollows show on the ground.&#10;• sun only: the sun's light alone&#10;• game-like: plus a light hollow / ridge shade (as before)&#10;• strong: slopes toward the sun brighter, slopes away and hollows darker">relief <select id="sel-relief"><option value="off">sun only</option><option value="game" selected>game-like</option><option value="strong">strong</option></select></label>
     <label title="Light&#10;Darkens hollows and the ground around plants and objects, lightens ridges, and strengthens slopes toward the sun, so the relief reads as on the minimap.&#10;• baked ahead from the map's own heights and placements: one texture read, no other cost while drawing&#10;• the first slider sets the colour's strength (0 to 2); shade and gradient have their own sliders&#10;• while it is on, the relief switch is off (no double shade); off: the relief switch as before"><input type="checkbox" id="sw-light" checked> light</label>
     <input type="range" id="rng-light" min="0" max="2" step="0.01" value="0.31" style="width:70px;vertical-align:middle" title="Light strength&#10;How strong the baked light is (0 to 2)."> <span id="light-v" class="dim val">0.31</span>
-    <label title="Water&#10;How solid the water surface is drawn: 0 lets the ground under it show whole.&#10;• 0.78 (default): the look before this setting&#10;• 1: solid&#10;• the ground under the water is the map&#39;s own terrain, as the game client keeps it">water <input type="range" id="rng-water" min="0" max="1" step="0.01" value="0.78" style="width:60px;vertical-align:middle"></label> <span id="water-v" class="dim val">0.78</span>
+    <label title="Water&#10;How solid the water surface is drawn: 0 lets the ground under it show whole.&#10;• 0.50 (default): half see-through&#10;• 1: solid&#10;• the ground under the water is the map&#39;s own terrain, as the game client keeps it">water <input type="range" id="rng-water" min="0" max="1" step="0.01" value="0.50" style="width:60px;vertical-align:middle"></label> <span id="water-v" class="dim val">0.50</span>
     <span id="vehicle-look" style="display:inline-block;max-width:100%;box-sizing:border-box;border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:1px 5px"><label title="Vehicle colour&#10;The paint all vehicles are drawn in; the parts keep their own shades and seams.&#10;• steel grey: neutral, mid-dark, the same for every vehicle&#10;• by nation (default): each vehicle in its nation's own base paint, as the game keeps it&#10;• the team is told by the marker over the vehicle and its row in the lists; team tint mixes in its colour">vehicle <select id="sel-vcolor"><option value="steel">steel grey</option><option value="nation" selected>by nation</option></select></label>
     <label title="Vehicle brightness&#10;How light the vehicle colour is drawn (0.5 to 1.5).&#10;• 1: the colour as chosen&#10;• 1.5 (default): the lightest&#10;• the map's sun and shadows light it as before">brightness <input type="range" id="rng-vbright" min="0.5" max="1.5" step="0.05" value="1.5" style="width:60px;vertical-align:middle"></label> <span id="vbright-v" class="dim val">1.50</span>
    </span>
     <span style="display:inline-block;max-width:100%;box-sizing:border-box;border:1px solid rgba(255,255,255,.18);border-radius:4px;padding:1px 5px"><label title="Halo&#10;Shades the ground at each vehicle's base and tints it with the vehicle's colour, as sky and sunlight around a real vehicle do.&#10;• an oval along the hull: darker right at the hull, fading within about 1.5 m&#10;• the colour glow reaches about 3.5 m, strong on the side facing the sun, faint on the far side; a destroyed vehicle only shades&#10;• the first slider sets the colour's strength (0 to 2); shade and gradient have their own sliders"><input type="checkbox" id="sw-halo" checked> halo</label>
     <input type="range" id="rng-halo-all" min="0" max="2" step="0.01" value="1.5" style="width:70px;vertical-align:middle" title="Halo strength&#10;The overall strength of the whole halo: scales its colour, shade and gradient together (0 to 2).&#10;• balance it against the light slider; the sliders to the right set the mix inside the halo"> <span id="halo-all-v" class="dim val">1.50</span> <label title="Halo colour&#10;How strong the vehicle's colour on the ground is (0 to 2).">colour <input type="range" id="rng-halo" min="0" max="2" step="0.01" value="1" style="width:60px;vertical-align:middle"></label> <span id="halo-v" class="dim val">1.00</span> <label title="Halo shade&#10;How dark the ground gets right at the hull.&#10;• 0: no shade, 1: as before">shade <input type="range" id="rng-halo-shade" min="0" max="2" step="0.05" value="1.5" style="width:60px;vertical-align:middle"></label> <span id="halo-shade-v" class="dim val">1.50</span> <label title="Halo shade reach&#10;How far from the hull the shade spreads, in metres.&#10;• small: a tight shade hugging the hull and tracks&#10;• large: a wide soft patch">reach <input type="range" id="rng-halo-reach" min="0.1" max="2.5" step="0.05" value="1.5" style="width:60px;vertical-align:middle"></label> <span id="halo-reach-v" class="dim val">1.50</span> <label title="Halo gradient&#10;How much the halo differs in brightness between the sunlit and the far side.&#10;• 0: the same brightness all round&#10;• higher: lighter toward the sun, darker on the far side">gradient <input type="range" id="rng-halo-grad" min="0" max="2" step="0.05" value="0" style="width:60px;vertical-align:middle"></label> <span id="halo-grad-v" class="dim val">0.00</span></span>
     <label title="Haze&#10;Lets far ground and objects fade into the horizon haze, with the map's own fog values.&#10;• light at playing distances and from above, thicker over a kilometre&#10;• with the sky off they fade into black&#10;• off: the map stays clear"><input type="checkbox" id="sw-haze" checked> haze</label>
-    <label title="Outside the border&#10;Scenery beyond the playable box (vehicles cannot go there).">outside <select id="sel-outside"><option value="1">dimmed</option><option value="0">as is</option><option value="2">hidden</option></select></label>
+    <label title="Outside the border&#10;Scenery beyond the playable box (vehicles cannot go there).">outside <select id="sel-outside"><option value="1">dimmed</option><option value="0">as is</option><option value="2">hidden</option></select> <select id="sel-extent" title="How far beyond the border&#10;Sets how far the ground, objects and trees are drawn past the playable border; past it they fade into the sky's horizon colour.&#10;• 60 m (default): as before&#10;• map's end: to the end of the map's own terrain (200 m on most maps) - more objects and trees to draw; the cost readout shows the difference&#10;• a change opens the map again (built once the first time)"><option value="border" selected>60 m</option><option value="chunks">map's end</option></select></label>
     <label title="Crowns&#10;• game LOD everywhere (default): the plant's lowest 3D level of detail from its .srt at any distance&#10;• game LOD, flat far: the same within 160 m, beyond it a flat picture of the same plant (lighter)&#10;• simple: a low hull of the same geometry (cheaper)">crowns <select id="sel-crowns"><option value="lod">game LOD, flat far</option><option value="lodall" selected>game LOD everywhere</option><option value="hull">simple</option></select></label>
   </div>
   <div style="margin-top:2px"><label title="Warn on special modes&#10;Shows a warning when a battle of a special mode opens: Frontline, Steel Hunter, Grand Battle, events.&#10;• the viewer draws the map's standard picture; such a mode may not look like it&#10;• the warning's &quot;Don't show again&quot; turns this off&#10;• the ⚠ in the battle list stays either way"><input type="checkbox" id="sw-special-warn" checked> warn on special modes</label></div>
@@ -321,6 +330,7 @@
 <script src="playback/mapbuild.js"></script>
 <script src="playback/mapbuild9.js"></script>
 <script src="playback/mapbuild-page.js"></script>
+<script src="playback/sky.js"></script>
 <script src="playback/battle.js"></script>
 <script src="playback/battle-page.js"></script>
 <script src="vendor/three-mesh-bvh.umd.js"></script>

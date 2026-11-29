@@ -134,18 +134,10 @@
    placeJump), out of the row's flow so neither the row nor its tiles move; 12 px apart from the tile (the row's gap is 8).
    A button of the tile's rank (the owner, of 1.37's: a tiny icon in a tall narrow frame): as tall as the tile (placeJump
    writes the height), a little wider than tall (7:6), the picture filling it to 3 px of the frame top and bottom at its own
-   square aspect (contain, never stretched). Its own rule: the shot view's .view-jump keeps the base above. */
+   square aspect (contain, never stretched). (Its replay viewer twin under the top bar was removed 29.11 after
+   1.41: the shot's link to Hits is on its shooter's team tile, playback.html .veh-acts.) */
 #hits-replay-link.view-jump{position:absolute;right:100%;top:0;bottom:0;margin-right:12px;z-index:1;padding:3px;aspect-ratio:7/6}
 #hits-replay-link.view-jump .sp-open-icon.mod-icon{height:100%;width:auto;max-width:100%;object-fit:contain}
-/* 28.11 (the owner): the replay viewer's twin - a row of its own right under the page's top bar (playback.html
-   #sv-jump-row, inside #meter: under its bottom edge, so with Settings open it stands under them, never over them), centred,
-   out of the flow so the bar does not move; the row lets the scene's drags through, the button alone takes the pointer. As
-   tall as the bar's battle tile (shot-view.js jumpLink writes the height; 36 px until it does), 7:6, the picture filling it
-   to 3 px of the frame as in Hits. */
-#sv-jump-row{position:absolute;top:100%;left:50%;transform:translateX(-50%);margin-top:6px;display:flex;justify-content:center;pointer-events:none}
-#sv-jump-row[hidden]{display:none}
-#sv-jump-row .sp-open.mod-link.view-jump{pointer-events:auto;height:36px;padding:3px;aspect-ratio:7/6}
-#sv-jump-row .view-jump .sp-open-icon.mod-icon{height:100%;width:auto;max-width:100%;object-fit:contain}
 .sp-open.mod-link.view-jump:hover{border-color:#f7dea0;background:#152129}
 .sp-open.mod-link.view-jump:focus-visible{outline:2px solid var(--gold,#eac36e);outline-offset:2px}
 .view-jump .sp-open-icon.mod-icon{width:24px;height:24px;mix-blend-mode:normal;filter:brightness(1.25)}

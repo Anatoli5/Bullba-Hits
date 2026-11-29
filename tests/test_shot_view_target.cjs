@@ -3,9 +3,8 @@
 //     outer layers (viewer.js setOuterOutline: brightness, opacity) and the running gear's fill (setTrackOpacity) - in
 //     applyLook, right after Hits' Grid (setOutline); without them (no such option) the lines follow Hits' Grid and the
 //     fill Hits' stored Screen opacity, as in 1.37.
-// (c) the jump to Bullba Hits: in 1.37 it stood before the shot bar's title, where it read as the bar's icon; it stands in
-//     the row of its own under the page's top bar (option jumpRow), as tall as the bar's battle tile (jumpTile), and the
-//     row is hidden when the shot has nothing to open in Hits or the shot view is left (dropJump).
+// (c) the jump to Bullba Hits: in 1.37 before the shot bar's title, 28.11 in a row under the page's top bar; removed 29.11
+//     after 1.41 (the link is on the shooter's team tile).
 // (C2) the shots panel's row of a shot that hit nothing says "No hit" (1.37: "No hit in the replay"), the shot view's
 //     title "no hit".
 'use strict';
@@ -55,43 +54,12 @@ ok('a live move reaches the open model through the same ownLook', () => {
 });
 
 // ---- (c) ------------------------------------------------------------------------------------------------------------
-function el(name) {
-  return {name, children: [], parentNode: null, hidden: false, style: {}, classList: {list: [], add(k) { this.list.push(k); }},
-    appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
-    insertBefore(c, ref) { c.parentNode = this; this.children.splice(Math.max(0, this.children.indexOf(ref)), 0, c); return c; },
-    remove() { if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; }};
-}
-function jumpKit(open) {
-  const top = el('sv-top'), title = el('title'); top.appendChild(title);
-  const row = el('sv-jump-row'); row.hidden = true;
-  const tile = Object.assign(el('replay-pick'), {getBoundingClientRect: () => ({height: 42})});
-  const o = {jumpRow: row, jumpTile: tile, hits: () => open};
-  const root = {BullbaRows: {openLink: () => el('link')}};
-  const make = new Function('root', 'o', 'top', 'title', 'var jump = null;\n' + takeFunction(src, 'dropJump') + '\n' + takeFunction(src, 'jumpLink') +
-    '\nreturn {jumpLink: jumpLink, dropJump: dropJump, jump: function () { return jump; }};');
-  return Object.assign(make(root, o, top, title), {top, row});
-}
-ok('the jump link\'s parent is the row under the top bar, not the shot panel; as tall as the battle tile', () => {
-  const k = jumpKit(() => {});
-  k.jumpLink({}); k.jumpLink({});
-  const link = k.jump();
-  assert.ok(link && link.parentNode === k.row, 'in the row under the top bar');
-  assert.strictEqual(k.row.children.length, 1, 'one link');
-  assert.ok(k.top.children.indexOf(link) < 0 && k.top.children.length === 1, 'nothing in the shot bar\'s top line but its title');
-  assert.strictEqual(k.row.hidden, false, 'the row shown');
-  assert.strictEqual(link.style.height, '42px', 'the battle tile\'s height');
-  assert.ok(link.classList.list.indexOf('view-jump') >= 0, 'Hits\' twin button look');
-  k.dropJump();
-  assert.ok(k.jump() === null && k.row.children.length === 0 && k.row.hidden, 'left: gone, the row hidden');
-});
-ok('a shot with nothing to open in Hits: no link, the row hidden', () => {
-  const k = jumpKit(null);
-  k.jumpLink({});
-  assert.ok(k.jump() === null && k.row.hidden && k.row.children.length === 0);
-});
-ok('leaving the shot view drops the link (close calls dropJump)', () => {
-  const close = takeFunction(src, 'close');
-  assert.ok(/dropJump\(\);/.test(close));
+// 29.11 after 1.41 (the user): the jump to Bullba Hits under the top bar is removed - its backing matched nothing and the
+// battle menu drew over it; the open shot's link is on its shooter's team tile (playback.js shotActions,
+// tests/test_team_marks.cjs). Nothing of it is left in the shot view.
+ok('the shot view carries no link to Bullba Hits any more (jumpLink, dropJump, its options gone)', () => {
+  assert.ok(!/function jumpLink|function dropJump|o\.jumpRow|o\.jumpTile|o\.hits\(/.test(src));
+  assert.ok(!/dropJump\(\);/.test(takeFunction(src, 'close')));
 });
 
 // ---- (C2) -----------------------------------------------------------------------------------------------------------

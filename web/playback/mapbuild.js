@@ -49,8 +49,10 @@
     var h1 = fnv(MB.VERSION + '|' + parts.join('|')), h2 = fnv(parts.join('#'), 0x1234567);
     return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
   };
-  MB.keys = function (manifest, gameplay) {
-    var k = MB.inputKey(manifest), a = manifest.arena;
+  // 29.11 (BACKLOG 148): `extent` 'chunks' (the map built to the terrain chunks' end) is a map of its own - its keys
+  // carry '~chunks'; the default extent (the playable box + MARGIN) keeps the keys it always had
+  MB.keys = function (manifest, gameplay, extent) {
+    var k = MB.inputKey(manifest) + (extent === 'chunks' ? '~chunks' : ''), a = manifest.arena;
     return { arena: 'arena|' + a + '|' + k, relief: 'relief|' + a + '|' + k, fit: 'fit|' + a + '|' + k, map: 'map|' + a + '|' + gameplay + '|' + k };
   };
 
@@ -321,6 +323,23 @@
     return [dv.getFloat32(q, true), dv.getFloat32(q + 4, true), dv.getFloat32(q + 8, true), dv.getFloat32(q + 12, true)];
   }
   var CELL = 2.0, MARGIN = 60.0;
+  MB.MARGIN = MARGIN;
+  // 29.11 (BACKLOG 148): the box of the terrain chunks the raw set holds (chunkExtent from the names alone, nothing
+  // decoded): the map's extent 'chunks' - its real ground, objects and plants to their end (+-700 m on the usual maps)
+  function chunkBox(raw) {
+    var xs = [], zs = [];
+    raw.names().forEach(function (n) { var m = /^chunk\/([0-9a-f]{4})([0-9a-f]{4})\/heights$/.exec(n); if (m) { xs.push(s16(m[1])); zs.push(s16(m[2])); } });
+    if (!xs.length) return null;
+    return [Math.min.apply(null, xs) * 100, Math.min.apply(null, zs) * 100, (Math.max.apply(null, xs) + 1) * 100, (Math.max.apply(null, zs) + 1) * 100];
+  }
+  MB.chunkBox = chunkBox;
+  // the box a map of `extent` is built over: 'chunks' the chunks' box (never less than the default), else the playable
+  // box + MARGIN
+  function extentBox(raw, bb, extent) {
+    var b = [bb[0] - MARGIN, bb[1] - MARGIN, bb[2] + MARGIN, bb[3] + MARGIN], c = extent === 'chunks' ? chunkBox(raw) : null;
+    return c ? [Math.min(b[0], c[0]), Math.min(b[1], c[1]), Math.max(b[2], c[2]), Math.max(b[3], c[3])] : b;
+  }
+  MB.extentBox = extentBox;
   function buildTerrain(T, box) {
     var x0 = box[0], z0 = box[1], x1 = box[2], z1 = box[3];
     var nx = Math.ceil((x1 + 1e-6 - x0) / CELL), nz = Math.ceil((z1 + 1e-6 - z0) / CELL), g = new Float64Array(nx * nz), nan = 0, mn = Infinity, mx = -Infinity;
@@ -441,6 +460,43 @@
     return { source: 'environments/' + guid + '/environment.xml day_night_cycle', angle: fl('deferred/angle')[0], angleZ: fl('deferred/angleZ')[0],
       forwardAngle: fl('forward/angle')[0], forwardAngleZ: fl('forward/angleZ')[0], startTime: fl('starttime')[0], color: fl('sunLightColor'), ambientTint: fl('ambientTint') };
   }
+  // 29.11 (BACKLOG 148): THE GAME'S SKY - the standard-graphics sky dome's panorama (the mod's sky.dds: 4096x1024 DXT1,
+  // the sky and the map's far surroundings, 360 degrees wide) for the page's sky sphere round the camera.
+  // The mapping (docs/KNOWLEDGE.md «The game's sky panorama»): the client's dome (skyDome/forward/skybox, a 20 m sphere,
+  // the same primitives on every map read) carries u = 0.25 + (atan2(z, x) + pi) / 2pi in its own axes and v linear in
+  // elevation, 0.821 of the picture a 90 degrees (measured: its vertices' uv); the dome turned by environment.xml's
+  // SkyDome worldMatrixForward (world = x * row0 + z * row2: inferred - on Fjords the painted sun stands 4 degrees and on
+  // Pilsen 19 degrees from the sun's azimuth, Prokhorovka's hazy picture does not decide). Its v at eye level 0.757; the
+  // pictures' own horizon lies at 0.71-0.735 (looked at on the three maps), so SKY_V0 0.72 puts the painted horizon at
+  // eye level - a GUESS (the shader's g_horizon / g_yBias, which may move it, are not decoded). The dome's y offset is
+  // not used (a dome round the camera has no place).
+  var SKY_V0 = 0.72, SKY_PER90 = 0.821;
+  MB.SKY = { v0: SKY_V0, per90: SKY_PER90, u0: 0.25 };
+  function skyOf(raw) {
+    if (!raw.has('sky.dds')) return null;
+    var data = raw.get('sky.dds'); once('dds', 'sky.dds');
+    var L = ddsLevels(data);
+    if (L[0].four !== 'DXT1' || data.length < L[0].off + L[0].bw * L[0].bh * 8) return null;   // the forward panoramas are DXT1
+    var l0 = L[0], bc1 = data.slice(l0.off, l0.off + l0.bw * l0.bh * 8);
+    // the horizon, sky and ground colours (display values) for the haze and the rim fade: mean colours of the rows of
+    // an elevation band, from the smallest level at least 512 px wide (one decode)
+    var Ls = L.filter(function (x) { return x.w >= 512; }).pop() || l0, img = decodeColour(data, Ls);
+    function band(e0, e1) {
+      var s = [0, 0, 0], n = 0;
+      for (var y = 0; y < Ls.h; y++) {
+        var e = (SKY_V0 - (y + 0.5) / Ls.h) / SKY_PER90 * 90; if (e < e0 || e > e1) continue;
+        for (var x = 0; x < Ls.w; x++) { var o = (y * img.W + x) * 4; s[0] += img.rgba[o]; s[1] += img.rgba[o + 1]; s[2] += img.rgba[o + 2]; n++; }
+      }
+      return n ? s.map(function (c) { return Math.round(c / n / 255 * 1000) / 1000; }) : null;
+    }
+    var e = MB.packedXml(raw.get('environment.xml'), 'environment.xml'), sd = e && e.find('SkyDome');
+    var mt = sd ? floats(sd.findtext('worldMatrixForward') || sd.findtext('worldMatrix') || '') : [];
+    if (mt.length < 12) mt = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+    var src = (raw.manifest && raw.manifest.files || []).filter(function (x) { return x.name === 'sky.dds'; })[0];
+    return { w: l0.w, h: l0.h, bc1: bc1, row0: [mt[0], mt[2]], row2: [mt[6], mt[8]], v0: SKY_V0, per90: SKY_PER90, u0: 0.25,
+      zen: band(25, 60), band: band(-1, 2), below: band(-27, -10), source: src ? src.path : 'sky.dds' };
+  }
+  MB.skyOf = skyOf;
   var GAMEPLAY_BIT = { ctf: 0, domination: 1, comp7: 2, assault2: 6, maps_training: 16 };
   function visibilityBit(raw, gameplay) {  // build.visibility_bit
     if (raw.has('space.settings')) {
@@ -616,7 +672,8 @@
   // ---------------------------------------------------------------- the build
   // opts: { gameplay, minimapFit: bool, cache: {get(key), put(key, value)} (per-resource products),
   //         have: {arena: record|null, relief: Float32Array|null, fit: cells|null}, keepLogL,
-  //         maxTexture: the renderer's gl MAX_TEXTURE_SIZE (23.11; 4096 when absent) - the objects' atlas fits it }
+  //         maxTexture: the renderer's gl MAX_TEXTURE_SIZE (23.11; 4096 when absent) - the objects' atlas fits it,
+  //         extent: 'chunks' (29.11, BACKLOG 148: terrain, objects and plants to the chunks' end; keys MB.keys(.., extent)) }
   // Round 9: the objects, plants and lookup are built here too (mapbuild9.js); the light map's footprints and the
   // minimap white balance read their placements from them.
   MB.build = async function (raw, opts) {
@@ -624,14 +681,15 @@
     var have = opts.have || {};
     var out = { arena: have.arena || null, relief: null, fit: null, map: null, times: times };
     t = now();
-    var sec = raw.get('space.bin/BWT2'), bb = bwt2(sec), box = [bb[0] - MARGIN, bb[1] - MARGIN, bb[2] + MARGIN, bb[3] + MARGIN];
+    var sec = raw.get('space.bin/BWT2'), bb = bwt2(sec), box = extentBox(raw, bb, opts.extent);   // 29.11: opts.extent 'chunks' (BACKLOG 148)
     var A = out.arena, G = null, T = null, root = MB.packedXml(raw.get('arena_defs.xml'), 'arena_defs.xml');
     if (!A || !have.relief) { T = await terrainChunks(raw); times.terrainDecode = now() - t; }   // a second gameplay needs no chunk
     if (!A) {
       t = now(); var terrain = buildTerrain(T, box); times.terrainGrid = now() - t;
       t = now(); G = globalMap(raw, man, chunkExtent(T), box, arena); times.globalMap = now() - t;
       t = now();
-      A = out.arena = { arena: arena, arenaBox: bb, box: box, terrain: terrain, glob: G.glob, water: water(raw, box), sun: sun(raw), modeHeights: modeHeights(root, T), version: MB.VERSION };
+      A = out.arena = { arena: arena, arenaBox: bb, box: box, terrain: terrain, glob: G.glob, water: water(raw, box), sun: sun(raw), modeHeights: modeHeights(root, T), version: MB.VERSION,
+        extent: opts.extent === 'chunks' ? 'chunks' : 'border', sky: skyOf(raw) };
       times.waterSun = now() - t;
     }
     var LG = lightGrid(box), reliefSum = have.relief;

@@ -18,9 +18,11 @@
    the shell (the replay gives the shell's index in the shooter's gun and its calibre; the calibre is in the row's words).
    Nothing is guessed in their place.
 
-   BullbaShotsPanel {rows(battle, id), linkHits(battle), objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), other(row) (the row's other vehicle {id, view} | null, 29.11), create(options)}; create ->
+   BullbaShotsPanel {rows(battle, id), linkHits(battle), firing(battle, t), marks(open, live), light(button, open, shot) (the team
+   tiles' marks of the shot of the moment, 29.11), objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), other(row) (the row's other vehicle {id, view} | null, 29.11), create(options)}; create ->
    {toggle(id, anchor, side), open(id, anchor, side), close(), shown(), filter([f]), count() (the rows the filter shows),
-   place()}. Under the title: Bullba Hits' direction filter (All / incoming / outgoing, 20.11 U1) and the rows' count. The page (playback.js) gives the
+   place()}. Under the title: Bullba Hits' direction filter (All / incoming / outgoing, 20.11 U1; the rows' count beside it
+   removed 29.11 - the user on 1.41: no use, the buttons show each list, and it made the panel wider than its rows). The page (playback.js) gives the
    anchor (its team list's box) and the side ('own' left, 'enemy' right), and the actions (pick, hits). */
 (function (root) {
   'use strict';
@@ -149,6 +151,74 @@
     return id == null ? null : { id: id, view: row.view };
   }
 
+  // ---- the shots of the moment: the team tiles' marks (29.11, the user on 1.41) -------------------------------------------
+  // Watching a replay he sees a shot and wants to look at it closer, but had no link to it. While the replay plays (no shot
+  // view open), a vehicle that fires is pointed out on its team tile for a short time - the shooter's shots button lit
+  // inside, the outgoing arrow, the shot's two actions; the vehicle it hit (other(row)) the incoming arrow - a pure function
+  // of the replay's time, so the marks stand on pause and come back on a seek. A shot's window: from its moment while the
+  // shell flies (its tracer's end), at least LIT_MIN.
+  // LIT_MIN 2 s: a reaction (~0.3-0.5 s) and a mouse move onto an 18 px icon (~0.6-1 s) at x1 with a margin (a guess, not
+  // measured); short enough that a battle's ordinary rate of fire lights a few tiles at once, not ten (the rate is
+  // counted on two recorded battles by tests/test_team_marks.cjs, which prints the most tiles lit at once)
+  var LIT_MIN = 2;
+  function litUntil(row) {
+    var end = row.shot && Number.isFinite(row.shot.tEnd) ? row.shot.tEnd : row.t;
+    return Math.max(end, row.t + LIT_MIN);
+  }
+  // every vehicle's outgoing rows (the shots panel's own rows: its tracers, and its hits with no tracer of his) by shooter,
+  // in time order - kept on the battle with the table of shots and hits they come from
+  function outgoingRows(b) {
+    var L = linkHits(b);
+    if (b._outgoing && b._outgoing.links === L) return b._outgoing.by;
+    var by = {};
+    (b.vehicles || []).forEach(function (v) {
+      var list = rows(b, v.id).filter(function (r) { return r.view === 'outgoing'; });
+      if (list.length) by[v.id] = list;
+    });
+    Object.defineProperty(b, '_outgoing', { value: { links: L, by: by }, enumerable: false, configurable: true });
+    return by;
+  }
+  // the shots in their window at time t: [{row, shooter, until}], one per shooter - its LATEST shot begun by t (a vehicle
+  // that fires again inside the window: the marks are its latest shot's; that shot's window over: none)
+  function firing(b, t) {
+    var by = outgoingRows(b), out = [];
+    Object.keys(by).forEach(function (id) {
+      var list = by[id], lo = 0, hi = list.length - 1, k = -1;
+      while (lo <= hi) { var m = (lo + hi) >> 1; if (list[m].t <= t) { k = m; lo = m + 1; } else hi = m - 1; }
+      if (k < 0) return;
+      var row = list[k], until = litUntil(row);
+      if (t < until) out.push({ row: row, shooter: row.shooter, until: until });
+    });
+    return out;
+  }
+  // THE MARKS OF THE TEAM TILES: {vehicle id: {lit, arrow, row}} - lit: the shots button's inner icon (this vehicle takes
+  // part in the shot); arrow: 'outgoing' | 'incoming' | null, the glyph (BullbaRows.dirGlyph) on its tile; row: the shot whose
+  // two actions (play it, open it in Bullba Hits) its tile carries, or null; of: the shot the mark belongs to (its shooter's
+  // team colours the arrow).
+  //   open (the shot view's row) - both vehicles of the open shot lit; the other one carries the row's own arrow (1.41: the
+  //     glyph that row shows, on the vehicle it names); the shooter's tile the open shot's actions. Nothing else is marked.
+  //   else live (firing): each shooter lit, the outgoing arrow, its shot's actions; the vehicle it hit the incoming arrow
+  //     (a vehicle that is a shooter itself keeps its own outgoing marks).
+  function marks(open, live) {
+    var out = {};
+    if (open) {
+      var o = other(open), own = open.view === 'outgoing' ? open.shooter : open.target;
+      if (own != null) out[own] = { lit: true, arrow: null, row: null, of: open };
+      if (o) out[o.id] = { lit: true, arrow: open.view, row: null, of: open };
+      if (open.shooter != null && out[open.shooter]) out[open.shooter].row = open;
+      return out;
+    }
+    (live || []).forEach(function (f) { out[f.shooter] = { lit: true, arrow: 'outgoing', row: f.row, of: f.row }; });
+    (live || []).forEach(function (f) { var o = other(f.row); if (o && !out[o.id]) out[o.id] = { lit: false, arrow: 'incoming', row: null, of: f.row }; });
+    return out;
+  }
+  // the shots button's two meanings (29.11, the user on 1.41): its FRAME lit (.on, aria-pressed) = this vehicle's panel is
+  // open; its INNER ICON lit (.shot) = this vehicle takes part in the shot of the moment (marks: lit). shots-panel.css.
+  function light(button, open, shot) {
+    button.classList.toggle('on', !!open); button.setAttribute('aria-pressed', String(!!open));
+    button.classList.toggle('shot', !!shot);
+  }
+
   // ---- where a vehicle stood (battle.js 'pos': t, x, y, z, yaw, pitch, roll per row) -------------------------------------
   // (the track of the vehicle's life at t, battle.js trackOf: another life's samples are not used)
   function positionAt(v, t) {
@@ -213,8 +283,9 @@
     head.appendChild(title); head.appendChild(close); box.appendChild(head);
     // U1 (20.11): Bullba Hits' direction filter over its hit list (web/index.html #hit-direction, app.js renderHits) - the
     // same group, glyphs and meaning: all rows, the hits on this vehicle (row.view 'incoming'), its shots and hits
-    // ('outgoing'); the count beside it follows the filter. The filter outlives show(): another vehicle's panel keeps it.
-    var tools = R.node('div', undefined, 'sp-tools'), group = R.node('div', undefined, 'filters'), count = R.node('span', '', 'sp-count');
+    // ('outgoing'). The filter outlives show(): another vehicle's panel keeps it. (No count beside it since 29.11; the
+    // title's tooltip keeps the figures.)
+    var tools = R.node('div', undefined, 'sp-tools'), group = R.node('div', undefined, 'filters');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Hit direction');
     [['all', 'All', null, null], ['incoming', '↙', 'Incoming\nHits on this vehicle in the replay.', 'Hits on this vehicle'],
       ['outgoing', '↗', 'Outgoing\nThis vehicle’s shots and hits in the replay.', 'Hits by this vehicle']].forEach(function (f) {
@@ -224,7 +295,7 @@
       bt.onclick = function () { setFilter(f[0]); };
       group.appendChild(bt);
     });
-    tools.appendChild(group); tools.appendChild(count); box.appendChild(tools); box.appendChild(list);
+    tools.appendChild(group); box.appendChild(tools); box.appendChild(list);
     box.hidden = true; (o.parent || document.body).appendChild(box);
     var state = { id: null, anchor: null, side: null, rows: [], filter: 'all', picked: null };
     var FILTERS = ['all', 'incoming', 'outgoing'];
@@ -234,11 +305,9 @@
       Array.prototype.forEach.call(group.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(x.getAttribute('data-filter') === f)); });
       if (!box.hidden) render();
     }
-    // the list as the filter leaves it, the picked row kept pressed; the count in the title tooltip's words
+    // the list as the filter leaves it, the picked row kept pressed (the counts: the title's tooltip)
     function render(only) {
       var f = only || state.filter, shown = state.rows.filter(function (r) { return f === 'all' || r.view === f; });
-      var by = shown.filter(function (r) { return r.view === 'outgoing'; }).length, on = shown.length - by;
-      count.textContent = f === 'outgoing' ? by + ' by it' : f === 'incoming' ? on + ' on it' : by + ' by it · ' + on + ' on it';
       list.replaceChildren();
       if (!shown.length) list.appendChild(R.node('p', state.rows.length ? 'No shots or hits for the chosen filter.' : 'No shots or hits of this vehicle in the replay.', 'sp-empty'));
       shown.forEach(function (r) { list.appendChild(rowEl(r)); });
@@ -267,7 +336,7 @@
       b0.onclick = function () { pick(row); };
       var wrap = R.node('div', undefined, 'sp-row');
       wrap.appendChild(b0);
-      // the row's link to Bullba Hits (20.11-27.11) moved to the shot view's title (shot-view.js jumpLink, 27.11, the owner)
+      // the row's link to Bullba Hits (20.11-27.11) moved to the shot view (27.11), since 29.11 on the shooter's team tile (playback.js shotActions)
       return wrap;
     }
     function pick(row) {
@@ -289,7 +358,7 @@
     }
     // 28.11 (the user: rows more than half empty at 300 px): the panel as wide as its content needs (shots-panel.css: width
     // max-content up to 300 px) - its widest row or its head - taken once per vehicle shown, over ALL its rows and the
-    // longest count, then held: a filter press or a hover never changes the width while this list is on screen
+    // head, then held: a filter press or a hover never changes the width while this list is on screen
     // 28.11 after 1.38: the head and the filter row stand clear of the list's scrollbar room as the rows do (shots-panel.css
     // --sp-gutter), written before the width is taken, so the width includes it once
     function fitWidth() {
@@ -323,11 +392,11 @@
   // 20.11: 'shots' (it lists shots; 'hits' read as the rows' link to Bullba Hits)
   function button(onclick) {
     var b = R.node('button', 'shots', 'sp-btn'); b.type = 'button'; b.setAttribute('aria-pressed', 'false');
-    b.title = 'Shots and hits\nOpens this vehicle’s shots and the hits it took, in a list beside this one.\n• A row: the shot view of that shot';
+    b.title = 'Shots and hits\nOpens this vehicle’s shots and the hits it took, in a list beside this one.\n• A row: the shot view of that shot\n• Frame lit: its list is open\n• Icon lit: it takes part in the open shot, or it fired just now';
     b.onclick = function (e) { e.stopPropagation(); onclick(); };
     return b;
   }
 
-  var api = { rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
+  var api = { firing: firing, marks: marks, light: light, litUntil: litUntil, LIT_MIN: LIT_MIN, rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);
