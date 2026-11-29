@@ -1,16 +1,26 @@
 /* The replay viewer's shot view (web/playback/shot-view.js; 20.11.2026: the target painted in the replay's own scene):
    the episode's bar above the time bar at the left, beside the Destruction panel, and the shot's figures in it. */
 .sv-bar { left:12px; bottom:52px; width:min(880px, calc(100% - 340px)); box-sizing:border-box; min-width:0;   /* clear of the Destruction panel (right 8px, 300px wide) */
-  display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; z-index:4; }
+  display:flex; flex-direction:column; gap:4px; z-index:4; background:none; border:0; padding:0; }
+/* 28.11 (NOTEBOOK R23b; the user: the panel overloaded, "scary to touch" - the controls got lost with the information right
+   under them): two backings in the bar's place and width, a 4 px gap between them through which the scene shows - the
+   control part (.sv-controls: the top line) first, the information part (.sv-info: the figures) under it (shot-view.js
+   panelParts). Each wears the panels' --panel (at --panel-s, playback.html); no border: neither is clickable */
+.sv-part { display:block; background:var(--panel); border:0; border-radius:6px; padding:6px 8px; box-sizing:border-box; min-width:0; }
 /* 1.19 (the user on 1.18): one size whatever the shot - a fixed width, every line one line high, a long text cut with
    its whole in the tooltip (shot-view.js say, chipsInto) */
 .sv-bar[hidden] { display:none; }
 /* 21.11 (BACKLOG 119, 120, 122): the top line - one line whatever it holds: the title is cut first, then the shell chips
    (their whole list in their own tooltips); the two ⚠ keep their places hidden, so nothing moves when one shows */
-.sv-top { flex:1 0 100%; display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; overflow:hidden; }
+.sv-top { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; overflow:hidden; }
 .sv-shells { display:flex; flex-wrap:nowrap; gap:4px; flex:0 1 auto; min-width:0; overflow:hidden; }
 .sv-shells:empty { display:none; }
-.sv-shells .shell-chip { flex:none; font-size:11px; line-height:16px; min-height:0; height:20px; padding:1px 6px; box-sizing:border-box; white-space:nowrap; }
+/* 28.11 (R23c): the shell tiles - Bullba Hits' gun panel tile (web/rows.css .aim-shell, web/hit-rows.js shellTile) with the
+   type's icon, as tall as the line's buttons; pressed as this page marks a pressed button (playback.html button.on: the
+   accent's border, its background in either style) */
+.sv-shells .aim-shell { width:22px; height:22px; padding:1px; }
+.sv-shells .aim-shell[aria-pressed=true] { border-color:var(--accent, var(--gold)); background:#4a3e1c; }
+:where(.ui-hits) .sv-shells .aim-shell[aria-pressed=true] { background:#302b23; }
 .sv-top .sv-warn { flex:none; }
 .sv-back { flex:none; white-space:nowrap; }
 .sv-back.on, .sv-back[aria-pressed=true] { border-color:var(--accent, #e0b44a); color:var(--accent, #e0b44a); }
@@ -22,7 +32,7 @@
    cursor" / "Pinned point") - as Bullba Hits' panels read a line: 12 px heading and figure, the alpha and the chips 11 px;
    each cell a heading and two places of one line (armour; the outcome's details: ricochet, damage parts - 23.11, NOTEBOOK
    Z2: no empty line between two of text). 23.11 (Z1, Z4): no note line; the reconstruction ⚠ stands in the top line */
-.sv-figs { flex:1 0 100%; display:flex; flex-wrap:nowrap; gap:14px; min-width:0; }
+.sv-figs { display:flex; flex-wrap:nowrap; gap:14px; min-width:0; }
 .sv-cell { flex:1 1 0; min-width:0; display:flex; flex-direction:column; gap:2px; }
 .sv-cell-head { display:flex; align-items:center; gap:6px; font-size:12px; line-height:16px; height:16px; min-width:0; overflow:hidden; white-space:nowrap; }
 .sv-cell-name { color:var(--dim, #8b949c); white-space:nowrap; flex:none; }
@@ -38,7 +48,7 @@
   flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .sv-cell .chip.screen, .sv-cell .chip.damage, .sv-cell .chip.placeholder { color:var(--dim, #8b949c); }
 .sv-cell .chip.placeholder { background:none; padding:0; }
-.sv-unpin { padding:0 7px; flex:none; height:16px; line-height:14px; }
+.sv-unpin { flex:none; white-space:nowrap; }   /* 28.11 (R23b): in the control part's line, a button as its neighbours */
 /* the shot view's HUD (T3, T4): the aim circles and the game's sight over the picture, never in the way of the pointer */
 #view canvas.sv-hud { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; z-index:1; }
 #view canvas.sv-hud[hidden] { display:none; }

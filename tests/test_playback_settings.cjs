@@ -90,35 +90,67 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const outside = html.indexOf('id="rng-foliage"') < html.indexOf('<div id="settings"');
   const sel = /var settingStore = BullbaSettings\.bind\([\s\S]*?querySelectorAll\('([^']*)'\)/.exec(pb);
   ok(sel && (!outside || sel[1].split(',').some((s) => s.trim() === '#rng-foliage')), 'the Foliage slider, where it sits, is one of the remembered controls', { outside, sel: sel && sel[1] });
-  function page(stored) {
-    const S = storeBox({ v: 6, values: stored });
-    const slider = { id: 'rng-foliage', type: 'range', tagName: 'INPUT', min: '0', max: '1', defaultValue: '0', value: '0', addEventListener() {} };
-    const label = { textContent: '0.00' }, els = { 'rng-foliage': slider, 'foliage-v': label };
+  // 28.11 after 1.39: the slider is the DRAWN share (1 whole); the shader's uSee the see-through share, 1 - it; a box of
+  // version 6 holds the old see-through value, turned once by settingsRead
+  function page(stored, version) {
+    const S = storeBox({ v: version || 6, values: stored });
+    const slider = { id: 'rng-foliage', type: 'range', tagName: 'INPUT', min: '0', max: '1', defaultValue: '1', value: '1', addEventListener() {} };
+    const label = { textContent: '1.00' }, els = { 'rng-foliage': slider, 'foliage-v': label };
     const sb = { $: (id) => els[id], fadeU: { uSee: { value: 0 } } };
     vm.runInNewContext(cut('web/playback/playback.js', '  function setFoliage', '  function withFade') +
       cut('web/playback/playback.js', '  var foliageForced', '  // Y14') +
       '\nthis.setFoliage = setFoliage; this.shotFoliage = shotFoliage; this.settingOwn = typeof settingOwn === "function" ? settingOwn : undefined;', sb);
     slider.oninput = function () { sb.setFoliage(); };   // playback.js: $('rng-foliage').oninput
-    const store = S.bind({ key: 'k', version: 6, read, own: sb.settingOwn, controls: [slider] });
+    const store = S.bind({ key: 'k', version: 7, read, own: sb.settingOwn, controls: [slider] });
     sb.setFoliage(null); store.restore();   // the scene built, then the remembered settings applied
     const shown = () => ({ slider: +slider.value, label: label.textContent, drawn: sb.fadeU.uSee.value });
-    const agree = (what) => { const s = shown(); ok(Math.abs(s.slider - s.drawn) < 1e-9 && s.label === s.drawn.toFixed(2), what + ': the slider shows what is drawn', s); };
+    const agree = (what) => { const s = shown(); ok(Math.abs(s.slider - (1 - s.drawn)) < 1e-9 && s.label === s.slider.toFixed(2), what + ': the slider shows what is drawn (1 - uSee)', s); };
     return { S, sb, slider, store, agree, kept: () => JSON.parse(S._ls())['values']['rng-foliage'] };
   }
-  for (const own of ['0', '0.25']) {
-    const p = page({ 'rng-foliage': own });
-    ok(+p.slider.value === +own, 'stored ' + own + ': the slider restored in its place', { value: p.slider.value });
-    p.agree('stored ' + own + ', reopened');
-    p.sb.shotFoliage(0.5); p.agree('stored ' + own + ', the shot view open');
-    p.store.saveNow(); ok(p.kept() === own, 'stored ' + own + ': a save while the shot view is open keeps the own value', p.kept());
-    p.sb.shotFoliage(null); p.agree('stored ' + own + ', the shot view left');
-    ok(+p.slider.value === +own, 'stored ' + own + ': the own value back after the shot view', { value: p.slider.value });
+  // an old box's see-through v draws as before (uSee = v) and shows as 1 - v
+  for (const [old, own] of [['0', '1'], ['0.25', '0.75']]) {
+    const p = page({ 'rng-foliage': old });
+    ok(+p.slider.value === +own && Math.abs(p.sb.fadeU.uSee.value - +old) < 1e-9, 'stored ' + old + ' by an older build: drawn as before, shown as ' + own, { value: p.slider.value, uSee: p.sb.fadeU.uSee.value });
+    p.agree('stored ' + old + ', reopened');
+    p.sb.shotFoliage(0.5); p.agree('stored ' + old + ', the shot view open');
+    ok(Math.abs(p.sb.fadeU.uSee.value - Math.max(+old, 0.5)) < 1e-9, 'stored ' + old + ', the shot view open: at least half see-through, as before', p.sb.fadeU.uSee.value);
+    p.store.saveNow(); ok(p.kept() === own, 'stored ' + old + ': a save while the shot view is open keeps the own value, in the new scale', p.kept());
+    p.sb.shotFoliage(null); p.agree('stored ' + old + ', the shot view left');
+    ok(+p.slider.value === +own, 'stored ' + old + ': the own value back after the shot view', { value: p.slider.value });
+    const again = page({ 'rng-foliage': own }, 7);
+    ok(+again.slider.value === +own, 'a box of version 7 is not turned again', { value: again.slider.value });
   }
-  const m = page({ 'rng-foliage': '0' });
+  const m = page({ 'rng-foliage': '1' }, 7);
   m.sb.shotFoliage(0.5); m.slider.value = '0.2'; m.slider.oninput();
   m.agree('moved to 0.2 in the shot view'); m.store.saveNow();
   ok(m.kept() === '0.2', 'a move in the shot view is the user\'s own value', m.kept());
   m.sb.shotFoliage(null); ok(+m.slider.value === 0.2, 'that value stays after the shot view', { value: m.slider.value }); m.agree('after the shot view');
+  const fresh = page({}, 7);
+  ok(+fresh.slider.value === 1 && fresh.sb.fadeU.uSee.value === 0, 'nothing stored (and Reset): drawn whole, the solid default as before', { value: fresh.slider.value });
+  ok(/id="rng-foliage" min="0" max="1" step="0\.05" value="1"/.test(html) && /<span id="foliage-v" class="dim val">1\.00<\/span>/.test(html), 'the HTML default is 1 (whole), its read-out 1.00');
+  ok(/var FOLIAGE = 0\.5 /.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shot-view.js'), 'utf8')), 'the shot view forces 0.5 drawn = 0.5 see-through, unchanged');
+  const sv = read({ v: 6, values: { 'rng-foliage': '0.8', 'sel-relief': 'game' } });
+  ok(sv['rng-foliage'] === '0.2' && sv['sel-relief'] === 'game', 'settingsRead: version 6 foliage v reads 1 - v, the rest kept', sv);
+}
+// 28.11 after 1.39 (the user): team tint on the top line - the same control, still remembered; the markers' opacity in Settings
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
+  const settingsAt = html.indexOf('<div id="settings"'), topAt = html.indexOf('<div id="topline">');
+  ok((html.match(/id="rng-tint"/g) || []).length === 1 && html.indexOf('id="rng-tint"') > topAt && html.indexOf('id="rng-tint"') < settingsAt, 'team tint: one control, on the top line');
+  const sel = /var settingStore = BullbaSettings\.bind\([\s\S]*?querySelectorAll\('([^']*)'\)/.exec(pb);
+  ok(sel && sel[1].split(',').some((x) => x.trim() === '#rng-tint'), 'team tint is still one of the remembered controls', sel && sel[1]);
+  const m = /<input type="range" id="rng-marker-a" min="(\d+)" max="(\d+)" step="(\d+)" value="(\d+)"/.exec(html), at = html.indexOf('id="rng-marker-a"');
+  ok(m && m.slice(1).join() === '30,100,5,85' && at > settingsAt && at < html.indexOf('id="reset-settings"'), 'marker opacity: 30..100 %, default 85, inside #settings (stored, restored, reset)', m && m.slice(1));
+  ok(/<span id="marker-a-v" class="dim val">85 %<\/span>/.test(html), 'its read-out shows the default');
+  const els = { 'rng-marker-a': { value: '60' }, 'marker-a-v': { textContent: '' } };
+  const mat = () => ({ opacity: 0.85 }), parts = [{ bar: { material: mat() } }, { bar: { material: mat() } }];
+  const box = { vehicles: [{ parts }], $: (id) => els[id] };
+  vm.runInNewContext(cut('web/playback/playback.js', '  var markerAlpha', '  function drawMarker') + '\nthis.setMarkerAlpha = setMarkerAlpha; this.alpha = function () { return markerAlpha; };', box);
+  box.setMarkerAlpha();
+  ok(parts.every((p) => p.bar.material.opacity === 0.6) && box.alpha() === 0.6 && els['marker-a-v'].textContent === '60 %', 'a stored 60 % applies to every marker at once', parts.map((p) => p.bar.material.opacity));
+  ok(/transparent: true, opacity: markerAlpha \}/.test(pb) && /var markerAlpha = 0\.85;/.test(pb), 'new markers take the setting (default 0.85, was 0.78)');
+  ok(/\$\('rng-marker-a'\)\.oninput = function \(\) \{ setMarkerAlpha\(\); \};/.test(pb), 'the slider\'s handler is the one the store runs on restore and reset');
 }
 // 28.11 (the owner, of 1.37): Settings > Shot view target - three sliders of the shot view's target model, remembered with
 // the page's settings (inside #settings, so the store's selector takes them), each with its readout: the outer layers'

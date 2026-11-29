@@ -12100,7 +12100,7 @@ function soundChecks() {
   });
 }
 
-// Hits reads availability only; retention controls belong exclusively to Replays (22.11).
+// Retention controls belong exclusively to Replays (22.11); since 28.11 (D-128) Hits' rows do not link to it at all.
 function replayFolder() {
   if (RELOAD) return Promise.resolve();
   const $ = function (id) { return document.getElementById(id); };
@@ -12125,17 +12125,18 @@ function replayFolder() {
     const r = row(id);
     return r ? r.children.filter(function (c) { return String(c.className).split(' ').indexOf(cls) >= 0; })[0] : null;
   };
-  const dim = function (id) { const t = part(id, 'battle-option-replay'); return !!t && String(t.className).indexOf('no-replay') >= 0; };
   const poll = function () { tick(5.1); return settle(30); };
   sidebarModes[0].onclick();
   return settle(20).then(poll).then(poll).then(function () {
-    ok('replays: Hits has only links, no retention stars or Settings editor',
-       !part('k1','battle-option-keep') && !$('replay-limit') && !$('replay-limit-on'));
-    ok('replays: the mod icon link is dimmed only when the replay is unavailable',
-       dim('k3') && dim('k4') && !dim('k1') && !dim('k2') && !dim('k5')
-       && part('k1','battle-option-replay').querySelector('img.mod-icon'));
-    ok('replays: Hits sends no retention commands and still polls availability',
-       !sent.some(function(p){return p.action==='replayKeep'||p.action==='replayLimit';}) && reads>=3);
+    ok('replays: Hits has no retention stars or Settings editor',
+       row('k1') && !part('k1','battle-option-keep') && !$('replay-limit') && !$('replay-limit-on'));
+    // 28.11 (the user, D-128): no Replays link in Hits' battle rows; the day over the time in the row's date column
+    ok('replays: Hits battle rows carry no Replays link',
+       rows.every(function (r) { return row(r.id) && !part(r.id,'battle-option-replay') && !row(r.id).querySelector('img.mod-icon'); }));
+    ok('replays: the row date column holds the day and the time as two lines',
+       part('k1','battle-option-when') && part('k1','battle-option-when').children.length === 2);
+    ok('replays: Hits sends no retention commands and reads no replay availability',
+       !sent.some(function(p){return p.action==='replayKeep'||p.action==='replayLimit';}) && reads === 0);
   }).then(function () {
     D.index = keep.index; D.replays = keep.replays; D.battle = keep.battle;
     H.game = keepHost.game; H.canSend = keepHost.canSend; H.send = keepHost.send;

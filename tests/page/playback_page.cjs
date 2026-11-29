@@ -217,7 +217,8 @@ const reported = (host) => (host || []).filter((c) => c.action === 'playbackRepo
       // the battle clock moves when played (software WebGL in headless Chrome draws this scene slowly: frames are waited for)
       await page.send('Page.bringToFront');   // a background target gets no animation frames
       const before = await page.evaluate('MapBench.state().t');
-      await page.evaluate("document.getElementById('play').click()");
+      // since 28.11 after 1.39 a loaded battle plays by itself (playback.js autoStart): press play only if it stands
+      await page.evaluate("MapBench.state().playing || document.getElementById('play').click()");
       let after = null;
       for (let i = 0; i < 60; i++) {
         await new Promise(function (r) { setTimeout(r, 500); });

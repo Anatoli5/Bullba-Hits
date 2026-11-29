@@ -55,8 +55,9 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   state.choose('current',route.encode(link));assert.equal(state.opened,1);assert.equal(state.params.shot,route.encode(link));
   const app=fs.readFileSync(path.join(root,'web/app.js'),'utf8');
   assert.ok(app.includes('if(h.id!==selected||poseDetached)return;'));
-  // NOTEBOOK Y16 (22.11): the battle list's link opens the selected hit's shot when that battle is on screen (1.28's route)
-  assert.ok(app.includes('openPlayback(b.id,selectedRoute(b.id))')&&app.includes('if(!current||current.id!==battleId||selected==null||poseDetached)return null;'));
+  // NOTEBOOK Y16 (22.11) had the battle list's link open the selected hit's shot; since 28.11 (the user, D-128) Hits' battle
+  // rows carry no Replays link - the selected hit's link (placeReplayLink, above) is Hits' way into Replays
+  assert.ok(!app.includes('openPlayback(b.id,')&&!app.includes('battle-option-replay')&&app.includes('function(){openPlayback(id,route);}'));
   assert.ok(!app.includes("sendCommand('replayKeep'"));assert.ok(!app.includes("sendCommand('replayLimit'"));
   for(const asset of ['menu-icon.png','replays-icon.png','shot-route.js']){
     assert.ok(fs.existsSync(path.join(root,'web',asset)));

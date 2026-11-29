@@ -96,7 +96,8 @@
    estimateAimSampler -, then headed "Circle, estimate"), its figure and words armor-line.js circleFigure / circleText /
    CIRCLE_TITLES; the integral goes to Hits' worker (sampler.post), the frame takes one 3 ms slice of it at most (Hits'
    AIM_EST_SLICE). Not here: Hits' track chip (it reads the characteristics file through app.js).
-   WHERE ELSE COULD THE SHOT GO (U3; a plain screen tool since 1.19, the user on 1.18; alt()): the option "aim circle"
+   WHERE ELSE COULD THE SHOT GO (U3; a plain screen tool since 1.19, the user on 1.18; alt()) - OUT FOR NOW since 28.11
+   (R23a): CURSOR_RING false, the option not in the bar, nothing of it runs. The option "aim circle"
    in the bar (o.aimToggle, off by default, kept with the page's settings). On, once stopped at the hit with the eye at
    any position on the line (the glide done), the right cell reads the point under the cursor
    (Hits' viewer.inspect: one reading a frame, from the eye) and a cyan ring stands at the cursor on the HUD, over
@@ -127,8 +128,10 @@
    21.11: o.contact(hit event index, t) -> {point, dir} (scene: the page's placed hit point and the server segment's direction
    at the hit's clock t) or null, o.seen(id, t) -> whether the replay has the vehicle in sight then (the stub, BACKLOG 119);
    row() -> the row on screen or null; heldHits() -> its hit events' indices (the contact dot, BACKLOG 121) or null.
-   The top line also holds Look back (BACKLOG 120: the eye on the line turned to its source) and the gun's shell chips
-   (BACKLOG 122: Bullba Hits' shell switch; another shell's figures an estimate, said by a ⚠). */
+   The top line also holds Look back (BACKLOG 120: the eye on the line turned to its source) and the gun's shell tiles
+   (BACKLOG 122: Bullba Hits' shell switch; another shell's figures an estimate, said by a ⚠; 28.11, R23c: Hits' tile with
+   the type's icon, web/hit-rows.js shellTile, icons from o.iconDir, default 'icons/'). 28.11 (R23b): the bar is two
+   backings - the control part (the top line) over the information part (the figures), panelParts. */
 (function (root) {
   'use strict';
   var T = root.THREE;
@@ -144,9 +147,10 @@
   // the line is a STUB of STUB m arriving at the contact along the hit's own direction (the server's hit segment), the eye
   // STUB_EYE m out on it - a CONVENTION (the owner's numbers), marked by the bar's ⚠; where the shooter stood is not known
   var STUB = 100, STUB_EYE = 30;
-  // T2: the foliage slider's value forced for the mode (0 solid .. 1 gone; a guess by eye: the bush still reads); the
+  // T2: the foliage slider's value forced for the mode - the share of the foliage drawn at most (since 28.11 after 1.39: 1
+  // whole .. 0 none; before it, the see-through share 1 - this, the same 0.5; a guess by eye: the bush still reads); the
   // silhouette's opacity over what stands in front (a guess by eye)
-  var FOLIAGE = 0.5 /* 21.11, the user: 0.5 is already a strong see-through, no more */, SILHOUETTE = 0.5;
+  var FOLIAGE = 0.5 /* 21.11, the user: half see-through is already strong, no more */, SILHOUETTE = 0.5;
   // T3: Hits' colour of a recorded or estimated circle (viewer.js AIM_RING); a 0x1a sample is drawn between two ticks only
   // when they are at most AIM_GAP s apart (ticks are 0.1 s; the measured largest gap in the 2 s before 54 own shots 0.2 s);
   // the disc: the 0x39 strictly before the tracer whose gun stands at the shell's origin (replay_aim.py BEFORE, ORIGIN_GAP,
@@ -162,6 +166,11 @@
   var ALT_COARSE = 0.12, COARSE = 256, FINE = 1024, SLICE = 3;
   // Hits' live ring's colour (viewer.js AIM_LIVE, cyan), the alternative's ring on the HUD
   var ALT_COLOUR = '#5ee0ff';
+  // 28.11 (NOTEBOOK R23a, the user: "not really needed there" - for now): the alternative - the virtual aim circle at the
+  // cursor, Hits' emulated live ring (cyan) - is out of the shot view: its option is not put into the bar and aimOn() is
+  // false, so altOk() never starts it (no ring, no reading under the cursor, a click pins as without it). Its code and its
+  // stored setting (#sv-aim-circle, playback.js settingStore) stay; true brings it back. The recorded circles are not it.
+  var CURSOR_RING = false;
   // Adopt Hits' existing look where this origin can read it; file:// sharing is
   // browser-dependent. Impact look has one canonical helper and local controls
   // in both pages, so it also works when those file origins are isolated.
@@ -460,6 +469,18 @@
   function backReach(len, need) { return Math.max(len || 0, BACK_FRAME * (need > 0 ? need : 0)); }
   ARTY.serverRing = serverRing; ARTY.backReach = backReach; ARTY.BACK_FRAME = BACK_FRAME;
 
+  // THE PANEL'S TWO PARTS (28.11, NOTEBOOK R23b; the user: the panel overloaded, "scary to touch" - the controls got lost
+  // with the information starting right under them): the bar `.sv-bar` keeps its place and width and holds two backings
+  // with a gap between them, each the panels' --panel (shot-view.css .sv-part): `.sv-controls` first - what is pressed
+  // (the top line: the title and its marks, the shell tiles, Unpin, Look back, Replay episode, Leave) -, then `.sv-info` -
+  // what is read (the two cells' figures). -> {bar, controls, info}
+  function panelParts(make, controls, info) {
+    var bar = make('div', undefined, 'panel sv-bar'), c = make('div', undefined, 'sv-part sv-controls'), i = make('div', undefined, 'sv-part sv-info');
+    controls.forEach(function (x) { c.appendChild(x); }); info.forEach(function (x) { i.appendChild(x); });
+    bar.appendChild(c); bar.appendChild(i);
+    return { bar: bar, controls: c, info: i };
+  }
+
   function create(o) {
     var Data = root.ArmorInspectorData;
     if (Data && Data.setBase) Data.setBase(o.dataBase || '');
@@ -470,7 +491,7 @@
     var V3 = new T.Vector3(), scaleTmp = new T.Vector3(), box = new T.Box3(), size = new T.Vector2();
     var hitsBattles = {};
     // ---- the bar: what is shown, Replay episode, Leave; the pinned point's reading --------------------------------------
-    var bar = node('div', undefined, 'panel sv-bar'), title = node('span', '', 'sv-title');
+    var bar = null, title = node('span', '', 'sv-title');
     var again = node('button', 'Replay episode', 'sv-again'), leave = node('button', 'Leave', 'sv-leave');
     // U2, U3: the two cells - the recorded shot ("Hit line") and the other point ("Under the cursor" / "Pinned point") - as
     // Bullba Hits' panels: a heading, the chance or the share of alpha with the alpha muted, the circle's tile; then the
@@ -496,11 +517,12 @@
       s.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 19 18H1Z"/><path class="mark" d="M10 7.5v5M10 15.2v.2"/></svg>';
       return s;
     }
-    var figs = node('div', undefined, 'sv-figs'), cellA = cell('sv-hitline'), cellB = cell('sv-other'), unpin = node('button', '×', 'sv-unpin');
+    // 28.11 (R23b): Unpin, a control that stood in the pinned point's cell, stands in the control part (the top line)
+    var figs = node('div', undefined, 'sv-figs'), cellA = cell('sv-hitline'), cellB = cell('sv-other'), unpin = node('button', 'Unpin', 'sv-unpin');
     again.type = leave.type = unpin.type = 'button';
     again.title = 'Replay episode\nPlays the shot again from ' + BEFORE + ' s before it and stops at the hit.\n• The camera stays as you left it; click the shot’s row for the shooter’s view again\n• Played on, the shot view closes ' + AFTER + ' s after the hit';
     leave.title = 'Leave the shot view\nBack to the battle view: the free camera and your speed.\n• Esc does the same';
-    unpin.title = 'Unpin\nDrops the pinned point.';
+    unpin.title = 'Unpin\nDrops the pinned point: the right cell of the figures goes back to how to pin one.';
     again.onclick = function () { episode(true); };
     leave.onclick = function () { close(); };
     unpin.onclick = function () { if (S.viewer) S.viewer.unpin(); };
@@ -533,11 +555,11 @@
       shown(reconWarn, items.length > 0);
       reconWarn.title = 'Reconstructed, not recorded\nParts of this shot’s view are rebuilt by Bullba Replays; the replay does not record them.\n• ' + items.join('\n• ');
     }
-    cellB.head.appendChild(unpin); shown(unpin, false);
+    shown(unpin, false);
     figs.appendChild(cellA.el); figs.appendChild(cellB.el);
     // 21.11 (BACKLOG 119, 120, 122): the top line is one line whatever it holds (.sv-top: no wrap, the title cut first) -
-    // the title, the unknown shooter's ⚠, the gun's shell chips with the estimate's ⚠, the aim option, Look back, Replay
-    // episode, Leave. The two ⚠ keep their places when hidden, so nothing moves when one shows.
+    // the title, the unknown shooter's ⚠, the gun's shell tiles with the estimate's ⚠, the aim option (not while CURSOR_RING
+    // is off), Unpin (28.11, R23b: from the pinned point's cell), Look back, Replay episode, Leave. The two ⚠ keep their places when hidden, so nothing moves when one shows.
     var top = node('div', undefined, 'sv-top'), stubWarn = warnMark('Shooter’s place unknown'), shells = node('span', undefined, 'sv-shells');
     var shellWarn = warnMark('Estimate: another shell'), back = node('button', 'Look back', 'sv-back');
     back.type = 'button'; back.setAttribute('aria-pressed', 'false');
@@ -566,11 +588,12 @@
       if (h > 0) jump.style.height = h + 'px';
     }
     top.appendChild(title); top.appendChild(reconWarn); top.appendChild(stubWarn); top.appendChild(shells); top.appendChild(shellWarn);
-    // U3: the option of the aim circle at the cursor (the page's control, remembered with its settings), in the bar
-    var aimLabel = o.aimToggle ? o.aimToggle.closest('label') || o.aimToggle : null;
+    // U3: the option of the aim circle at the cursor (the page's control, remembered with its settings), in the bar - not
+    // while CURSOR_RING is off (28.11, R23a: it stays hidden where playback.html has it)
+    var aimLabel = CURSOR_RING && o.aimToggle ? o.aimToggle.closest('label') || o.aimToggle : null;
     if (aimLabel) { top.appendChild(aimLabel); aimLabel.hidden = false; }
-    top.appendChild(back); top.appendChild(again); top.appendChild(leave);
-    bar.appendChild(top); bar.appendChild(figs); bar.hidden = true;
+    top.appendChild(unpin); top.appendChild(back); top.appendChild(again); top.appendChild(leave);
+    bar = panelParts(node, [top], [figs]).bar; bar.hidden = true;
     document.body.appendChild(bar);
     window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.row) { close(); e.preventDefault(); } });
     // ---- Hits' viewer, hosted on this page's renderer and camera -------------------------------------------------------
@@ -1365,8 +1388,10 @@
       return shell ? 'Heat map: ' + (c && c.name ? c.name + ', ' : '') + Math.round(shell.penetration) + ' mm at ' + Math.round(S.rec.range) + ' m - nominal, not the rolled value' +
         (guess ? ' (assumed: the record does not name this shot’s shell)' : '') : 'No heat map: the record holds no shell for this shot';
     }
-    // ---- THE SHELL SWITCH (21.11, BACKLOG 122): Bullba Hits' shell chips of the shooter's gun (web/shot-shell.js chip, the
-    // same widget as Hits' scene heading); a chip re-reads everything for that shell by Hits' own path - the shell at the
+    // ---- THE SHELL SWITCH (21.11, BACKLOG 122): Bullba Hits' shell tiles of the shooter's gun (28.11, NOTEBOOK R23c: the
+    // tile with the shell type's icon of Hits' gun panel, web/hit-rows.js shellTile - before it the text chips of Hits' scene
+    // heading; the chip's tooltip, web/shot-shell.js chipTitle, kept with the type and penetration the chip's text read);
+    // a tile re-reads everything for that shell by Hits' own path - the shell at the
     // record's range (BullbaShotShell.shellAt, as Hits' updateShell and recorded() make it), viewer.configure (the heat map),
     // the hit line and its circle (hitLine), the other cell (pinShown, the alternative's figure). A shell this shot did not
     // fire: an estimate, said by the ⚠ after the chips only. A new row starts again from the shot's own shell.
@@ -1375,18 +1400,26 @@
       var rec = S.rec, ctx = rec && rec.context, list = (ctx && ctx.choices) || [];
       if (S.mode !== 'hits' || !rec || !rec.shell || list.length < 2) { shown(shellWarn, false); return; }
       var assumedI = ctx.index < 0 && rec.choice ? list.indexOf(rec.choice) : -1, hit = S.data && S.data.hit;
+      var SS = root.BullbaShotShell;
       list.forEach(function (c, i) {
-        var b = root.BullbaShotShell.chip(c, { actual: i === ctx.index, assumed: i === assumedI, second: c.vehicleMode === 1,
-          mode: root.ArmorShotContext && root.ArmorShotContext.modeLabel && hit ? root.ArmorShotContext.modeLabel(hit, c) : '', gunNotes: ctx.gunNotes },
-          function () { pickShell(i); });
-        b.type = 'button'; b.setAttribute('aria-pressed', String(i === S.shellI));
-        shells.appendChild(b);
+        var f = { actual: i === ctx.index, assumed: i === assumedI, second: c.vehicleMode === 1,
+          mode: root.ArmorShotContext && root.ArmorShotContext.modeLabel && hit ? root.ArmorShotContext.modeLabel(hit, c) : '', gunNotes: ctx.gunNotes };
+        shells.appendChild(root.BullbaRows.shellTile(c, { pressed: i === S.shellI, title: shellTileTitle(c, f), label: SS.SHELL_NAMES[c.kind] || c.kind,
+          dir: o.iconDir != null ? o.iconDir : 'icons/', onclick: function () { pickShell(i); } }));
       });
       var other = S.shellI !== ctx.index && S.shellI >= 0, c = list[S.shellI];
       shown(shellWarn, other);
       if (other) shellWarn.title = 'Estimate: another shell\nThe heat map and the figures are for the ' + (c ? c.name : 'chosen shell') +
         (ctx.index >= 0 ? ', which this shot did not fire.' : '; the record does not name the shell this shot fired.') +
         '\n• Nominal penetration at the recorded range, not the rolled value\n• The server’s outcome of this hit is the fired shell’s';
+    }
+    // a tile's tooltip: the chip's (its heading the shell, then whose it is, its points), the type and penetration the chip's
+    // text carried as points, and what a click does
+    function shellTileTitle(c, f) {
+      var t = root.BullbaShotShell.chipTitle(c, f), at = t.indexOf('\n'), head = at < 0 ? t : t.slice(0, at), rest = at < 0 ? '' : t.slice(at);
+      var cut = rest.indexOf('\n\nGun at the shot:'), gun = cut < 0 ? '' : rest.slice(cut); if (cut >= 0) rest = rest.slice(0, cut);
+      return head + rest + '\n• Type: ' + (root.BullbaShotShell.SHELL_NAMES[c.kind] || c.kind) + '\n• Penetration: ' + Math.round(c.penetration100) + ' mm' +
+        (f.actual ? '\n• Fired by this shot' : f.assumed ? '\n• Assumed fired by this shot' : '') + '\n• Click: the heat map and the figures with this shell' + gun;
     }
     function pickShell(i) {
       var rec = S.rec, v = S.viewer, list = rec && rec.context ? rec.context.choices : [], c = list[i], hit = S.data && S.data.hit;
@@ -1683,7 +1716,7 @@
       hud2d.globalAlpha = 1;
     }
     // ---- WHERE ELSE COULD THE SHOT GO (U3; a plain screen tool since 1.19) ----------------------------------------------
-    function aimOn() { return !!(o.aimToggle && o.aimToggle.checked); }
+    function aimOn() { return !!(CURSOR_RING && o.aimToggle && o.aimToggle.checked); }
     // The option on, stopped at the hit and camera travel complete, Hits' scene and shell there.
     function altOk() {
       var v = S.viewer;

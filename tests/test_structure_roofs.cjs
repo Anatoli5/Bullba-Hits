@@ -35,13 +35,24 @@ ok('a material is the module of its id', () => {
   assert.deepStrictEqual([m('n_wood1_1', MWS), m('n_wood0_1', MWS), m('n_wood3_2', MWS), m('d_wood2_1', MWS), m('d_wood0_2', MWS)], [1, 1, 2, -1, -2]);
   assert.deepStrictEqual([m('n_0_7', SHED), m('n_wood0_9', SHED), m('d_wood0_9', SHED), m('d_other', {})], [0, 0, -100, -100]);
 });
-ok('a broken wall breaks its roof at the same time, the item keeps its own event', () => {
-  const cid = 0x7f80, lookup = { wgde: { chunks: Uint32Array.from([cid, 0, 1]), ranges: Uint32Array.from([0, 0]), inst: Uint32Array.from([7]) },
-    bsmi: Int32Array.from([7, 0, 0]), tree: Int32Array.from([]), groupCls: [], carry: { 0: MB.structureModules(SHED).carry } };
-  const d = MB.destruction([[10, 0, cid, 'destroyedModules', [0, 0, 73 << 1]], [12, 0, cid, 'destroyedModules', [0, 0, 77 << 1]]], lookup, [], { explosions: [] });
-  assert.deepStrictEqual(d.events, [[10, 0, 0, 0, 0, 0], [10, 0, 0, 0, 0, 4], [12, 0, 0, 0, 0, 4]]);
+// 28.11 after 1.39 (the user in the game client 2.4.2.0): a roof whose wall broke is GONE in the game - no roof piece over
+// the rubble; 1.39 showed its destroyed-state model (d_wood1_*, a battered roof at 3-7 m) in the air. A module that fell
+// with its carrier is marked (7th field 1: hidden whole, intact and remains); its own break keeps the remains swap.
+const shedLookup = () => ({ wgde: { chunks: Uint32Array.from([0x7f80, 0, 1]), ranges: Uint32Array.from([0, 0]), inst: Uint32Array.from([7]) },
+  bsmi: Int32Array.from([7, 0, 0]), tree: Int32Array.from([]), groupCls: [], carry: { 0: MB.structureModules(SHED).carry } });
+ok('a broken wall takes its roof away at the same time (marked: fell with its carrier), the item keeps its own event', () => {
+  const cid = 0x7f80;
+  const d = MB.destruction([[10, 0, cid, 'destroyedModules', [0, 0, 73 << 1]], [12, 0, cid, 'destroyedModules', [0, 0, 77 << 1]]], shedLookup(), [], { explosions: [] });
+  assert.deepStrictEqual(d.events, [[10, 0, 0, 0, 0, 0], [10, 0, 0, 0, 0, 4, 1], [12, 0, 0, 0, 0, 4]]);
   assert.deepStrictEqual(d.byItem[0], [10, 0, 0, 0, 0, 0]);
   assert.strictEqual(d.stats['module carried by a broken one'], 1);
+});
+ok('a roof broken by its own hit keeps its remains; its wall falling later takes it away (carrier wins from then)', () => {
+  const cid = 0x7f80;
+  const d = MB.destruction([[5, 0, cid, 'destroyedModules', [0, 0, 77 << 1]], [10, 0, cid, 'destroyedModules', [0, 0, 73 << 1]]], shedLookup(), [], { explosions: [] });
+  assert.deepStrictEqual(d.events, [[5, 0, 0, 0, 0, 4], [10, 0, 0, 0, 0, 0], [10, 0, 0, 0, 0, 4, 1]]);
+  const own = MB.destruction([[5, 0, cid, 'destroyedModules', [0, 0, 77 << 1]]], shedLookup(), [], { explosions: [] });
+  assert.deepStrictEqual(own.events, [[5, 0, 0, 0, 0, 4]]);
 });
 
 // ---- part 2: his battle
@@ -57,12 +68,13 @@ function loadRaw(dir) {
   raw.loadRes = e => { throw new Error('not in the parts: ' + e.path); };
   return raw;
 }
-// playback.js MOD_SHADER: is a vertex of code c shown under the instance's destroyed-mask dm
-function shown(c, dm) {
+// playback.js MOD_SHADER: is a vertex of code c shown under the instance's destroyed-mask dm and gone-mask gm (28.11 after
+// 1.39: a module that fell with its carrier - neither its intact nor its remains drawn)
+function shown(c, dm, gm) {
   const whole = ((dm >>> 23) & 1) === 1;
-  if (c > 0.5) return !whole && ((dm >>> (c - 1)) & 1) === 0;
+  if (c > 0.5) return !whole && ((dm >>> (c - 1)) & 1) === 0 && ((gm >>> (c - 1)) & 1) === 0;
   if (c < -99) return whole;
-  if (c < -0.5) return whole || ((dm >>> (-c - 1)) & 1) === 1;
+  if (c < -0.5) return (whole || ((dm >>> (-c - 1)) & 1) === 1) && ((gm >>> (-c - 1)) & 1) === 0;
   return !whole;
 }
 
@@ -73,26 +85,45 @@ function shown(c, dm) {
   const map = (await MB.build(loadRaw(path.join(FIX, '05_prohorovka')), { gameplay: info.record.gameplay, minimapFit: false, cache: null })).map;
   const objs = map.objects;
   const d = MB.destruction(b.destroyed, map.lookup, b.scenario || [], { explosions: [], kindOf: ri => objs[ri] ? objs[ri].destructible : null });
-  // the instance of a structure by its name and place; its intact / remains vertices shown at time t
+  // the instance of a structure by its name and place; its intact / remains vertices shown at time t (or under the given
+  // masks), and the highest shown vertex above the model's origin (metres)
   function instance(name, x, z) {
     const ri = objs.findIndex(o => o.name === name); assert.ok(ri >= 0, name + ' on the map');
     const o = objs[ri], vr = map.visual[o.vis];
     let best = -1, bd = Infinity;
     for (let k = 0; k < o.n; k++) { const q = o.visK[k], dd = Math.hypot(vr.m[q * 12 + 9] - x, vr.m[q * 12 + 11] - z); if (dd < bd) { bd = dd; best = k; } }
     assert.ok(bd < 1, name + ' near ' + x + ', ' + z + ' (' + bd.toFixed(1) + ' m)');
-    return { ri, k: best, vr, at: (t) => {
-      let dm = 0; d.events.forEach(e => { if (e[0] <= t && e[3] === ri && e[4] === best && (e[2] === 0 || e[2] === 1)) dm = (dm | (1 << (e[2] === 1 ? 23 : e[5]))) >>> 0; });
-      const M = vr.mod || new Int8Array(vr.nv), out = { intact: 0, remains: 0, whole: 0 };
-      for (let i = 0; i < M.length; i++) if (shown(M[i], dm)) out[M[i] > 0 ? 'intact' : M[i] < 0 ? 'remains' : 'whole']++;
+    function masked(dm, gm) {
+      const M = vr.mod || new Int8Array(vr.nv), out = { intact: 0, remains: 0, whole: 0, top: -Infinity };
+      for (let i = 0; i < M.length; i++) if (shown(M[i], dm, gm)) {
+        out[M[i] > 0 ? 'intact' : M[i] < 0 ? 'remains' : 'whole']++;
+        out.top = Math.max(out.top, +(vr.pmin[1] + vr.p[i * 3 + 1] / 65535 * vr.prange[1]).toFixed(2));
+      }
       return out;
+    }
+    return { ri, k: best, vr, masked, at: (t) => {
+      let dm = 0, gm = 0;
+      d.events.forEach(e => {
+        if (!(e[0] <= t && e[3] === ri && e[4] === best && (e[2] === 0 || e[2] === 1))) return;
+        if (e[2] === 0 && e[6] === 1) gm = (gm | (1 << e[5])) >>> 0; else dm = (dm | (1 << (e[2] === 1 ? 23 : e[5]))) >>> 0;
+      });
+      return masked(dm, gm);
     } };
   }
   const end = b.meta.end;
   const house = instance('hd_bld_SU_207_Shed_01', 102.3, 82.1), h = house.at(end);
   console.log('# his house (Shed_01 at 102.3, 82.1) at the end: shown intact ' + h.intact + ', remains ' + h.remains + ', whole ' + h.whole
-    + '; events ' + d.events.filter(e => e[2] === 0 && e[3] === house.ri && e[4] === house.k).map(e => e[0] + ':' + e[5]).join(' '));
+    + ', highest shown ' + h.top + ' m; events ' + d.events.filter(e => e[2] === 0 && e[3] === house.ri && e[4] === house.k).map(e => e[0] + ':' + e[5] + (e[6] ? 'c' : '')).join(' '));
   ok('his house: nothing of it standing once its four walls broke (1.38: the four roofs, 1267 vertices)', () => assert.strictEqual(h.intact + h.whole, 0, JSON.stringify(h)));
-  ok('his house: the roofs\' remains on the ground (1.38: only the walls\', 354 vertices)', () => assert.ok(h.remains > 354, JSON.stringify(h)));
+  ok('his house: the walls\' remains on the ground (354 vertices)', () => assert.ok(h.remains >= 354, JSON.stringify(h)));
+  // 1.39: the four roofs' remains (d_wood1_5..8, 1218 vertices, up to 7.3 m) shown in the air
+  ok('his house: no roof in the air once its four walls broke - no shown vertex above 2 m (1.39: 7.31 m)', () => assert.ok(h.top <= 2, JSON.stringify(h)));
+  const own = house.masked(1 << 4, 0);
+  ok('a roof broken by its own hit while its walls stand keeps its destroyed-state model (d_wood1_5, 248 vertices)', () => {
+    const M = house.vr.mod; let n5 = 0, r5 = 0;
+    for (let i = 0; i < M.length; i++) if (shown(M[i], 1 << 4, 0)) { if (M[i] === 5) n5++; if (M[i] === -5) r5++; }
+    assert.ok(n5 === 0 && r5 === 248 && own.top > 6, JSON.stringify({ n5, r5, own }));
+  });
   const shed = instance('hd_bld_EU_252_MiddleWoodShed_01', 98.7, -41.2), s = shed.at(end);
   console.log('# MiddleWoodShed_01 at 98.7, -41.2 (both modules broken at 64.5 s) at the end: ' + JSON.stringify(s));
   // its static floor 's_nd0' (no module: it stays in the game too) is the 'whole' left
@@ -100,7 +131,7 @@ function shown(c, dm) {
   ok('the shed\'s remains on the ground (1.38: those of n_wood0/2/3 never shown)', () => assert.ok(s.remains > 129, JSON.stringify(s)));
   const ruin = instance('hd_bld_SU_204_VHouse_02', -559, 41.8), r = ruin.at(0);
   console.log('# the ruin SU_204_VHouse_02 at -559, 41.8 (six walls broken before the battle) at the start: ' + JSON.stringify(r));
-  ok('a house ruined before the battle has no roof in the air at the start (1.38: six roofs)', () => assert.strictEqual(r.intact, 0, JSON.stringify(r)));
+  ok('a house ruined before the battle has no roof in the air at the start (1.38: six roofs; 1.39: their remains up to 6.4 m)', () => assert.ok(r.intact === 0 && r.top <= 2, JSON.stringify(r)));
   console.log('# carried modules broken with their carrier in this battle: ' + (d.stats['module carried by a broken one'] || 0));
   console.log(passed + ' passed');
 })().catch(e => { console.error(e); process.exit(1); });

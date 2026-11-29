@@ -1476,6 +1476,11 @@
     // 28.11: a structure's carried modules fall with the first module that carries them (structureModules; the replay
     // names only the carrier): per instance each module's earliest break, carried on through the chain, an event for each
     // carried module not broken by then (after byItem, which keeps each item's own event)
+    // 28.11 after 1.39 (the user in the game client 2.4.2.0, the same shed): a carried module whose carrier broke is gone
+    // in the game - no roof piece over the rubble - while 1.39 showed its remains (d_wood1_*, a battered roof 3-7 m up)
+    // in the air. Its event carries a 7th field 1 (fell with its carrier: playback.js hides its intact and remains
+    // alike), at its first carrier's break even when it broke by itself before (the carrier wins from then); a module
+    // broken only by its own hit keeps its remains (the event without the 7th field).
     var carry = lookup.carry || {}, down = new Map();
     ev.forEach(function (e) {
       if (e[2] !== 0 || !carry[e[3]]) return;
@@ -1483,17 +1488,21 @@
       var o = m.own.get(e[5]); if (!o || e[0] < o[0]) m.own.set(e[5], [e[0], e[1]]);
     });
     down.forEach(function (m) {
+      var fell = new Map();   // module k -> its first carrier's break (own or fallen), through the chain
       m.own.forEach(function (v, k) { m.at.set(k, v); });
       for (var changed = true; changed;) {
         changed = false;
         carry[m.r].forEach(function (c) {
           var by = m.at.get(c[0]); if (!by) return;
-          for (var q = 1; q < c.length; q++) { var was = m.at.get(c[q]); if (!was || by[0] < was[0]) { m.at.set(c[q], by); changed = true; } }
+          for (var q = 1; q < c.length; q++) {
+            var f = fell.get(c[q]); if (!f || by[0] < f[0]) { fell.set(c[q], by); changed = true; }
+            var was = m.at.get(c[q]); if (!was || by[0] < was[0]) { m.at.set(c[q], by); changed = true; }
+          }
         });
       }
-      m.at.forEach(function (v, k) {
-        var own = m.own.get(k); if ((own && own[0] <= v[0]) || k >= MAX_MODULES) return;
-        ev.push([v[0], v[1], 0, m.r, m.k, k]); inc('module carried by a broken one');
+      fell.forEach(function (v, k) {
+        if (k >= MAX_MODULES) return;
+        ev.push([v[0], v[1], 0, m.r, m.k, k, 1]); inc('module carried by a broken one');
       });
     });
     scenarioSwitches(scenario || [], lookup.scenario || []).forEach(function (sw) {

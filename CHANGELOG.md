@@ -2,6 +2,24 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.40 (2026-11-28)
+
+- Hits and Replays: the battle list is wider, so the map name has room and reads whole for usual names; the start date and time stand in two short lines.
+- Hits: the battle rows no longer carry the Replays icon; the selected hit's Replays link opens the battle there.
+- Replays: the battle tile on the top line keeps the vehicle tile and its flag inside its frame; the tile grows with a long map name, and on a narrow window the map name is shortened first.
+- Replays: the Foliage slider now says how much of the foliage is drawn: 1 (default) whole, 0 none; your setting keeps its look.
+- Replays: Team tint moved to the top line, beside Foliage.
+- Replays: the markers over the vehicles are a little more solid (85 %, was 78 %); Settings > marker opacity sets it.
+- Replays: play / pause is an icon, and a new start-over button beside it goes back to the very beginning of the replay.
+- Replays: before the battle starts, the countdown shows at the top centre of the scene, as in the game.
+- Replays: a battle you open starts playing by itself; the full-screen switch and a shot opened from Hits keep their moment.
+- Replays: the time bar shows one clock, the time from the start of the replay; the slider takes the freed room.
+- Replays: in the shot view, everything between the camera and the target is see-through, also right in front of the target and just past its outline; the amber marking of objects on the shell's path no longer fills them in.
+- Replays: the shot view's panel is split in two: its controls (camera, Replay episode, the shell switch, Unpin, Leave) on one backing, the shot's figures on a second one under it, with a gap between them.
+- Replays: the shot view's shell switch shows the shells as tiles with their type's icon, the same tiles as Hits' gun panel.
+- Replays: the shot view no longer offers the aim circle at the cursor (the cyan ring); the recorded circles are drawn as before.
+- Replays: when a wall of a house breaks, the roof piece it held goes with it, as in the game, instead of hanging battered in the air; a roof hit by itself while its walls stand still shows its broken look.
+
 ## 1.39 (2026-11-28)
 
 - Hits: the signs of map objects on the hit line are now plain, very light squares (no hole, no rim), grey at 15% by default; Settings > Scene > Map objects on the hit line sets their colour (five swatches) and opacity.

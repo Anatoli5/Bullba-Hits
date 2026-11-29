@@ -1033,12 +1033,15 @@
   }
   // Module code per vertex (build.py module_code): 0 always (gone when the whole object is destroyed), k+1 intact
   // module k, -(k+1) remains of module k, -100 remains of the whole. Per instance a destroyed-mask: bits 0..22
-  // modules, bit 23 the whole object.
+  // modules, bit 23 the whole object. 28.11 after 1.39 (docs/DEFECTS.md D-126): per instance a second mask, iGone,
+  // bits 0..22 - a module that fell with the module carrying it (mapbuild9.js destruction, the event's 7th field 1) is
+  // drawn neither intact nor as remains (the game: no roof over its broken wall). A second attribute because one float
+  // holds integers exactly only up to 2^24 (24 bits are taken).
   var MOD_SHADER = [
-    '{ uint dm = uint(iDead + 0.5); bool whole = ((dm >> 23u) & 1u) == 1u; bool vis;',
-    '  if (aMod > 0.5) { uint mk = uint(aMod - 0.5); vis = !whole && ((dm >> mk) & 1u) == 0u; }',
+    '{ uint dm = uint(iDead + 0.5); uint gm = uint(iGone + 0.5); bool whole = ((dm >> 23u) & 1u) == 1u; bool vis;',
+    '  if (aMod > 0.5) { uint mk = uint(aMod - 0.5); vis = !whole && ((dm >> mk) & 1u) == 0u && ((gm >> mk) & 1u) == 0u; }',
     '  else if (aMod < -99.0) vis = whole;',
-    '  else if (aMod < -0.5) { uint mk = uint(-aMod - 0.5); vis = whole || ((dm >> mk) & 1u) == 1u; }',
+    '  else if (aMod < -0.5) { uint mk = uint(-aMod - 0.5); vis = (whole || ((dm >> mk) & 1u) == 1u) && ((gm >> mk) & 1u) == 0u; }',
     '  else vis = !whole;',
     '  if (!vis) gl_Position = vec4(0.0, 0.0, 2.0, 1.0); }'].join('\n');
   // outside the playable box: uOutside 0 as is, 1 dimmed, 2 hidden (per instance flag iOut)
@@ -1049,12 +1052,21 @@
   // left out when it lies inside the cone from the eye onto the target's bounding sphere and nearer than the sphere - so
   // the obstacle and the hit both show, and nothing vanishes. The terrain, other vehicles and the shadow pass are not
   // touched. Off (uCutOn 0): one uniform test a pixel.
+  // 28.11 after 1.39 (the user: of one fence some sections went see-through, others stayed solid): the cut reaches up to
+  // the target's centre (was: the sphere's front, so anything within a radius in front of the target - a fence hugging the
+  // tank - stayed solid); the target itself is never cut (vehicles carry no withCut: only the map's objects - modules,
+  // atlas, rocks - and the path objects' amber overlay), what stands behind its centre stays solid. The cone is CUT_GROW
+  // times the sphere wide at the target (a choice: a quarter more), so a section at the outline's edge is not left solid.
+  var CUT_GROW = 1.25;
+  // the cone's radius at the target fed to the shader (uCutR) for a target sphere of `radius`
+  function cutCone(radius) { return radius * CUT_GROW; }
+  // end cutCone
   var CUT_SEE = 0.5, cutU = { uCutOn: { value: 0 }, uCutT: { value: new T.Vector3() }, uCutR: { value: 0 }, uCutSee: { value: CUT_SEE } };
   var CUT_VERTEX = '\n vCutP = mvPosition.xyz;';
   var CUT_HEAD = 'uniform float uCutOn;\nuniform vec3 uCutT;\nuniform float uCutR;\nuniform float uCutSee;\nvarying vec3 vCutP;\n' +
     'const float CUT_BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);\n';
   var CUT_MAIN = 'void main() {\n if (uCutOn > 0.5) { float cTl = length(uCutT); vec3 cTd = uCutT / max(cTl, 1e-4); float cS = dot(vCutP, cTd);' +
-    ' if (cS > 0.0 && cS < cTl - uCutR) { vec3 cQ = vCutP - cTd * cS; float cR = uCutR * cS / max(cTl, 1e-4);' +
+    ' if (cS > 0.0 && cS < cTl) { vec3 cQ = vCutP - cTd * cS; float cR = uCutR * cS / max(cTl, 1e-4);' +
     ' if (dot(cQ, cQ) < cR * cR) { ivec2 cSq = ivec2(mod(floor(gl_FragCoord.xy), 4.0)); if ((CUT_BAYER[cSq.x + cSq.y * 4] + 0.5) / 16.0 < uCutSee) discard; } } }\n';
   function withCut(sh) {
     Object.assign(sh.uniforms, cutU);
@@ -1064,7 +1076,7 @@
   function withModules(material, depth) {
     material.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outsideU;
-      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iOut;\nuniform float uOutside;\nvarying float vOutDim;\n' +
+      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nuniform float uOutside;\nvarying float vOutDim;\n' +
         sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + MOD_SHADER +
           '\n vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
       if (!depth) sh.fragmentShader = 'varying float vOutDim;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vOutDim;');
@@ -1089,7 +1101,7 @@
         var vr = visRecs[rec.vis], vk = u16(rec.visK), vo = vr.rec.out ? u8(vr.rec.out) : null;
         for (k = 0; k < rec.n; k++) { base.push(vr.base[vk[k]]); if (vo) outFlags[k] = vo[vk[k]]; }
       }
-      objRecs[ri] = { rec: rec, base: base, mesh: null, dead: new Float32Array(rec.n), out: outFlags };
+      objRecs[ri] = { rec: rec, base: base, mesh: null, dead: new Float32Array(rec.n), gone: new Float32Array(rec.n), out: outFlags };
     });
   }
   var collisionState = 'absent';
@@ -1109,6 +1121,7 @@
           var im = new T.InstancedMesh(g, mat, rec.n);
           im.customDepthMaterial = depth;
           g.setAttribute('iDead', new T.InstancedBufferAttribute(entry.dead, 1));
+          g.setAttribute('iGone', new T.InstancedBufferAttribute(entry.gone, 1));
           g.setAttribute('iOut', new T.InstancedBufferAttribute(entry.out, 1));
           for (k = 0; k < rec.n; k++) im.setMatrixAt(k, base[k]);
           im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.name = rec.name;
@@ -1136,7 +1149,7 @@
   function withAtlas(material, depth) {
     material.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outsideU; sh.uniforms.uTexel = atlasTexel;
-      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iOut;\nattribute vec4 aRect;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec4 vRect;\n' +
+      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nattribute vec4 aRect;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec4 vRect;\n' +
         sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + MOD_SHADER +
           '\n vRect = aRect; vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
       if (!depth) sh.fragmentShader = 'uniform vec2 uTexel;\nvarying float vOutDim;\nvarying vec4 vRect;\n' + sh.fragmentShader
@@ -1161,7 +1174,7 @@
     var u = { uRockTex: { value: tex }, uRockM: { value: vecs } };
     material.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outsideU; Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iOut;\nattribute vec2 aUv2;\nattribute float aRockMat;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec2 vUv2;\nvarying float vRockMat;\n' +
+      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nattribute vec2 aUv2;\nattribute float aRockMat;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec2 vUv2;\nvarying float vRockMat;\n' +
         sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + MOD_SHADER +
           '\n vUv2 = aUv2; vRockMat = aRockMat; vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
       sh.fragmentShader = 'precision highp sampler2DArray;\nuniform sampler2DArray uRockTex;\nuniform vec4 uRockM[' + vecs.length + '];\nvarying float vOutDim;\nvarying vec2 vUv2;\nvarying float vRockMat;\n' + sh.fragmentShader
@@ -1238,15 +1251,16 @@
         g.setAttribute('aRockMat', new T.BufferAttribute(new Float32Array(u8(rec.rock.mat)), 1));
         info.rockModels = (info.rockModels || 0) + 1;
       }
-      var im = new T.InstancedMesh(g, rock ? rockMat : mat, rec.n), dead = new Float32Array(rec.n);
+      var im = new T.InstancedMesh(g, rock ? rockMat : mat, rec.n), dead = new Float32Array(rec.n), gone = new Float32Array(rec.n);
       im.customDepthMaterial = depth;
       g.setAttribute('iDead', new T.InstancedBufferAttribute(dead, 1));
+      g.setAttribute('iGone', new T.InstancedBufferAttribute(gone, 1));
       g.setAttribute('iOut', new T.InstancedBufferAttribute(rec.out ? new Float32Array(u8(rec.out)) : new Float32Array(rec.n), 1));
       for (k = 0; k < rec.n; k++) im.setMatrixAt(k, base[k]);
       im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.name = rec.name;
       im.castShadow = true; im.receiveShadow = true;
       layers.visual.add(im);
-      visRecs[vi] = { rec: rec, base: base, mesh: im, dead: dead };
+      visRecs[vi] = { rec: rec, base: base, mesh: im, dead: dead, gone: gone };
       info.visualTris = (info.visualTris || 0) + rec.nt * rec.n; info.visualInstances = (info.visualInstances || 0) + rec.n;
     });
   }
@@ -1306,6 +1320,9 @@
   // (showFoliage) is what the slider SHOWS too; the store keeps foliageOwn (settingOwn), never that value - forced into
   // the saved control on 21.11, 0.8 was written as the user's setting and the foliage stayed see-through everywhere.
   // A move while the shot view is open is the user's: the forced value is dropped for the rest of that episode.
+  // 28.11 after 1.39 (the user: the scale read backwards): the slider is how much of the foliage is DRAWN - 1 whole (the
+  // default), 0 none - and uSee = 1 - that; a value stored by an older build (see-through share) is turned once by
+  // settingsRead (version 7). The shot view's forced value is a drawn share too: the scene shows at most that much.
   var foliageOwn = null;
   function setFoliage(k) {
     if (k != null) $('rng-foliage').value = k;
@@ -1313,8 +1330,8 @@
     showFoliage();
   }
   function showFoliage() {
-    var v = foliageForced != null ? Math.max(foliageOwn || 0, foliageForced) : (foliageOwn || 0);
-    fadeU.uSee.value = v; $('rng-foliage').value = v; $('foliage-v').textContent = v.toFixed(2);
+    var own = foliageOwn != null ? foliageOwn : 1, v = foliageForced != null ? Math.min(own, foliageForced) : own;
+    fadeU.uSee.value = 1 - v; $('rng-foliage').value = v; $('foliage-v').textContent = v.toFixed(2);
   }
   // the settings store's own(el): the value kept for a control that may show a passing one (undefined: its shown value)
   function settingOwn(el) { return el.id === 'rng-foliage' && foliageOwn != null ? String(foliageOwn) : undefined; }
@@ -1700,9 +1717,10 @@
   function resetDestruction() {
     objRecs.concat(visRecs).forEach(function (e) {
       if (!e) return;
-      e.dead.fill(0);
+      e.dead.fill(0); if (e.gone) e.gone.fill(0);
       if (!e.mesh) return;
       e.mesh.geometry.attributes.iDead.needsUpdate = true;
+      if (e.mesh.geometry.attributes.iGone) e.mesh.geometry.attributes.iGone.needsUpdate = true;
       for (var k = 0; k < e.base.length; k++) e.mesh.setMatrixAt(k, e.base[k]);
       e.mesh.instanceMatrix.needsUpdate = true;
     });
@@ -1739,13 +1757,14 @@
         if (vr) { vr.dead[ev[4]] = (vr.dead[ev[4]] | (1 << 23)) >>> 0; if (vr.mesh) vr.mesh.geometry.attributes.iDead.needsUpdate = true; }
       } else if (type === 0 || type === 1) {
         var e = objRecs[ev[3]];
-        var bit = type === 1 ? 23 : ev[5];
+        // 28.11 after 1.39: a module that fell with its carrier (7th field 1) goes into the gone-mask, not the destroyed one
+        var bit = type === 1 ? 23 : ev[5], mask = type === 0 && ev[6] === 1 ? 'gone' : 'dead', attr = mask === 'gone' ? 'iGone' : 'iDead';
         if (e) {
-          e.dead[ev[4]] = (e.dead[ev[4]] | (1 << bit)) >>> 0;
-          if (e.mesh) e.mesh.geometry.attributes.iDead.needsUpdate = true;
+          e[mask][ev[4]] = (e[mask][ev[4]] | (1 << bit)) >>> 0;
+          if (e.mesh) e.mesh.geometry.attributes[attr].needsUpdate = true;
         }
         var vo = visOf(ev[3], ev[4]);
-        if (vo) { vo.r.dead[vo.k] = (vo.r.dead[vo.k] | (1 << bit)) >>> 0; vo.r.mesh.geometry.attributes.iDead.needsUpdate = true; }
+        if (vo) { vo.r[mask][vo.k] = (vo.r[mask][vo.k] | (1 << bit)) >>> 0; vo.r.mesh.geometry.attributes[attr].needsUpdate = true; }
       } else if (type === 2 || type === 3) {
         if (!poseFall(ev, t)) falling.push(ev);
       } else if (type === 4) {
@@ -1880,6 +1899,14 @@
   // end markerLayout
   var MARKER_W = 104, MARKER_H = markerLayout(MARKER_W).h, MARKER_PX = 3, MARKER_K = 2 * Math.tan(55 / 2 * Math.PI / 180) / 720, MARKER_GAP = 2.5, MARKER_LIFT = 8;
   var MARKER_COL = { own: { name: '#d8c78f', bar: 'rgba(200,168,84,.75)' }, ally: { name: '#b2cfa4', bar: 'rgba(104,160,84,.75)' }, enemy: { name: '#e2aa9f', bar: 'rgba(190,92,78,.75)' } };
+  // the markers' opacity (28.11 after 1.39, the user: too see-through, the nickname's own .72 on top): one factor over the whole
+  // sprite - nickname, name, HP bar together; Settings > marker opacity (percent), 85 by default (0.78 before)
+  var markerAlpha = 0.85;
+  function setMarkerAlpha() {
+    var a = Math.max(0.3, Math.min(1, (+$('rng-marker-a').value || 85) / 100));
+    markerAlpha = a; $('marker-a-v').textContent = Math.round(a * 100) + ' %';
+    (vehicles || []).forEach(function (rec) { (rec.parts || []).forEach(function (p) { if (p.bar) p.bar.material.opacity = a; }); });
+  }
   function drawMarker(r, hp) {
     var c = r.canvas, ctx = c.getContext('2d'), k = MARKER_PX, W = MARKER_W * k, col = MARKER_COL[r.role] || MARKER_COL.ally, L = markerLayout(MARKER_W);
     var NICK = 'rgba(225,228,232,.72)';
@@ -2135,7 +2162,7 @@
       // MARKER_LIFT px higher on screen (the sprite's centre below its own bottom edge)
       var canvas = document.createElement('canvas'); canvas.width = MARKER_W * MARKER_PX; canvas.height = MARKER_H * MARKER_PX;
       var tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace;
-      var bar = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false, transparent: true, opacity: 0.78 }));
+      var bar = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false, transparent: true, opacity: markerAlpha }));
       bar.scale.set(MARKER_W * MARKER_K, MARKER_H * MARKER_K, 1); bar.center.set(0.5, -MARKER_LIFT / MARKER_H); bar.renderOrder = 10; g.add(bar);
       layers.vehicles.add(g);
       // round 5d: the hull's footprint for the halo (its model's bounds in the vehicle's frame: x right, z forward)
@@ -3138,9 +3165,34 @@
   // ------------------------------------------------------------------ playback, meter, switches
   var t = 0, playing = false, speed = 1, lastFrame = 0;
   var intervals = [], cpuTimes = [];
-  function togglePlay() { playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; }
+  // 28.11 after 1.39 (the user): the button shows its action as an icon - a triangle to play, two bars to pause
+  var PLAY_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 2v12l10-6z" fill="currentColor"/></svg>';
+  var PAUSE_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M3 2h4v12H3zM9 2h4v12H9z" fill="currentColor"/></svg>';
+  function playLook() {
+    var b = $('play'); b.innerHTML = playing ? PAUSE_ICON : PLAY_ICON; b.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    b.title = playing ? 'Pause\nStops the replay at this moment.\n• Space does the same' : 'Play\nPlays the replay from the moment shown.\n• Space does the same';
+  }
+  function togglePlay() { playing = !playing; playLook(); }
   $('play').onclick = togglePlay;
   $('slider').oninput = function () { t = +this.value; };
+  // start over: the time bar's own seek to 0 (its handler), so playing or paused stays as it is
+  $('restart').onclick = function () { var s = $('slider'); s.value = 0; s.oninput(); };
+  // THE COUNTDOWN (28.11 after 1.39, the user): while the replay's time is before the battle's start (tBattle, the start
+  // of the battle's period 3 - the one owner of battle time on this page) the seconds left, counting down as the game
+  // shows them; null from the start on, or with no start known (tBattle 0)
+  function countdownAt(now, start) { return start > 0 && now < start ? Math.ceil(start - now - 1e-6) : null; }
+  // end countdownAt
+  var countdownShown;
+  function showCountdown() {
+    var n = battle ? countdownAt(t, tBattle) : null;
+    if (n === countdownShown) return;
+    countdownShown = n; $('countdown').hidden = n == null; if (n != null) $('countdown-n').textContent = String(n);
+  }
+  // AUTOSTART (28.11 after 1.39, the user): a battle opened plays by itself. A page that carries a moment keeps it: the
+  // full-screen switch's state (at, cam, play: restoreView sets play as it was), a shot link (Hits' link or the carried
+  // shot view: the shot view runs its own episode and its play)
+  function autoStart(p) { return !!p && p.at == null && p.cam == null && !p.shot; }
+  // end autoStart
   // the speed is a setting (remembered with the others): the hidden #speed-value holds it, the 1/8..x8 buttons set it
   // (round 13: 1/2, 1/4, 1/8 - every effect runs on the battle clock t, so it slows with it)
   var SPEEDS = [0.125, 0.25, 0.5, 1, 2, 4, 8];
@@ -3174,6 +3226,7 @@
   $('sw-grain').onchange = function () { setGrain(this.checked); };
   $('rng-grain').oninput = function () { setGrain($('sw-grain').checked); };
   $('rng-tint').oninput = function () { setTeamTint(); };
+  $('rng-marker-a').oninput = function () { setMarkerAlpha(); };
   $('sel-vcolor').onchange = function () { setVehicleColor(); };
   $('rng-vbright').oninput = function () { setVehicleColor(); };
   $('rng-foliage').oninput = function () { setFoliage(); };
@@ -3495,6 +3548,7 @@
       // the object as it stood: its remains' vertices (module code < 0, MOD_SHADER) left out
       pathMat.onBeforeCompile = function (sh) {
         sh.vertexShader = 'attribute float aMod;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n if (aMod < -0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
+        withCut(sh);   // 28.11 after 1.39: the same see-through cut as the objects, or the tint fills their holes again
       };
       pathMat.customProgramCacheKey = function () { return 'path-ghost'; };
       pathMarkMat = new T.MeshBasicMaterial({ color: look.tint, depthTest: false, transparent: true });
@@ -3532,7 +3586,7 @@
   function cutUpdate() {
     if (!cutWorld) { cutU.uCutOn.value = 0; return; }
     camera.updateMatrixWorld();
-    cutU.uCutT.value.copy(cutWorld).applyMatrix4(camera.matrixWorldInverse); cutU.uCutR.value = cutR; cutU.uCutOn.value = 1;
+    cutU.uCutT.value.copy(cutWorld).applyMatrix4(camera.matrixWorldInverse); cutU.uCutR.value = cutCone(cutR); cutU.uCutOn.value = 1;
   }
   // the shot view's silhouette (T2): while on, the foliage's materials (leaves, far pictures, simple crowns; not bark) write
   // stencil 2 where they are drawn, so the shot view can show the target where a plant is in front of it
@@ -3750,7 +3804,7 @@
     var cms = performance.now() - c0;
     cpuTimes.push([now, cms]);
     if (costOn) costTick(now);
-    if (now - lastList > 250) { lastList = now; renderList(false); tickDestrList(); $('slider').value = t; $('time').textContent = fmt(t) + '  (battle ' + fmt(t - tBattle) + ')'; }
+    if (now - lastList > 250) { lastList = now; renderList(false); tickDestrList(); $('slider').value = t; $('time').textContent = fmt(t); showCountdown(); }   // 28.11 after 1.39 (the user): one clock on the bar, from the replay's start
     if (now - lastMeter > 500) {
       lastMeter = now;
       var iv = window3s(intervals, now), cp = window3s(cpuTimes, now);
@@ -4356,11 +4410,8 @@
   // ------------------------------------------------------------------ the battle selector (top line)
   // The battles of the hits page (data/index.js, the list app.js shows), newest first; choosing one opens it as the hits
   // page's 3D button does - this page with #battle=<id> (the host kept), the mod preparing it if it is not ready yet.
-  function battleWhen(seconds) {
-    if (!isFinite(seconds)) return '';
-    var d = new Date(seconds * 1000), pad = function (n) { return (n < 10 ? '0' : '') + n; };
-    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + ' · ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-  }
+  // the start day and time: hit-rows.js whenParts, the one format both pages use (a row shows them in two lines, whenCell)
+  function battleWhen(seconds) { return BullbaRows.whenText(BullbaRows.whenParts(seconds)); }
   // 19.11: the list is the replay FILES first (data/replay-files.js, the mod's replay_files: the game's replays folder and
   // the replay limit's keep folder, any player's, newest first; a file tied to a Hits battle opens under that battle's id),
   // then the Hits battles that have no file listed. Choosing either opens it the same way.
@@ -4368,10 +4419,12 @@
   // 23.11: the one namer of vehicle types on this page (BullbaRows.vehicleNamer over the client's vehicle list,
   // data/vehicles.js, read beside the index at the start); until it is read, or when it cannot be, the code names
   var NAMES = BullbaRows.vehicleNamer(null);
-  function fileWhen(f) {
+  // a replay file's start as its header writes it ('2026-11-28 14:05...') -> [day.month, hours:minutes] or null
+  function fileWhenParts(f) {
     var m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d)/.exec(f.when || '');
-    return m ? m[3] + '.' + m[2] + ' · ' + m[4] + ':' + m[5] : '';
+    return m ? [m[3] + '.' + m[2], m[4] + ':' + m[5]] : null;
   }
+  function fileWhen(f) { return BullbaRows.whenText(fileWhenParts(f)); }
   // round 14: a client's version as both spellings carry it - the list's client is the whole text of version.xml in the
   // user's game ('<version> v.2.4.1.1 #992 </version>'), a file's is its header's ('World of Tanks v.2.4.1.1 #992'):
   // compared as text they always differed, and every entry said "older client"
@@ -4433,7 +4486,7 @@
     var hb=isFile&&record.battle&&INDEX&&INDEX.battles&&INDEX.battles.find(function(b){return b.id===record.battle;});
     var tile=hb&&hb.vehicle||(record.vehicle?(typeof record.vehicle==='object'?record.vehicle:NAMES(record.vehicle)):null);
     return {special:specialOf(id),map:record.mapTitle||(hb&&hb.map)||record.map||'Unknown map',vehicle:tile,
-      when:isFile?fileWhen(record):battleWhen(Number(record.startedAt)),player:record.player||'',
+      whenParts:isFile?fileWhenParts(record):BullbaRows.whenParts(Number(record.startedAt)),player:record.player||'',
       // 23.11: mode name, players per team or the mode's tag, result (BullbaReplayMode.summary over the entry and the
       // table of the client's battle modes, web/battle-modes.js); a Hits battle's row has no results - its mode name only
       summary:BullbaReplayMode.summary(record)};
@@ -4462,7 +4515,7 @@
     var mark=formatMark(s),fmt=BullbaRows.node('span',undefined,'battle-option-formats');if(mark)fmt.appendChild(mark);row.appendChild(fmt);
     var vehicle=BullbaRows.node('span',undefined,'battle-option-vehicle');
     if(v.vehicle)vehicle.appendChild(BullbaRows.vehicleTile(v.vehicle,true));
-    row.appendChild(vehicle);row.appendChild(BullbaRows.node('span',v.when,'battle-option-when'));
+    row.appendChild(vehicle);row.appendChild(BullbaRows.whenCell(v.whenParts));
     var kind=replayKind(id),can=kind==='kept'||kind==='rolling',kept=keptForever(id,record.kept);
     var star=BullbaRows.node('button',kept?'★':'☆','battle-option-keep');star.type='button';star.setAttribute('aria-disabled',String(!can||!host.canSend()));star.setAttribute('aria-pressed',String(kept));
     star.setAttribute('aria-label',kept?'Return replay to replay limit':'Keep replay forever');
@@ -4481,7 +4534,7 @@
     var f=BID?files.filter(function(x){return (x.battle||x.id)===BID;})[0]:null,b=!f&&BID&&INDEX&&Array.isArray(INDEX.battles)?INDEX.battles.filter(function(x){return x&&x.id===BID;})[0]:null;
     var v=f?battleView(BID,f,true):b?battleView(BID,b,false):null,slot=$('replay-vehicle');
     var title=$('replay-title');title.textContent=v?v.map:BID?thisBattle||'This battle':'Choose a replay';if(v&&v.special)title.insertBefore(BullbaRows.modeMark(v.special),title.firstChild);
-    $('replay-sub').textContent=v?[v.when,v.player].filter(Boolean).join(' · '):'';
+    $('replay-sub').textContent=v?[BullbaRows.whenText(v.whenParts),v.player].filter(Boolean).join(' · '):'';
     slot.replaceChildren();if(v&&v.vehicle)slot.appendChild(BullbaRows.vehicleTile(v.vehicle,true));
   }
   function renderReplayMenu(files,battles){
@@ -4805,6 +4858,8 @@
   // version 6 (27.11, the user): the "smooth camera" checkbox became the "mouse smoothing" select - a remembered unchecked
   // box is its 'off', a checked one 'current'; and the vehicle brightness defaults to 1.5 - the remembered 1 the old
   // default wrote (every save writes every control) is dropped once
+  // version 7 (28.11 after 1.39, the user): the foliage slider turned round - it was the see-through share (0 solid), it is the
+  // drawn share (1 whole): a remembered value v reads 1 - v, the same picture
   // settingsRead (tests/test_playback_settings.cjs reads it from here to the "end settingsRead" line)
   function settingsRead(box) {
     var v = box && box.values && typeof box.values === 'object' ? box.values : null;
@@ -4815,13 +4870,16 @@
       if (typeof v['sw-smooth-cam'] === 'boolean' && !Object.prototype.hasOwnProperty.call(v, 'mouse-smoothing')) v['mouse-smoothing'] = v['sw-smooth-cam'] ? 'current' : 'off';
       delete v['sw-smooth-cam']; delete v['rng-vbright'];
     }
+    if (v && !(box.v >= 7) && v['rng-foliage'] != null && isFinite(+v['rng-foliage'])) {
+      v = Object.assign({}, v); v['rng-foliage'] = String(Number((1 - Math.max(0, Math.min(1, +v['rng-foliage']))).toFixed(2)));
+    }
     return v;
   }
   // end settingsRead
-  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 6,
+  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 7,
     read: settingsRead,
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
-    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-sky, #rng-foliage, #sw-flash, #speed-value, #sv-aim-circle')),
+    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-sky, #rng-foliage, #rng-tint, #sw-flash, #speed-value, #sv-aim-circle')),
     own: settingOwn });
   // Z12: the panel opacity holds from the first paint, the battle list page with no battle too (restore comes after the map)
   (function () { var pa = $('rng-panel-a'); pa.value = settingStore.peek(pa); pa.oninput(); })();
@@ -4929,12 +4987,14 @@
       buildImpostors(mapData.trees.kinds);
       settingStore.restore();  // runs every control's handler, the crowns' setCrowns among them
       // 21.11, once: a remembered foliage of exactly 0.8 is the shot view's forced value saved by the defect above, not a choice
-      try { if (!localStorage.getItem('bullba-foliage-fix') && Math.abs(+$('rng-foliage').value - 0.8) < 1e-6) { setFoliage(0); settingStore.remember($('rng-foliage'), 0); }
+      // (a drawn share since 28.11 after 1.39: that 0.8 see-through reads 0.2 here, the solid 0 it stood for 1)
+      try { if (!localStorage.getItem('bullba-foliage-fix') && Math.abs(+$('rng-foliage').value - 0.2) < 1e-6) { setFoliage(1); settingStore.remember($('rng-foliage'), 1); }
         localStorage.setItem('bullba-foliage-fix', '1'); } catch (e) {}
       $('reset-settings').onclick = function () { settingStore.reset(); BullbaSettings.impact.reset(); };
       restoreView();  // R5: the state the full-screen switch carried (time, camera, speed, play, follow, panel)
       warmPrograms();  // 23.11: the shaders of what appears later compiled now, not at its first sight
       openShotParam();  // 21.11 (BACKLOG 118): a shot carried by Hits' link or by that state
+      if (autoStart(params) && !playing) togglePlay();  // 28.11 after 1.39: an opened battle plays by itself
       window.__ready = { jsBuild: jsBuild, battleBuild: battleInfo, load: +(tLoaded - loadStart).toFixed(0), build: +(tBuilt - tLoaded).toFixed(0), impostors: +(performance.now() - tBuilt).toFixed(0), total: +(performance.now() - loadStart).toFixed(0),
         view: startKind, vehicles: vehicles.length, boxes: vehicles.filter(function (r) { return !r.md.model; }).length, shots: shots.length, own: own && own.type, ownId: own && own.id, owned: battle.vehicles.filter(function (v) { return v.own; }).length,
         destructionEvents: dEvents.length, s3tc: s3tc,

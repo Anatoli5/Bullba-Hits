@@ -2279,22 +2279,8 @@
   // are not allowed to carry (user, 21.09). `label` is the last resort for a missing DEVICE icon,
   // which would otherwise leave a blank square nobody can identify; every icon the page names ships
   // with it, so it is a broken-art net and not a caption.
-  function aimIcon(name, label, badge) {
-    var box = node('span', undefined, 'aim-icon');
-    var img = node('img');
-    img.alt = ''; img.setAttribute('aria-hidden', 'true'); img.draggable = false;
-    img.onerror = function () { this.remove(); box.appendChild(node('span', label, 'aim-icon-text')); };
-    img.src = 'web/icons/' + name + '.png';
-    box.appendChild(img);
-    if (badge) {
-      var over = node('img', undefined, 'aim-badge');
-      over.alt = ''; over.setAttribute('aria-hidden', 'true'); over.draggable = false;
-      over.onerror = function () { this.remove(); };
-      over.src = 'web/icons/' + badge + '.png';
-      box.appendChild(over);
-    }
-    return box;
-  }
+  // 28.11 (NOTEBOOK R23c): the one owner is web/hit-rows.js icon (shared with the Replays shot view's shell tiles)
+  function aimIcon(name, label, badge) { return Rows.icon(name, label, badge); }
   // The badge of a device's grade. The experimental tier has three of them, one per level, and the
   // level is the trailing digit of the client's own entry id (modernizedAimDrivesAimingStabilizer2 is
   // T2); the catalogue carries the stem and the flag that says to complete it.
@@ -4127,10 +4113,8 @@
   // The icon files ship with the page (web/icons); a missing one falls back to a short text badge.
   // The client names the icon after the shell type, and modern HE has one of its own; the record
   // carries no gold/premium flag, so a premium shell shows the base icon of its kind.
-  function shellIconName(c) {
-    if (!c || !c.kind) return '';
-    return c.kind === 'HIGH_EXPLOSIVE' && c.mechanics === 'MODERN' ? 'HIGH_EXPLOSIVE_MODERN' : c.kind;
-  }
+  // the icon's name: web/hit-rows.js shellIconName (one owner with the Replays shot view's shell tiles)
+  function shellIconName(c) { return Rows.shellIconName(c); }
   function shellIconTitle(c) {
     return tipJoin([c.name, 'One of the gun’s shells: pressed, the scene and the ⌖ shots use it.', '• Type: ' + (shellNames[c.kind] || c.kind), '• Penetration: ' + Math.round(c.penetration100) + ' mm',
       c.alpha > 0 ? '• Damage: ' + Math.round(c.alpha) + ' HP' : null,
@@ -4145,15 +4129,11 @@
     candidates.forEach(function (c, i) {
       if ((c.emuGun || '') !== emuShellGun) return;
       shown++;
-      var b = node('button', undefined, 'aim-shell');
-      b.type = 'button';
+      // The tile (web/hit-rows.js shellTile, the Replays shot view's too): the type's icon, the ability-gun mark of the
+      // heading list (so one glance matches the other), pressed by aria-pressed.
+      var b = Rows.shellTile(c, { pressed: $('shell-choice').value === 'saved:' + i, title: shellIconTitle(c), label: shellNames[c.kind] || c.kind,
+        onclick: function () { $('shell-choice').value = 'saved:' + i; selectShell(); } });
       b.dataset.shell = 'saved:' + i;
-      b.setAttribute('aria-pressed', String($('shell-choice').value === 'saved:' + i));
-      b.title = shellIconTitle(c);
-      b.appendChild(aimIcon(shellIconName(c), shellNames[c.kind] || c.kind));
-      // The ability-gun mark of the heading list, so one glance matches the other.
-      if (c.gunInstallation > 0) b.appendChild(node('span', '✦', 'aim-shell-mark'));
-      b.onclick = function () { $('shell-choice').value = 'saved:' + i; selectShell(); };
       box.appendChild(b);
     });
     box.hidden = !shown;
@@ -7126,12 +7106,9 @@
   // reads from the hits, which covers those older indexes too.
   var battleSummaries=[];
   function battleSummary(id){var i;for(i=0;i<battleSummaries.length;i++)if(battleSummaries[i].id===id)return battleSummaries[i];return null;}
-  // Secondary in a row: day and month without the year, then the start time. No hit count (user, 19.09).
-  function battleWhen(seconds){
-    if(!Number.isFinite(seconds))return '';
-    var d=new Date(seconds*1000),pad=function(n){return (n<10?'0':'')+n;};
-    return pad(d.getDate())+'.'+pad(d.getMonth()+1)+' \u00b7 '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
-  }
+  // Secondary in a row: day and month without the year, then the start time (hit-rows.js whenParts, the one format both
+  // pages use; a row shows them in two lines, Rows.whenCell). No hit count (user, 19.09).
+  function battleWhen(seconds){return Rows.whenText(Rows.whenParts(seconds));}
   function renderBattleList(){
     var list=$('battle-list'),id=$('battles').value;list.replaceChildren();
     if(!battleSummaries.length){list.appendChild(node('p','No battles yet.','empty'));return;}
@@ -7142,40 +7119,15 @@
       // with a mark; it opens, and its warnings name each missing key.
       o.appendChild(node('span',(b.map||'Unknown map')+(b.damaged?' \u26a0':''),'battle-option-map'));
       var slot=node('span',undefined,'battle-option-vehicle');if(b.vehicle)slot.appendChild(vehicleTile(b.vehicle,true));
-      o.appendChild(slot);o.appendChild(node('span',battleWhen(b.startedAt),'battle-option-when'));
-      // BACKLOG 104: the battle played over its map in 3D (web/playback.html; the mod prepares it the first time).
-      // BACKLOG 107: dimmed, and its words say why, when the battle's replay is no longer kept.
-      var kind=replayKind(b.id),gone=kind==='removed'||kind==='none';
-      var replay=Rows.openLink('Open battle in Bullba Replays',tipJoin(['Bullba Replays','Plays this whole battle over its map.',
-        '• With this battle on screen and a hit selected, opens that hit’s shot',
-        '• Replay retention is managed in Bullba Replays',
-        kind==='removed'?'• Its replay was removed by the replay limit; this opens only if the battle was prepared before':null,
-        kind==='none'?'• No replay is held for this battle; this opens if the replay file or a prepared battle is available':null]),function(){openPlayback(b.id,selectedRoute(b.id));},'span','web/replays-icon.png');
-      replay.classList.add('battle-option-replay');replay.classList.toggle('no-replay',gone);
-      replay.setAttribute('data-state',kind||'unknown');o.appendChild(replay);
+      // 28.11 (the user, D-128): no Replays link in a row any more - the open battle goes to Replays by the selected hit's
+      // link beside the model tile (placeReplayLink), any battle by Replays' own list
+      o.appendChild(slot);o.appendChild(Rows.whenCell(Rows.whenParts(b.startedAt)));
       var line=[b.vehicle&&b.vehicle.name,battleWhen(b.startedAt)].filter(Boolean).join(' \u00b7 ');
       o.title=(b.map||'Unknown map')+(line?'\n'+line:'')+(b.damaged?'\nDamaged: '+b.damaged+' recorded definition'+(b.damaged===1?' is':'s are')+' missing':'');
       o.onclick=function(){pickBattle(b.id);};
       list.appendChild(o);
     });
   }
-  // Read-only replay availability for the battle link. Retention belongs to Replays;
-  // this page sends no retention commands and does not change saved preferences.
-  var replayView=null,replayMissing=false,replayAsked={},replayStamp='';
-  function readReplays(){
-    if(replayMissing||!ArmorInspectorData.replays)return;
-    ArmorInspectorData.replays().then(function(v){
-      if(!v||typeof v!=='object')return;
-      var stamp=JSON.stringify(v);if(stamp===replayStamp)return;replayStamp=stamp;replayView=v;
-      Object.keys(replayAsked).forEach(function(id){if(replayKind(id,true)===(replayAsked[id].keep?'kept':'rolling'))delete replayAsked[id];});
-      renderBattleList();syncBattlePick();
-    },function(){if(!host.game)replayMissing=true;});
-  }
-  // A battle's replay: 'kept' (forever), 'rolling' (one of the last N), 'stream' (an older battle's stream the mod kept),
-  // 'removed' (by the limit), 'none', or '' while the mod's word is unknown.
-  // The rules and the words: web/replay-limit.js (20.11, shared with the replay viewer).
-  function replayKind(id,fileOnly){return BullbaReplayLimit.kind(replayView,replayAsked,id,fileOnly);}
-  function replayLimit(){return BullbaReplayLimit.limit(replayView);}
   // The 3D replay player of a battle (BACKLOG 104): its own page beside this one, with the host kept in its fragment.
   // In the game the 3D replay viewer has a window of its own (19.11, 'one mod, two entries'): the mod opens it on this
   // battle ('openReplays'); once the viewer stands the mod closes this window (21.11, BACKLOG 118: never two pages
@@ -8187,12 +8139,8 @@
     if(tr&&tr.shotId!=null)route.shotId=String(tr.shotId);
     return route;
   }
-  // The battle list's link (22.11, NOTEBOOK Y16: as before 1.28, with 1.28's exact route): the battle on screen with a hit
-  // selected - that hit's shot; otherwise null (the battle).
-  function selectedRoute(battleId){
-    if(!current||current.id!==battleId||selected==null||poseDetached)return null;
-    return replayShot((current.hits||[]).filter(function(h){return h.id===selected;})[0]);
-  }
+  // The selected hit's link to Replays (beside the model tile): Hits' one way into Replays since the battle rows lost
+  // theirs (28.11, D-128)
   function placeReplayLink(){
     var old=$('hits-replay-link');if(old){old.remove();scheduleLayout(LAYOUT_MODS);}
     if(!current)return;
@@ -10474,7 +10422,6 @@
   // The catalogue is read once at start when the fragment names a vehicle, whatever the remembered mode is.
   restoreSidebar();
   refresh();applyFragment(true);
-  readReplays();
   // One console line per fragment that reached this page without a reload (game.log in the game): whether the game's
   // window re-navigated to a new fragment keeps the page or loads it again (BACKLOG 94) is read from it.
   window.addEventListener('hashchange',function(){if(window.console)console.info('Bullba Hits page: new fragment without a reload ('+String(fragment().vehicle||'no vehicle')+')');applyFragment(false);});
@@ -10487,7 +10434,6 @@
     if(viewer){if(viewer.kick)viewer.kick();frameBadge();}
     refresh();if(sidebarMode==='vehicles')loadCatalogue();
     sweepTick();
-    readReplays();
     schedulePoll();
   }
   // THE SWEEPS OF EVERY VEHICLE: the characteristics (24.09) and the collision models (25.09), the user's decisions of

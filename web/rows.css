@@ -152,3 +152,16 @@
 .mode-mark{color:#f2c94c}
 .mode-mark{margin-right:.3em;cursor:help}
 option[data-special]{color:#f2c94c}
+/* THE ICON TILE AND THE SHELL TILE (28.11.2026, NOTEBOOK R23c; moved out of style.css unchanged): web/hit-rows.js icon
+   and shellTile build them - Hits' gun panel and the Replays shot view's shell switch. */
+.aim-shell{position:relative;display:flex;align-items:center;justify-content:center;width:30px;height:30px;min-height:0;flex:0 0 auto;padding:2px;border:1px solid #35475a;border-radius:4px;background:#0c151f;cursor:pointer}
+.aim-shell:hover{border-color:#6f8399}
+.aim-shell[aria-pressed=true]{border-color:var(--gold);background:#302b23}
+.aim-shell:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.aim-shell-mark{position:absolute;top:-3px;right:-2px;font-size:9px;line-height:1;color:var(--gold);text-shadow:0 1px 2px #000}
+.aim-icon{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%}
+.aim-icon img{width:100%;height:100%;object-fit:contain}
+.aim-icon-text{font-size:11px;color:var(--muted);text-align:center;line-height:1.2}
+/* The badge hangs over the icon's own corner at about half its size. Nothing here clips it and nothing
+   here moves the icon: it is taken out of the flow and the tile keeps its 46 px. */
+.aim-icon .aim-badge{position:absolute;left:-4px;bottom:-4px;width:52%;height:52%;object-fit:contain;pointer-events:none}

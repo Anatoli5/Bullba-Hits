@@ -3,7 +3,8 @@
    windows look like one product. Moved out of web/app.js unchanged; the styles are web/rows.css (moved out of style.css).
    No page state here: every function builds markup from what it is handed.
    BullbaRows {node, effects, tierRomans, classNames, roleFamilies, roleNames, nationNames, vehicleNation, vehicleWords,
-   vehicleNamer, vehicleTile, iconColumn, result, resultIcon, hitRow, openLink, modeMark, modeOption, modeWords}. */
+   vehicleNamer, vehicleTile, iconColumn, result, resultIcon, hitRow, openLink, modeMark, modeOption, modeWords, whenParts,
+   whenText, whenCell, icon, shellIconName, shellTile}. */
 (function (root) {
   'use strict';
   function node(tag,text,cls){var e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -161,7 +162,59 @@
     if(special){option.setAttribute('data-special',special.name||'');option.setAttribute('data-label',label);option.title=modeWords(special);}
     return option;
   }
-  root.BullbaRows={modeMark:modeMark,modeOption:modeOption,modeWords:modeWords,node:node,effects:effects,tierRomans:tierRomans,classNames:classNames,roleFamilies:roleFamilies,roleNames:roleNames,
+  // THE START DAY AND TIME OF A BATTLE (28.11.2026, D-128; the one copy of the format both pages' battle lists had each):
+  // whenParts(seconds) -> [day.month, hours:minutes] in local time, or null without a time; whenText(parts) the one-line
+  // form (tooltips, the Replays heading, native options); whenCell(parts) a row's date column, the day above the time
+  // (viewer.css .battle-option-when) - two short lines, so the column stays narrow and the map name takes the room.
+  function whenParts(seconds){
+    if(!Number.isFinite(seconds))return null;
+    var d=new Date(seconds*1000),pad=function(n){return (n<10?'0':'')+n;};
+    return [pad(d.getDate())+'.'+pad(d.getMonth()+1),d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})];
+  }
+  function whenText(parts){return parts?parts.join(' · '):'';}
+  function whenCell(parts){
+    var c=node('span',undefined,'battle-option-when');
+    if(parts){c.appendChild(node('span',parts[0],'battle-option-date'));c.appendChild(node('span',parts[1],'battle-option-time'));}
+    return c;
+  }
+  // THE ICON TILE AND THE SHELL TILE (28.11.2026, NOTEBOOK R23c: the Replays shot view's shell switch takes Hits' shell
+  // tiles; moved out of web/app.js aimIcon / shellIconName / paintGunShells' button unchanged, styles rows.css .aim-icon,
+  // .aim-shell). icon(name, label, badge, dir): the client's icon `name` from the folder `dir` (default 'web/icons/', the
+  // Viewer's; 'icons/' from a page in web/), `label` in its place when the file is missing, a grade `badge` over its corner.
+  // shellIconName(c): the client names the icon after the shell type, modern HE has its own; the record carries no
+  // gold/premium flag, so a premium shell shows the base icon of its kind. shellTile(c, {pressed, title, label, dir,
+  // onclick}): a shell as a tile button - its type's icon, the ability-gun mark ✦, pressed by aria-pressed.
+  var ICON_DIR='web/icons/';
+  function icon(name,label,badge,dir){
+    var at=dir==null?ICON_DIR:dir,box=node('span',undefined,'aim-icon'),img=node('img');
+    img.alt='';img.setAttribute('aria-hidden','true');img.draggable=false;
+    img.onerror=function(){this.remove();box.appendChild(node('span',label,'aim-icon-text'));};
+    img.src=at+name+'.png';
+    box.appendChild(img);
+    if(badge){
+      var over=node('img',undefined,'aim-badge');
+      over.alt='';over.setAttribute('aria-hidden','true');over.draggable=false;
+      over.onerror=function(){this.remove();};
+      over.src=at+badge+'.png';
+      box.appendChild(over);
+    }
+    return box;
+  }
+  function shellIconName(c){
+    if(!c||!c.kind)return '';
+    return c.kind==='HIGH_EXPLOSIVE'&&c.mechanics==='MODERN'?'HIGH_EXPLOSIVE_MODERN':c.kind;
+  }
+  function shellTile(c,f){
+    f=f||{};
+    var b=node('button',undefined,'aim-shell');
+    b.type='button';b.setAttribute('aria-pressed',String(!!f.pressed));
+    if(f.title)b.title=f.title;
+    b.appendChild(icon(shellIconName(c),f.label||c.kind,null,f.dir));
+    if(c.gunInstallation>0)b.appendChild(node('span','✦','aim-shell-mark'));
+    if(f.onclick)b.onclick=f.onclick;
+    return b;
+  }
+  root.BullbaRows={icon:icon,shellIconName:shellIconName,shellTile:shellTile,whenParts:whenParts,whenText:whenText,whenCell:whenCell,modeMark:modeMark,modeOption:modeOption,modeWords:modeWords,node:node,effects:effects,tierRomans:tierRomans,classNames:classNames,roleFamilies:roleFamilies,roleNames:roleNames,
     nationNames:nationNames,vehicleNation:vehicleNation,vehicleWords:vehicleWords,vehicleNamer:vehicleNamer,vehicleTile:vehicleTile,iconColumn:iconColumn,
     result:result,resultIcon:resultIcon,hitRow:hitRow,openLink:openLink};
 })(typeof window!=='undefined'?window:this);
