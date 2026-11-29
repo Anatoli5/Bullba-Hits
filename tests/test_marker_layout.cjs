@@ -26,5 +26,8 @@ ok(bar.y + bar.h <= L.h, 'the bar inside the marker');
 // the number is drawn on the bar, no more in the name's line
 const draw = src.slice(src.indexOf('  function drawMarker'), src.indexOf('  function buildMode'));
 ok(/line\(fit\(tileOf\(r\)\.name \|\| '', W - 4 \* k\), L\.name\.y \* k, col\.name\)/.test(draw), 'the name\'s line holds the name alone');
-ok(/L\.num\.y \* k, NICK\)/.test(draw), 'the number in the nickname\'s colour at the bar\'s middle');
+// 29.11 (the user on 1.40): the nickname a little stronger than the number - the same light grey, each its own alpha
+const grey = (n) => (new RegExp('(?:var |, )' + n +" = 'rgba\\(225,228,232,([\\d.]+)\\)'").exec(src) || [])[1];
+ok(/L\.num\.y \* k, MARKER_NUM\)/.test(draw) && /L\.nick\.y \* k, MARKER_NICK\)/.test(draw) && grey('MARKER_NUM') === '.72' && +grey('MARKER_NICK') > 0.72,
+  'the number in the nickname\'s light grey at the bar\'s middle; the nickname a little stronger');
 console.log('test_marker_layout: ' + checks + ' checks passed');

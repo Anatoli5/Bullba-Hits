@@ -36,7 +36,8 @@
      eye behind the aim point along the shell's fall, 25-95 m out - a reconstruction), still until the shot.
    The bar says which. FROM THE SHOT (20.11, NOTEBOOK T1: the tracer's clock) the eye no longer rides with the shooter: it
    travels forward on the shell's line, ending far enough from the contact to frame the collision target; on a recorded
-   arc (22.11) looking along the arc's tangent from the first frame (a cut at release), at the eased pace or - Settings'
+   arc (22.11) looking along the arc's tangent from the first frame, its position gliding from the aiming eye (29.11,
+   D-130: the arc starts at the recorded start - the gun view's eye - so no cut), at the eased pace or - Settings'
    experimental "camera at the shell's speed" (#sv-shell-clock) - at the shell's own clock. A short
    flight's camera presentation may finish after the battle stops at impact. Before release, another shooter's lens is
    a simulated framing chosen once from the client's zoom steps; own recorded pre-shot camera is preserved. The lens
@@ -112,8 +113,10 @@
    What cannot be had (outside the game; a replay the route refuses; a shot with no hit; a hit the battle does not list; a
    scene without its models; no WebGL 2) is not made up: the episode plays and the bar says what is missing.
 
-   BullbaShotView.create(o) -> {open(row), close(), active(), free(), camera(t), panned(), paint(t, now), overlay(),
-   clamp(t0, t1), state()};
+   BullbaShotView.create(o) -> {open(row), close(), active(), free(), camera(t), panned(), followed(on), owns(id),
+   paint(t, now), overlay(), clamp(t0, t1), state()}; followed(on): a follow the user asked for takes the camera (on) or
+   ended (29.11, who drives the camera: followed()); owns(id): a scene click on vehicle id is the view's pin, not a follow;
+   o.take() ends the page's follow when the view takes its camera back (Look back, Replay episode);
    o: {view (the element the canvas is in), camera, renderer, battle, hitsBattle, battleId, dataBase, vehicle(id), name(id),
    clock(t), seek(t), play(on), speed(v | null), orbit(eye, at) (scene coordinates), veil(r, on), look(r, material | null),
    recordedOk(id, t0, t1), recorded(id, t, pos, quat) -> fov | null, gunAt(id, t, matrix) -> matrix | null, delay(id) -> s,
@@ -437,9 +440,16 @@
     if (stop != null && t >= stop - 1e-6) tau = stoppedAt != null ? tau + Math.max(0, now - stoppedAt) / 1000 : Infinity;
     return tau;
   }
+  // THE EYE'S GLIDE AT RELEASE (29.11, D-130): the eye on the shot's line (`eye`, its start `start`) plus the offset of the
+  // aiming eye at release (`from`) from the line's start, faded out by the travel's smoothstep (1 at release, 0 at its
+  // end): the eye leaves from where the aiming camera stood. -> [x, y, z]
+  function glideEye(eye, start, from, smooth) {
+    var k = 1 - Math.max(0, Math.min(1, smooth));
+    return [eye[0] + (from[0] - start[0]) * k, eye[1] + (from[1] - start[1]) * k, eye[2] + (from[2] - start[2]) * k];
+  }
   var ARTY = { DIST: ARTY_DIST, MIN_PITCH: ARTY_MIN_PITCH, USABLE: ARTY_USABLE, MARK_N: MARK_N, tangentAt: tangentAt, arcD: arcD, arcU: arcU,
     lineFrame: lineFrame, easedFrame: easedFrame, artyFrame: artyFrame, flyToGround: flyToGround, fallAt: fallAt, rayHit: rayHit, fallMark: fallMark, segBox: segBox,
-    shellTau: shellTau };
+    shellTau: shellTau, glideEye: glideEye };
 
   // THE SERVER CIRCLE FROM THE SERVER'S GUN UPDATE (23.11, NOTEBOOK Z5). The dashed ring was taken only from packet 0x1a's
   // fields 3-10, and those hold the server reticle only while the game keeps it updated (battle.js markerRows' flag); at
@@ -520,8 +530,8 @@
     // 28.11 (R23b): Unpin, a control that stood in the pinned point's cell, stands in the control part (the top line)
     var figs = node('div', undefined, 'sv-figs'), cellA = cell('sv-hitline'), cellB = cell('sv-other'), unpin = node('button', 'Unpin', 'sv-unpin');
     again.type = leave.type = unpin.type = 'button';
-    again.title = 'Replay episode\nPlays the shot again from ' + BEFORE + ' s before it and stops at the hit.\n• The camera stays as you left it; click the shot’s row for the shooter’s view again\n• Played on, the shot view closes ' + AFTER + ' s after the hit';
-    leave.title = 'Leave the shot view\nBack to the battle view: the free camera and your speed.\n• Esc does the same';
+    again.title = 'Replay episode\nPlays the shot again from ' + BEFORE + ' s before it and stops at the hit.\n• The camera stays as you left it; following a vehicle, it comes back to the shot\n• Click the shot’s row for the shooter’s view again\n• Played on, the shot view closes ' + AFTER + ' s after the hit';
+    leave.title = 'Leave the shot view\nBack to the battle view: the free camera and your speed.\n• A vehicle you follow stays followed\n• Esc does the same';
     unpin.title = 'Unpin\nDrops the pinned point: the right cell of the figures goes back to how to pin one.';
     again.onclick = function () { episode(true); };
     leave.onclick = function () { close(); };
@@ -533,16 +543,15 @@
     function progress(text, tip) { placeholder(cellA, 'Hit line', text, tip || HIT_TIP); fillCircle(cellA, null); }
     // 22.11 (NOTEBOOK Y17), 23.11 (Z1): one ⚠ beside the title, its words in its tooltip, shown only when THIS shot has
     // something rebuilt that nothing else on screen marks: the simulated framing, the artillery view, a straight line for
-    // want of an arc or an arc moved off the drawn muzzle, the server circle taken from the server's gun update, the target
+    // want of an arc, the server circle taken from the server's gun update, the target
     // drawn from a model other than the record's (modelMatch, modelNote), an assumed shell. Not listed (always so, or marked elsewhere): the arc
-    // starting at the drawn muzzle, another vehicle's circle (dashed, its tile says "estimate").
+    // starting at the gun's pivot as recorded (29.11, D-130), another vehicle's circle (dashed, its tile says "estimate").
     var reconWarn = warnMark('Reconstructed, not recorded');
     function reconItems() {
       var out = [];
       if (S.view && S.view.detail) out.push(S.view.detail);
       if (S.line && !S.line.stub && S.data) {
         if (!S.line.path) out.push('Trajectory: ' + (S.line.why && S.line.why.text ? S.line.why.text + ', ' : 'no usable recorded arc, ') + 'a straight line to the end point');
-        else if (S.line.path.note) out.push('Trajectory: the recorded launch velocity and gravity, its end put on the hit point; ' + S.line.path.note);
       }
       if (S.reconFraming) out.push(S.reconFraming);
       if (S.serverFromGun) out.push('Server circle (dashed): taken from the server’s gun update - the game was not showing it then; its distance is the cursor point’s');
@@ -552,21 +561,21 @@
     }
     function reconShow() {
       var items = S.row ? reconItems() : [];
-      shown(reconWarn, items.length > 0);
+      reconWarn.hidden = !(items.length > 0);
       reconWarn.title = 'Reconstructed, not recorded\nParts of this shot’s view are rebuilt by Bullba Replays; the replay does not record them.\n• ' + items.join('\n• ');
     }
     shown(unpin, false);
     figs.appendChild(cellA.el); figs.appendChild(cellB.el);
     // 21.11 (BACKLOG 119, 120, 122): the top line is one line whatever it holds (.sv-top: no wrap, the title cut first) -
-    // the title, the unknown shooter's ⚠, the gun's shell tiles with the estimate's ⚠, the aim option (not while CURSOR_RING
-    // is off), Unpin (28.11, R23b: from the pinned point's cell), Look back, Replay episode, Leave. The two ⚠ keep their places when hidden, so nothing moves when one shows.
+    // the title with its ⚠ (reconstructed; the unknown shooter's place), the gun's shell tiles with the estimate's ⚠, the aim
+    // option (not while CURSOR_RING is off), Unpin (28.11, R23b: from the pinned point's cell), Look back, Replay episode, Leave.
     var top = node('div', undefined, 'sv-top'), stubWarn = warnMark('Shooter’s place unknown'), shells = node('span', undefined, 'sv-shells');
     var shellWarn = warnMark('Estimate: another shell'), back = node('button', 'Look back', 'sv-back');
     back.type = 'button'; back.setAttribute('aria-pressed', 'false');
     back.title = 'Look back along the shot\nTurns the eye on the shot’s line to face where the shell came from: its source in the centre, the wheel forward flies to it.\n' +
-      '• Click again: towards the target\n• From the free camera: back onto the shot’s line first\n• The aim circles and the sight are not drawn while looking back';
+      '• Click again: towards the target\n• Following a vehicle: the camera comes back to the shot\n• From the free camera: back onto the shot’s line first\n• The aim circles and the sight are not drawn while looking back';
     back.onclick = function () { lookBack(); };
-    shown(stubWarn, false); shown(shellWarn, false); shown(reconWarn, false);
+    stubWarn.hidden = true; reconWarn.hidden = true; shown(shellWarn, false);
     // 27.11 (the owner): the open shot's link to Bullba Hits (until then on each shots panel row): hit-rows.js openLink, the
     // widget Hits carries back here (rows.css .view-jump). 28.11 (the owner: before the shot bar's title it read as the
     // bar's icon): a row of its own under the page's top bar (o.jumpRow, playback.html #sv-jump-row), as tall as the bar's
@@ -587,7 +596,14 @@
       var h = o.jumpTile && o.jumpTile.getBoundingClientRect ? o.jumpTile.getBoundingClientRect().height : 0;
       if (h > 0) jump.style.height = h + 'px';
     }
-    top.appendChild(title); top.appendChild(reconWarn); top.appendChild(stubWarn); top.appendChild(shells); top.appendChild(shellWarn);
+    // 29.11 (the user on 1.40: the marks stood "at random places" - the title grew over the line's free room, so its marks
+    // stood at the room's far end, by the shells): each mark beside what it warns about. The title's two (what is rebuilt,
+    // where the shooter stood - both of the shot the title names) right after its text in one group, .sv-head, that takes
+    // the free room (the title shrinks, never grows); hidden they take no place - the group's room is fixed, so nothing
+    // else on the line moves when one shows. The shell estimate's right after the shells, its place kept.
+    var head = node('span', undefined, 'sv-head');
+    head.appendChild(title); head.appendChild(reconWarn); head.appendChild(stubWarn);
+    top.appendChild(head); top.appendChild(shells); top.appendChild(shellWarn);
     // U3: the option of the aim circle at the cursor (the page's control, remembered with its settings), in the bar - not
     // while CURSOR_RING is off (28.11, R23a: it stays hidden where playback.html has it)
     var aimLabel = CURSOR_RING && o.aimToggle ? o.aimToggle.closest('label') || o.aimToggle : null;
@@ -986,7 +1002,7 @@
     function lineStart() { return S.line && S.line.stub ? 1 - STUB_EYE / STUB : 0; }
     function syncTop() {
       var stub = !!(S.line && S.line.stub);
-      shown(stubWarn, stub);
+      stubWarn.hidden = !stub;
       if (stub) stubWarn.title = 'Shooter’s place unknown\nThe replay does not place ' + (S.row && S.row.shooter != null ? o.name(S.row.shooter) : 'the shooter') +
         ' at this shot: the line comes in along the hit’s own direction, and the eye stands ' + STUB_EYE + ' m out on it by convention.\n' +
         '• Known: the direction at the contact (the server’s hit segment)' + (S.row && S.row.shooter != null ? ', the shooter’s vehicle' : '') +
@@ -998,6 +1014,7 @@
     // towards the target. From the free camera (released): the eye goes back onto the line where it was on it, looking back.
     function lookBack() {
       if (!S.row || !S.line) return;
+      takeCamera();
       if (!S.fp) { S.fp = true; S.lastPose = null; S.glide = null; S.flip = true; altStop(); pose.fov = S.saved ? S.saved.fov : o.camera.fov; }
       else S.flip = !S.flip;
       S.manualLine = true; S.lookLine = true; S.stopAt = null;
@@ -1088,12 +1105,14 @@
       }
       // the stub (BACKLOG 119): the eye stands on it from the episode's start, no glide
       S.glided = f >= 1;
-      // 22.11: a recorded arc cuts at release - the position onto the arc, the look along its tangent (a blend of the look
-      // would turn the camera mid-flight: the user's fault on 1.28); only the straight fallback still glides
-      if (f < 1 && !L.path) {
-        fpPos.copy(lineEye);
-        fpPos.addScaledVector(lineAt.copy(S.glide.p).sub(L.a), 1 - smooth);
-        fpQ.copy(S.glide.q).slerp(lineQ, smooth);
+      // 22.11: on a recorded arc the look is along its tangent from release on (a blend of the look would turn the camera
+      // mid-flight: the user's fault on 1.28); only the straight fallback still blends the look. 29.11 (D-130): the
+      // position glides on both from where the aiming eye stood at release (ARTY.glideEye) - no cut; the gun's view
+      // stands at the recorded start, where the arc now begins, so its offset is nil and it moves exactly as before
+      if (f < 1) {
+        var ge = ARTY.glideEye([lineEye.x, lineEye.y, lineEye.z], [L.a.x, L.a.y, L.a.z], [S.glide.p.x, S.glide.p.y, S.glide.p.z], smooth);
+        fpPos.set(ge[0], ge[1], ge[2]);
+        if (!L.path) fpQ.copy(S.glide.q).slerp(lineQ, smooth); else fpQ.copy(lineQ);
       }
       else { fpPos.copy(lineEye); fpQ.copy(lineQ); }
       pose.position = fpPos; pose.quaternion = fpQ; pose.look = null;
@@ -1140,6 +1159,27 @@
       o.orbit(eye, grounded(at, FOCUS_FLOOR));
     }
     function panned() { if (!S.row) return; release(); S.lock = false; }
+    // WHO DRIVES THE CAMERA (29.11, the user: an action he takes gets its response; a blocked click is worse). The view
+    // drives it - its first person, then its orbit on the target - until the user takes it: a pan, a drag or the wheel
+    // (panned, release), or a follow he asks for (a team-list tile, a vehicle in the scene: playback.js setFollow ->
+    // followed(true)). Then the follow drives; the mode stays open, its episode plays or stands as it was. The view's own
+    // controls take the camera back (takeCamera: the follow ends through o.take): Look back onto the line, Replay episode
+    // into the camera state the follow took over (S.followedFrom). A follow ended any other way (a pan, a second click on
+    // the tile: followed(false)) leaves the camera free, as a pan does.
+    function followed(on) {
+      if (!S.row) return;
+      if (!on) { S.followedFrom = null; return; }
+      var was = S.followedFrom || { fp: S.fp, lock: S.lock, flip: S.flip, manualLine: S.manualLine, lookLine: S.lookLine };
+      release(); S.lock = false; S.followedFrom = was;
+    }
+    function takeCamera() {
+      var was = S.followedFrom; S.followedFrom = null;
+      if (was && o.take) o.take();
+      return was;
+    }
+    // whether a click on vehicle `id` in the scene is the view's own - Hits' pin on its target (the canvas' pointerup
+    // above) - and not a follow
+    function owns(id) { return !!S.row && id === S.target && S.mode === 'hits' && !!S.viewer && !!S.haveA && !(S.alt && S.alt.on); }
     // ---- opening a row ----------------------------------------------------------------------------------------------------
     function open(row) {
       close(true);
@@ -1394,7 +1434,9 @@
     // a tile re-reads everything for that shell by Hits' own path - the shell at the
     // record's range (BullbaShotShell.shellAt, as Hits' updateShell and recorded() make it), viewer.configure (the heat map),
     // the hit line and its circle (hitLine), the other cell (pinShown, the alternative's figure). A shell this shot did not
-    // fire: an estimate, said by the ⚠ after the chips only. A new row starts again from the shot's own shell.
+    // fire: an estimate, said by the ⚠ right after the tiles only. 29.11 (the user on 1.40: the icon was to be added to the
+    // name, not to replace it): a tile is the type's icon and the chip's text (chipLabel: ● fired, ◌ assumed, ◐ second mode,
+    // the type, the penetration, ✦). A new row starts again from the shot's own shell.
     function paintShells() {
       shells.replaceChildren();
       var rec = S.rec, ctx = rec && rec.context, list = (ctx && ctx.choices) || [];
@@ -1404,7 +1446,7 @@
       list.forEach(function (c, i) {
         var f = { actual: i === ctx.index, assumed: i === assumedI, second: c.vehicleMode === 1,
           mode: root.ArmorShotContext && root.ArmorShotContext.modeLabel && hit ? root.ArmorShotContext.modeLabel(hit, c) : '', gunNotes: ctx.gunNotes };
-        shells.appendChild(root.BullbaRows.shellTile(c, { pressed: i === S.shellI, title: shellTileTitle(c, f), label: SS.SHELL_NAMES[c.kind] || c.kind,
+        shells.appendChild(root.BullbaRows.shellTile(c, { pressed: i === S.shellI, title: shellTileTitle(c, f), label: SS.SHELL_NAMES[c.kind] || c.kind, text: SS.chipLabel(c, f),
           dir: o.iconDir != null ? o.iconDir : 'icons/', onclick: function () { pickShell(i); } }));
       });
       var other = S.shellI !== ctx.index && S.shellI >= 0, c = list[S.shellI];
@@ -1413,13 +1455,11 @@
         (ctx.index >= 0 ? ', which this shot did not fire.' : '; the record does not name the shell this shot fired.') +
         '\n• Nominal penetration at the recorded range, not the rolled value\n• The server’s outcome of this hit is the fired shell’s';
     }
-    // a tile's tooltip: the chip's (its heading the shell, then whose it is, its points), the type and penetration the chip's
-    // text carried as points, and what a click does
+    // a tile's tooltip: the chip's (its heading the shell, then whose it is, its points) and what a click does, before the
+    // gun's state at the shot (29.11: the type, the penetration and the fired / assumed marks are the tile's own text again)
     function shellTileTitle(c, f) {
-      var t = root.BullbaShotShell.chipTitle(c, f), at = t.indexOf('\n'), head = at < 0 ? t : t.slice(0, at), rest = at < 0 ? '' : t.slice(at);
-      var cut = rest.indexOf('\n\nGun at the shot:'), gun = cut < 0 ? '' : rest.slice(cut); if (cut >= 0) rest = rest.slice(0, cut);
-      return head + rest + '\n• Type: ' + (root.BullbaShotShell.SHELL_NAMES[c.kind] || c.kind) + '\n• Penetration: ' + Math.round(c.penetration100) + ' mm' +
-        (f.actual ? '\n• Fired by this shot' : f.assumed ? '\n• Assumed fired by this shot' : '') + '\n• Click: the heat map and the figures with this shell' + gun;
+      var t = root.BullbaShotShell.chipTitle(c, f), cut = t.indexOf('\n\nGun at the shot:'), gun = cut < 0 ? '' : t.slice(cut); if (cut >= 0) t = t.slice(0, cut);
+      return t + '\n• Click: the heat map and the figures with this shell' + gun;
     }
     function pickShell(i) {
       var rec = S.rec, v = S.viewer, list = rec && rec.context ? rec.context.choices : [], c = list[i], hit = S.data && S.data.hit;
@@ -1777,14 +1817,18 @@
     // ---- the episode ----------------------------------------------------------------------------------------------------
     // keep (the Replay episode button, the user 20.11): the camera is left as the user put it - a free camera stays free where
     // it stands, a first-person one keeps its place along the shell's line; only opening a row puts the default view back
+    // 29.11: the camera a follow took (followed) comes back with Replay episode as the follow found it; the episode a row
+    // opens with (keep false) leaves a follow the user asked for while it was being made
     function episode(keep) {
       if (!S.row) return;
+      var was = keep ? takeCamera() : null;
+      if (was) { S.fp = was.fp; S.lock = was.lock; S.flip = was.flip; S.manualLine = was.manualLine; S.lookLine = was.lookLine; S.lastPose = null; S.glide = null; syncTop(); }
       altStop(); S.stopAt = S.arrivedAt = null; S.glided = false;
       if (keep && S.fp && S.line && S.t >= S.line.t && S.manualLine) S.endU = Math.max(0, S.u);   // the flight ends on the line, not behind the gun
       S.manualLine = false; S.travelLast = null;
       if (keep && S.lookLine) S.manualLine = true;
       o.seek(S.start); S.armed = true;
-      if (!keep) { S.fp = true; S.lock = true; S.lastPose = null; S.u = lineStart(); S.flip = false; S.lookLine = false; syncTop(); }
+      if (!keep && !S.followedFrom) { S.fp = true; S.lock = true; S.lastPose = null; S.u = lineStart(); S.flip = false; S.lookLine = false; syncTop(); }
       if (S.viewer && S.mode === 'hits') { S.viewer.holdShot(true); S.held = true; }
       S.glide = null;
       o.speed(SPEED); o.play(true);
@@ -1990,6 +2034,7 @@
       if (S.pathObjs && o.pathGhosts) o.pathGhosts(null, null);
       S.pathObjs = null;
       dropJump();
+      S.followedFrom = null;
       S.mode = null; S.row = null; S.armed = false; S.held = null; S.haveA = false; S.data = null; S.rec = null; S.veiled = false; S.posed = false; S.match = null;
       shown(unpin, false); shown(cellA.tile, false); shown(cellB.tile, false);
       if (!reopen) { bar.hidden = true; if (was) o.speed(null); exit(); }
@@ -2028,7 +2073,7 @@
         other: bar.hidden ? null : { name: cellB.name.textContent, label: cellB.chance.textContent, chips: rowsText(cellB),
           circle: cellB.tile.style.visibility === 'hidden' ? null : cellB.tileHead.textContent + ' ' + cellB.tileVal.textContent },
         aimOption: aimOn(), alt: S.alt ? { why: S.alt.why || null, radius100: S.alt.r100 || null, fine: S.alt.fine } : null, lens: { fov: o.camera.fov, zoom: o.camera.zoom }, inMode: !!S.saved,
-        view: S.view ? S.view.kind : null, firstPerson: !!S.fp, focusLocked: !!S.lock,
+        view: S.view ? S.view.kind : null, firstPerson: !!S.fp, focusLocked: !!S.lock, followed: !!S.followedFrom,
         line: S.line ? { t: S.line.t, length: S.line.len, along: S.u, on: onLine(), stub: !!S.line.stub } : null, hud: !hudCanvas.hidden, lookBack: !!S.flip,
         shellChosen: S.shellI, shellEstimate: shellWarn.style.visibility !== 'hidden',
         sight: sightImg.arcade ? 'game' : (sightWhy || 'not read'), estimate: S.estimate ? (S.estimate.why || 'drawn') : null, disc: S.disc ? S.disc.angle : null };
@@ -2037,7 +2082,7 @@
     // contact dot the page keeps while the view holds the shot (BACKLOG 121: playback.js fxStep)
     function heldHits() { return S.row ? S.row.hits.map(function (h) { return h.index; }) : null; }
     return { open: open, close: function () { close(false); }, active: function () { return !!S.row; }, row: function () { return S.row; }, heldHits: heldHits,
-      free: function () { return !!S.row; }, heldPose: heldPose, targetPose: targetPose, drawsShot: drawsShot, camera: camera, panned: panned, paint: paint, overlay: overlay, clamp: clamp, state: state, viewer: function () { return S.viewer; },
+      free: function () { return !!S.row; }, heldPose: heldPose, targetPose: targetPose, drawsShot: drawsShot, camera: camera, panned: panned, followed: followed, owns: owns, paint: paint, overlay: overlay, clamp: clamp, state: state, viewer: function () { return S.viewer; },
       paintMaterial: paintMat, bar: bar,
       // 28.11: Settings > Shot view target moved - its look on the open shot's model at once (ownLook)
       relook: function () { if (S.row && S.viewer && S.mode === 'hits') ownLook(S.viewer, o.ownLook ? o.ownLook() : null, S.look); } };

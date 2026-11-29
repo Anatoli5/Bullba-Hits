@@ -82,6 +82,33 @@ ok('hit-rows.js shellTile: a tile button with its type\'s icon from the folder g
   assert.ok(g.children[1] && g.children[1].className === 'aim-shell-mark' && g.children[1].textContent === '✦', 'the ability-gun mark');
   for (const k of ['ARMOR_PIERCING', 'ARMOR_PIERCING_CR', 'HOLLOW_CHARGE', 'HIGH_EXPLOSIVE', 'HIGH_EXPLOSIVE_MODERN'])
     assert.ok(fs.existsSync(path.join(WEB, 'icons', k + '.png')), k + '.png ships');
+  // no text asked (Bullba Hits' gun panel): the icon alone, as before
+  assert.deepStrictEqual(t.children.map((c) => c.className), ['aim-icon']);
+});
+ok('shellTile with a text: the icon, then the text beside it (as the vehicle tile\'s flag with its name); the text carries the ✦ itself', () => {
+  const t = R.shellTile({kind: 'ARMOR_PIERCING_CR', gunInstallation: 1}, {text: '◌ APCR 240 ✦', label: 'APCR'});
+  assert.deepStrictEqual(t.children.map((c) => c.className), ['aim-icon', 'aim-shell-text']);
+  assert.strictEqual(t.children[1].textContent, '◌ APCR 240 ✦');
+  assert.ok(/\bwith-text\b/.test(t.className), 'a tile with a text is marked for its width');
+  const css = rule(ROWS_CSS, '.aim-shell.with-text'), sv = rule(SV_CSS, '.sv-shells .aim-shell.with-text');
+  assert.ok(css && css.width === 'auto', 'rows.css: a tile with text is as wide as it needs', css);
+  assert.ok(sv && sv.width === 'auto', 'shot-view.css: the same in the top line', sv);
+  assert.ok(rule(ROWS_CSS, '.aim-shell-text'), 'rows.css .aim-shell-text');
+  // Bullba Hits' gun panel asks for no text: its tiles keep their look
+  assert.ok(!/text:/.test(takeFunction(APP, 'paintGunShells')), 'Hits\' gun panel passes no text');
+});
+
+// ---- (B, 29.11) the warning marks stand beside what they warn about --------------------------------------------------
+ok('the top line: the title and its two marks (reconstructed, shooter\'s place) in one group, then the shells and the shell estimate\'s mark', () => {
+  assert.ok(/head\.appendChild\(title\); head\.appendChild\(reconWarn\); head\.appendChild\(stubWarn\);/.test(SV_SRC), 'the title\'s marks in the title\'s group');
+  assert.ok(/top\.appendChild\(head\); top\.appendChild\(shells\); top\.appendChild\(shellWarn\);/.test(SV_SRC), 'the shell estimate after the shells');
+  assert.ok(!/top\.appendChild\(reconWarn\)|top\.appendChild\(stubWarn\)/.test(SV_SRC));
+  const head = rule(SV_CSS, '.sv-head'), title = rule(SV_CSS, '.sv-title');
+  assert.ok(head && head.display === 'flex' && /^1 1 /.test(head.flex) && head['min-width'] === '0', 'the group takes the free room', head);
+  assert.ok(title && /^0 1 /.test(title.flex), 'the title does not grow: its marks stand right after its text', title);
+  // a hidden mark of the title takes no place (else a shown second mark stands off the title); the group's room is fixed,
+  // so nothing else on the line moves when one shows
+  assert.ok(/reconWarn\.hidden = !/.test(takeFunction(SV_SRC, 'reconShow')) && /stubWarn\.hidden = !stub/.test(takeFunction(SV_SRC, 'syncTop')));
 });
 ok('the shot view\'s switch draws each shell of the gun as that tile, the shot\'s own pressed, its tooltip in the page\'s form', () => {
   const shells = make('span'), warn = make('span'), picked = [];
@@ -93,13 +120,17 @@ ok('the shot view\'s switch draws each shell of the gun as that tile, the shot\'
     takeFunction(SV_SRC, 'shellTileTitle') + '\n' + takeFunction(SV_SRC, 'paintShells') + '\nreturn paintShells;');
   f({BullbaRows: R, BullbaShotShell: SS}, {}, S, shells, warn, () => {}, (i) => picked.push(i))();
   assert.strictEqual(shells.children.length, 2);
-  assert.deepStrictEqual(shells.children.map((t) => t.className), ['aim-shell', 'aim-shell']);
+  assert.deepStrictEqual(shells.children.map((t) => t.className), ['aim-shell with-text', 'aim-shell with-text']);
   assert.deepStrictEqual(shells.children.map((t) => img(t).src), ['icons/ARMOR_PIERCING.png', 'icons/HIGH_EXPLOSIVE_MODERN.png']);
   assert.deepStrictEqual(shells.children.map((t) => t.attrs['aria-pressed']), ['true', 'false']);
   const tip = shells.children[0].title.split('\n');
   assert.strictEqual(tip[0], 'AP-1, 100 mm', 'the title: the shell');
   assert.ok(!/^•/.test(tip[1]) && tip.slice(2).every((l) => /^• /.test(l)), 'one sentence, then "•" points: ' + JSON.stringify(tip));
-  assert.ok(tip.indexOf('• Type: AP') > 0 && tip.indexOf('• Penetration: 175 mm') > 0 && tip.indexOf('• Fired by this shot') > 0);
+  assert.ok(tip.indexOf('• Click: the heat map and the figures with this shell') > 0, 'what a click does');
+  // 29.11 (the user on 1.40: he asked to ADD the type's icon to the shell's name, not to replace the name): the tile is
+  // the icon and the chip's text - its fired / assumed / second-mode marks, the type and the penetration
+  assert.deepStrictEqual(shells.children.map((t) => t.children.map((c) => c.className)), [['aim-icon', 'aim-shell-text'], ['aim-icon', 'aim-shell-text']]);
+  assert.deepStrictEqual(shells.children.map((t) => t.children[1].textContent), ['● AP 175', 'HE 50']);
   shells.children[1].onclick(); assert.deepStrictEqual(picked, [1]);
   assert.ok(!/BullbaShotShell\.chip\(/.test(SV_SRC), 'no text chip in the shot view any more');
 });

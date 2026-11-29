@@ -2,6 +2,30 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.41 (2026-11-29)
+
+- Replays: the shot view's shell tiles show the shell's name again beside its type's icon, with the fired / assumed / second-mode marks and the penetration.
+- Replays: in the shot view's top line each warning sign stands beside what it warns about: the reconstruction and the shooter's-place signs right after the shot's title, the other-shell sign right after the shells.
+- Hits and Replays: the battle list and its rows follow the panel opacity setting, as the other menus and panels.
+- Hits and Replays: in the battle list the nation flag stands right after the vehicle names (the column is as wide as the longest name in the list), and in Replays the battle format stands right after the map name.
+- Replays: the markers over the vehicles are drawn at full strength and no longer fade with distance; the marker opacity setting is gone. The player's nickname on a marker is a little brighter.
+- Replays: Settings no longer has the layer switches (terrain, objects, trees, bushes, vehicles, tracers, water, bases/spawns): everything is always drawn, also when an earlier version remembered a layer as off. The hits switch stays, now in the shadows row.
+- Replays: Settings > water sets how see-through the water surface is, from 0 (not drawn, the ground under it shows) to 1 (solid); 0.78 by default, the look until now.
+- Hits and Replays: the mouse wheel over a drop-down picks the next or previous choice (wheel down: the next one down the list).
+- Replays: vehicle colour offers steel grey or by nation (default); khaki, dark green and panzer grey are gone - a remembered one falls back to by nation.
+- Replays: the light slider starts at 0.31 (was 0.29).
+- Replays: the destruction list and its setting are gone; breaking objects are drawn and outlined as before.
+- Replays: a tracer is drawn along the shell's recorded path from the gun's mount, as the game sent it, instead of starting at the end of the drawn barrel; a point-blank shot is now a straight line to the hit, without the bend near the barrel.
+- Replays: every vehicle, your own included, is drawn at the moment the server's shots and hits refer to: the hull 0.21 s and the turret and gun 0.11 s behind their packets (were 0.20 s for your vehicle and 0.15 s for the others). Hits land closer to where they are drawn on the hull.
+- Replays: at each shot the shooter's barrel turns along the shell's recorded flight and the vehicle slides the few centimetres needed, so the tracer leaves the barrel that fired it, also for twin guns and guns whose shell leaves off the barrel's axis. The move eases in and out around the shot; a larger turn takes a little longer.
+- Replays: an autocannon's two shells sent in one server tick get their own moments within it, so each leaves the barrel; a shell first seen already in flight (its shooter revealed by it) is drawn from where it was seen and no longer pulls its shooter onto it.
+- Replays: a vehicle that comes into sight with its shot is drawn at its new place at once, no longer for a moment at the place it was last seen.
+- Replays: the gun's elevation uses the gun's own limits when the vehicle data carries them.
+- Replays: a click on a vehicle in the scene follows it again after a shot view has been opened and left; until now it stopped working for the rest of the session.
+- Replays: in the shot view the camera no longer jumps at the moment of the shot: it leaves from where the aiming view stood and travels along the shot, so a point-blank shot no longer ends in an extreme close-up at the end of the barrel.
+- Replays: while a shot view is open, the other vehicle of that shot (its target, or the shooter of a hit taken) carries the shot row's direction arrow on its tile in the team lists.
+- Replays: while a shot view is open, a click on a vehicle's tile or on another vehicle in the scene moves the camera to that vehicle and follows it; the shot view stays open and its episode goes on. Look back and Replay episode bring the shot's camera back.
+
 ## 1.40 (2026-11-28)
 
 - Hits and Replays: the battle list is wider, so the map name has room and reads whole for usual names; the start date and time stand in two short lines.

@@ -37,7 +37,7 @@ function battleOf(name) {
 function shotNamed(b, id) { const i = b.shots.findIndex((s) => s[16] === String(id)); assert.ok(i >= 0, 'shot ' + id + ' in the battle'); return i; }
 function tuples(b, ks) { return ks.map((k) => b.destroyed[k][4]).sort(); }
 
-assert.strictEqual(PB.FORMAT, 11, 'stored battles rebuild: the shots carry their explosion lists');
+assert.ok(PB.FORMAT >= 11, 'stored battles rebuild: the shots carry their explosion lists');
 
 // 3 (stage 1): the explosion's list kept with its shot, decoded (chunk, the index's low byte, the material kind)
 {

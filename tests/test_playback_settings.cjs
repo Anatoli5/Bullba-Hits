@@ -140,17 +140,17 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok((html.match(/id="rng-tint"/g) || []).length === 1 && html.indexOf('id="rng-tint"') > topAt && html.indexOf('id="rng-tint"') < settingsAt, 'team tint: one control, on the top line');
   const sel = /var settingStore = BullbaSettings\.bind\([\s\S]*?querySelectorAll\('([^']*)'\)/.exec(pb);
   ok(sel && sel[1].split(',').some((x) => x.trim() === '#rng-tint'), 'team tint is still one of the remembered controls', sel && sel[1]);
-  const m = /<input type="range" id="rng-marker-a" min="(\d+)" max="(\d+)" step="(\d+)" value="(\d+)"/.exec(html), at = html.indexOf('id="rng-marker-a"');
-  ok(m && m.slice(1).join() === '30,100,5,85' && at > settingsAt && at < html.indexOf('id="reset-settings"'), 'marker opacity: 30..100 %, default 85, inside #settings (stored, restored, reset)', m && m.slice(1));
-  ok(/<span id="marker-a-v" class="dim val">85 %<\/span>/.test(html), 'its read-out shows the default');
-  const els = { 'rng-marker-a': { value: '60' }, 'marker-a-v': { textContent: '' } };
-  const mat = () => ({ opacity: 0.85 }), parts = [{ bar: { material: mat() } }, { bar: { material: mat() } }];
-  const box = { vehicles: [{ parts }], $: (id) => els[id] };
-  vm.runInNewContext(cut('web/playback/playback.js', '  var markerAlpha', '  function drawMarker') + '\nthis.setMarkerAlpha = setMarkerAlpha; this.alpha = function () { return markerAlpha; };', box);
-  box.setMarkerAlpha();
-  ok(parts.every((p) => p.bar.material.opacity === 0.6) && box.alpha() === 0.6 && els['marker-a-v'].textContent === '60 %', 'a stored 60 % applies to every marker at once', parts.map((p) => p.bar.material.opacity));
-  ok(/transparent: true, opacity: markerAlpha \}/.test(pb) && /var markerAlpha = 0\.85;/.test(pb), 'new markers take the setting (default 0.85, was 0.78)');
-  ok(/\$\('rng-marker-a'\)\.oninput = function \(\) \{ setMarkerAlpha\(\); \};/.test(pb), 'the slider\'s handler is the one the store runs on restore and reset');
+  // 29.11 (the user on 1.40: only 100 % made sense): the markers are drawn whole, the setting is gone; a stored value of
+  // 1.40 is ignored (the store restores only the controls the page has)
+  ok(!/rng-marker-a|marker-a-v/.test(html) && !/\$\('rng-marker-a'\)|markerAlpha|setMarkerAlpha/.test(pb), 'no marker opacity control, handler or factor');
+  const spriteMat = /new T\.Sprite\(new T\.SpriteMaterial\(\{ map: tex, ([^}]*)\}\)\)/.exec(pb);
+  ok(spriteMat && !/opacity/.test(spriteMat[1]) && /fog: false/.test(spriteMat[1]), 'the marker\'s material: full strength (three\'s default opacity 1), no fog', spriteMat && spriteMat[1]);
+  const T = { Sprite: function (m) { this.material = m; }, SpriteMaterial: function (o) { Object.assign(this, { opacity: 1, fog: true }, o); } };
+  const made = new T.Sprite(new T.SpriteMaterial(Function('tex', 'return {' + spriteMat[1] + '};')(null)));
+  ok(made.material.opacity === 1 && made.material.fog === false, 'built with those options: opacity 1, fog off', made.material);
+  const nick = /var MARKER_NICK = 'rgba\(225,228,232,([\d.]+)\)', MARKER_NUM = 'rgba\(225,228,232,([\d.]+)\)';/.exec(pb);
+  ok(nick && Number(nick[1]) > Number(nick[2]) && Number(nick[1]) < 1, 'the nickname a little stronger than before (.72), the HP number as it was', nick && nick.slice(1));
+  ok(fs.readFileSync(path.join(__dirname, '..', 'web', 'settings-store.js'), 'utf8').indexOf('o.controls.forEach(function(el){') >= 0, 'the store walks the page\'s controls (a stored id with no control is never read)');
 }
 // 28.11 (the owner, of 1.37): Settings > Shot view target - three sliders of the shot view's target model, remembered with
 // the page's settings (inside #settings, so the store's selector takes them), each with its readout: the outer layers'
@@ -202,8 +202,9 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const titles = [...html.matchAll(/title="([^"]*)"/g)].map((m) => m[1]);
   ok(!titles.some((t) => /&#10;- /.test(t)) && titles.some((t) => /&#10;• /.test(t)), 'tooltip points start with "•"', titles.filter((t) => /&#10;- /.test(t)));
   ok(!/\\n- /.test(pb) && !/, '- '\)/.test(pb), 'and the tooltips playback.js writes', (pb.match(/.{30}\\n- .{20}/g) || []));
-  const layers = [...html.matchAll(/<label( title="[^"]*")?><input type="checkbox" id="ly-(terrain|objects|vehicles|tracers|water|mode)"/g)];
-  ok(layers.length === 6 && layers.every((m) => !m[1]), 'the plain layer toggles get no tooltip', layers.map((m) => m[2]));
+  // 29.11 (the user on 1.40): no layer switches - every layer always drawn; the hits switch (not a layer) kept
+  ok(!/id="ly-|data-layer|id="layers"/.test(html) && !/data-layer/.test(pb), 'the layer switches and their handler are gone');
+  ok(/<input type="checkbox" id="sw-hits" checked> hits<\/label>/.test(html) && html.indexOf('id="sw-hits"') < html.indexOf('id="sw-shadows"') && html.indexOf('id="sw-hits"') > html.indexOf('<div id="settings"'), 'hits stays, at the head of the shadows row');
 }
 // 28.11 after 1.38: Settings > style - Bullba Hits' colours of the controls (the root's class ui-hits) or this page's own;
 // default Hits, remembered with the other settings, applied at once by its handler (playback.js uiStyle)
@@ -275,5 +276,55 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--tile)', sel + ': the tiles\' background', bg(sel));
   ok(bg('.shots-panel') === 'transparent', 'the shots panel box itself: none (its rows are the layer)', bg('.shots-panel'));
   ok(/--panel-s/.test(bg('.veh.out .veh-tile')) && /--panel-s/.test(bg('.veh.dead .veh-tile')), 'out of sight and dead tiles relative to the one strength');
+}
+// 29.11: a stored layer "off" (1.40 and before) and the marker opacity are dropped on read, at any version - no layer stays
+// hidden with no control to show it; the rest of the box is kept
+{
+  const r1 = read({ v: 7, values: { 'ly-water': false, 'ly-terrain': false, 'ly-mode': false, 'rng-marker-a': '40', 'sel-relief': 'strong', 'rng-water': '0.3' } });
+  ok(!Object.keys(r1).some((k) => /^ly-/.test(k) || k === 'rng-marker-a') && r1['sel-relief'] === 'strong' && r1['rng-water'] === '0.3', 'removed controls dropped, the rest kept', r1);
+  const r0 = read({ v: 3, values: { 'ly-objects': false } });
+  ok(!('ly-objects' in r0), 'an old box too', r0);
+}
+// 29.11 (the user: water is fairly transparent - to see it): Settings > water, the surface's opacity; default exactly today's 0.78
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
+  const m = /<input type="range" id="rng-water" min="([\d.]+)" max="([\d.]+)" step="([\d.]+)" value="([\d.]+)"/.exec(html), at = html.indexOf('id="rng-water"');
+  ok(m && m.slice(1).join() === '0,1,0.01,0.78' && at > html.indexOf('<div id="settings"') && at < html.indexOf('id="reset-settings"'), 'water: 0..1, default 0.78, inside #settings (stored, restored, reset)', m && m.slice(1));
+  ok(/<span id="water-v" class="dim val">0\.78<\/span>/.test(html) && /<label title="Water&#10;[^"&]+&#10;• /.test(html), 'its read-out and its tooltip (title, a sentence, points)');
+  ok(/\$\('rng-water'\)\.oninput = function \(\) \{ setWater\(\); \};/.test(pb), 'its handler, the one the store runs on restore and reset');
+  const els = { 'rng-water': { value: '0.78' }, 'water-v': { textContent: '' } }, made = [];
+  const T = { MeshLambertMaterial: function (o) { Object.assign(this, { visible: true }, o); made.push(this); }, PlaneGeometry: function () { this.rotateX = () => {}; },
+    Mesh: function (g, mt) { this.material = mt; this.position = { set() {} }; } };
+  const wb = { T, $: (id) => els[id], layers: { water: { children: [], add(x) { this.children.push(x); } } }, isFinite, Math };
+  vm.runInNewContext(cut('web/playback/playback.js', '  var waterMat = null', '  // ------------------------------------------------------------------ destruction') + '\nthis.setWater = setWater; this.buildWater = buildWater;', wb);
+  wb.buildWater([{ x0: 0, x1: 10, z0: 0, z1: 10, y: 1 }]);
+  ok(made.length === 1 && made[0].opacity === 0.78 && made[0].transparent && made[0].color === 0x3a6f9a && made[0].visible, 'default: the material as before (0x3a6f9a, 0.78)', made[0]);
+  els['rng-water'].value = '0.3'; wb.setWater();
+  ok(made[0].opacity === 0.3 && made[0].visible && els['water-v'].textContent === '0.30', 'a stored 0.3 applies to the built water at once', made[0]);
+  els['rng-water'].value = '0'; wb.setWater();
+  ok(made[0].visible === false, '0: the surface not drawn (no depth written over what comes after it)');
+  wb.buildWater([{ x0: 0, x1: 5, z0: 0, z1: 5, y: 0 }]);
+  ok(made[1].opacity === 0 && made[1].visible === false, 'a map built after the setting takes it');
+}
+// 29.11 (the user): vehicle colour - steel grey or by nation (default, as before); light 0.31 by default; no destruction
+// list (the flash pulses kept, one per recorded change)
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
+  ok(/<select id="sel-vcolor"><option value="steel">steel grey<\/option><option value="nation" selected>by nation<\/option><\/select>/.test(html), 'two colour choices, by nation the default');
+  ok(!/khaki|dark green|panzer grey/.test(html) && /var VEHICLE_COLORS = \{ steel: \[[^\]]*\] \};/.test(pb), 'the others gone from the page and the code');
+  // a stored removed colour: the store takes only a value one of the select's options has (settings-store.js valid)
+  const store = fs.readFileSync(path.join(__dirname, '..', 'web', 'settings-store.js'), 'utf8');
+  ok(/if\(el\.tagName==='SELECT'\)return \[\]\.some\.call\(el\.options,function\(o\)\{return o\.value===text;\}\);/.test(store), 'a stored "khaki" is no option: the default (by nation) stands');
+  ok(/id="rng-light" min="0" max="2" step="0\.01" value="0\.31"/.test(html) && /<span id="light-v" class="dim val">0\.31<\/span>/.test(html), 'light: 0.31 by default (Reset gives the HTML default)');
+  ok(!/sw-destr|id="destr"|destr-rows|class="drow|\.drow/.test(html) && !/\$\('sw-destr'\)|\$\('destr'\)|destr-rows|tickDestrList|buildDestrList/.test(pb), 'no destruction list: switch, panel, rows, handlers');
+  ok(/function buildDestrPulses\(\)/.test(pb) && /buildDestrPulses\(\);/.test(pb) && /function stepFlash\(time\)/.test(pb), 'the breaking\'s flash keeps its pulses');
+  const fb = { dEvents: [[5, 0, 3, 7, 1], [6, 0, 3, 7, 1], [9, 0, 0, 2, 4, 0], [9, 0, 0, 2, 4, 1], [12, 0, 1, 3, 0, 1], [12, 0, 1, 4, 0, 1]] };
+  vm.runInNewContext('var dRows = [];' + cut('web/playback/playback.js', '  function buildDestrPulses', '  function flashBox') + '\nthis.run = function () { buildDestrPulses(); return dRows; };', fb);
+  ok(fb.run().map((r) => r.ev[0]).join() === '5,9,9,12', 'one pulse per change: a repeat dropped, two house modules two, one map event one', fb.run().map((r) => r.ev));
+  ok(/title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, replays, panels: cost readout, panel opacity, style\."/.test(html), 'the Settings button says what Settings holds now');
+  const r2 = read({ v: 7, values: { 'sw-destr': true, 'sel-vcolor': 'khaki' } });
+  ok(!('sw-destr' in r2) && r2['sel-vcolor'] === 'khaki', 'the destruction switch dropped on read; the colour left to the store\'s option check', r2);
 }
 console.log('test_playback_settings: ' + checks + ' checks passed');

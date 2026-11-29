@@ -4,7 +4,7 @@
    No page state here: every function builds markup from what it is handed.
    BullbaRows {node, effects, tierRomans, classNames, roleFamilies, roleNames, nationNames, vehicleNation, vehicleWords,
    vehicleNamer, vehicleTile, iconColumn, result, resultIcon, hitRow, openLink, modeMark, modeOption, modeWords, whenParts,
-   whenText, whenCell, icon, shellIconName, shellTile}. */
+   whenText, whenCell, icon, shellIconName, shellTile, fitColumns}. */
 (function (root) {
   'use strict';
   function node(tag,text,cls){var e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e;}
@@ -111,6 +111,9 @@
   // o.side 'ally' | 'enemy' | 'unknown' (the replay viewer's shots panel, 20.11): the shooter's team as the player whose
   // battle it is sees it - rows.css colours the edge, arrow and figure by it. Hits sets none and keeps its colours by
   // direction, which in Hits are the same thing: its outgoing shots are the player's own, its incoming ones an enemy's.
+  // a shot's direction arrow (29.11: one glyph for the row's corner and the Replays team tile of the open shot's other
+  // vehicle): 'incoming' south-west, anything else north-east
+  function dirGlyph(view){return view==='incoming'?'↙':'↗';}
   function hitRow(hit,view,other,o){
     o=o||{};
     var hasDamage=hit.damage>0,b=node('button',undefined,'hit');b.setAttribute('aria-pressed',String(!!o.pressed));
@@ -123,7 +126,7 @@
     // Outcome widget: direction arrow in the top-left corner, the figure (damage, or the no-damage result icon)
     // in the top-right, the time underneath - the arrow never glues to the figure.
     var outcome=node('span',undefined,'hit-outcome'),line=node('span',undefined,'outcome-line');
-    line.appendChild(node('span',view==='incoming'?'↙':'↗','outcome-dir'));
+    line.appendChild(node('span',dirGlyph(view),'outcome-dir'));
     line.appendChild(hasDamage?node('span',String(hit.damage),'hit-damage'):node('span',resultIcon(hit).replace(/▰ ?/,''),'hit-result'));
     var time=node('span',o.time===undefined?'—':o.time,'hit-time');if(o.mark)time.insertBefore(o.mark,time.firstChild);
     outcome.appendChild(line);outcome.appendChild(time);b.appendChild(outcome);
@@ -204,17 +207,48 @@
     if(!c||!c.kind)return '';
     return c.kind==='HIGH_EXPLOSIVE'&&c.mechanics==='MODERN'?'HIGH_EXPLOSIVE_MODERN':c.kind;
   }
+  // 29.11 (the user on 1.40: the icon was to be ADDED to the shell's name, not to replace it): f.text - the tile's words
+  // beside the icon, as the vehicle tile's name beside its flag (the Replays shot view: the chip's text, shot-shell.js
+  // chipLabel, its ✦ in it - so no corner mark then). Without f.text (Bullba Hits' gun panel) the icon alone, as before.
   function shellTile(c,f){
     f=f||{};
-    var b=node('button',undefined,'aim-shell');
+    var b=node('button',undefined,'aim-shell'+(f.text?' with-text':''));
     b.type='button';b.setAttribute('aria-pressed',String(!!f.pressed));
     if(f.title)b.title=f.title;
     b.appendChild(icon(shellIconName(c),f.label||c.kind,null,f.dir));
-    if(c.gunInstallation>0)b.appendChild(node('span','✦','aim-shell-mark'));
+    if(f.text)b.appendChild(node('span',f.text,'aim-shell-text'));
+    else if(c.gunInstallation>0)b.appendChild(node('span','✦','aim-shell-mark'));
     if(f.onclick)b.onclick=f.onclick;
     return b;
   }
-  root.BullbaRows={icon:icon,shellIconName:shellIconName,shellTile:shellTile,whenParts:whenParts,whenText:whenText,whenCell:whenCell,modeMark:modeMark,modeOption:modeOption,modeWords:modeWords,node:node,effects:effects,tierRomans:tierRomans,classNames:classNames,roleFamilies:roleFamilies,roleNames:roleNames,
+  // THE BATTLE LIST'S SHARED COLUMNS (29.11, the user on 1.40: the flag stood far from a short vehicle name, against the
+  // date column). Each row is a grid of its own and the in-game browser (CEF 109 = Chromium 109) has no subgrid (Chromium
+  // 117), so the columns that must line up across rows take one width the list's owner sets once per render, as CSS
+  // variables on the list (viewer.css .battle-option-vehicle, .battle-option-formats): --vt-name, the longest vehicle
+  // name of the list, and --fmt-w, the widest format mark (Replays). measure(el) -> its text's width in px (default:
+  // the canvas's measureText in the element's computed font - no layout needed, the list may be hidden). Nothing
+  // measured: the variable is removed and the CSS default stands. -> {name, format} px set (0 = removed)
+  var measureCtx=null;
+  function textWidth(el){
+    var text=el&&el.textContent||'';
+    if(!text||typeof getComputedStyle!=='function')return 0;
+    if(measureCtx===null){var cv=document.createElement('canvas');measureCtx=cv&&cv.getContext&&cv.getContext('2d')||false;}
+    if(!measureCtx)return 0;
+    var s=getComputedStyle(el);
+    measureCtx.font=[s.fontStyle,s.fontWeight,s.fontSize,s.fontFamily].filter(Boolean).join(' ');
+    return measureCtx.measureText(text).width||0;
+  }
+  function fitColumns(list,measure){
+    if(!list||!list.querySelectorAll||!list.style)return null;
+    var m=measure||textWidth,out={};
+    [['name','--vt-name','.battle-option-vehicle .vt-name'],['format','--fmt-w','.battle-option-format']].forEach(function(k){
+      var w=0;[].forEach.call(list.querySelectorAll(k[2]),function(e){w=Math.max(w,m(e)||0);});
+      w=w>0?Math.ceil(w)+1:0;out[k[0]]=w;
+      if(w)list.style.setProperty(k[1],w+'px');else list.style.removeProperty(k[1]);
+    });
+    return out;
+  }
+  root.BullbaRows={icon:icon,shellIconName:shellIconName,shellTile:shellTile,fitColumns:fitColumns,whenParts:whenParts,whenText:whenText,whenCell:whenCell,modeMark:modeMark,modeOption:modeOption,modeWords:modeWords,node:node,effects:effects,tierRomans:tierRomans,classNames:classNames,roleFamilies:roleFamilies,roleNames:roleNames,
     nationNames:nationNames,vehicleNation:vehicleNation,vehicleWords:vehicleWords,vehicleNamer:vehicleNamer,vehicleTile:vehicleTile,iconColumn:iconColumn,
-    result:result,resultIcon:resultIcon,hitRow:hitRow,openLink:openLink};
+    result:result,resultIcon:resultIcon,hitRow:hitRow,dirGlyph:dirGlyph,openLink:openLink};
 })(typeof window!=='undefined'?window:this);

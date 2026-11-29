@@ -15,7 +15,11 @@
    into the bar only now and then, so the page hands that clock as `live`: each step starts from it, and such a control
    takes its 'input' at once (a deferred one would lose to the clock's next write). And a row of choice buttons (the
    replay's playback speed, 1/8 .. x8), each marked data-wheel="choice": one notch = a click on the next (wheel up, in
-   the row's order: faster) or previous button of the row after the pressed one, so the control's own click runs. */
+   the row's order: faster) or previous button of the row after the pressed one, so the control's own click runs.
+   29.11 (the user): a drop-down (<select>) under the pointer - one notch = the next option down the list (wheel down, as a
+   native select's own arrow keys go) or the previous one (wheel up); no wrap at the ends, disabled options passed over;
+   its 'input' and 'change' fire at once, as a pick by hand. A disabled, hidden, multiple or data-wheel="off" select is
+   left alone. */
 (function (root) {
   'use strict';
   // The control a target stands in: a range or a number box, live, and not marked off. An empty number box (Hits' Pen.,
@@ -28,7 +32,18 @@
         return n;
       }
       if (isChoice(n)) return n.disabled ? null : n;
+      if (n.tagName === 'SELECT') {
+        if (n.disabled || n.hidden || n.multiple || (n.getAttribute && n.getAttribute('data-wheel') === 'off')) return null;
+        return n;
+      }
     }
+    return null;
+  }
+  // The index of the option one step down the list (dir -1, wheel down) or up (dir 1) from the selected one, past disabled
+  // ones; null at an end
+  function picked(el, dir) {
+    var opts = el.options || [], i = el.selectedIndex;
+    for (i -= dir; i >= 0 && i < opts.length; i -= dir) if (!opts[i].disabled && !opts[i].hidden) return i;
     return null;
   }
   function isChoice(n) { return !!(n && n.getAttribute && n.getAttribute('data-wheel') === 'choice'); }
@@ -76,6 +91,7 @@
     }
     function step(el, dir, wheel) {
       if (isChoice(el)) { var b = chosen(el, dir); if (b) b.click(); return; }
+      if (el.tagName === 'SELECT') { var i = picked(el, dir); if (i !== null) { el.selectedIndex = i; fire(el, 'input'); fire(el, 'change'); } return; }
       var lv = o.live ? o.live(el) : null, live = lv != null && isFinite(lv);
       if (live) el.value = String(lv);
       var now = stepped(el, dir);
@@ -109,7 +125,7 @@
     }, true);
     return { turning: function () { return doneEl !== null; } };
   }
-  var api = { control: control, stepped: stepped, chosen: chosen, install: install };
+  var api = { control: control, stepped: stepped, chosen: chosen, picked: picked, install: install };
   root.BullbaSliderWheel = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 }(typeof window !== 'undefined' ? window : this));

@@ -7127,6 +7127,8 @@
       o.onclick=function(){pickBattle(b.id);};
       list.appendChild(o);
     });
+    // 29.11: the vehicle column as wide as the list's longest name (hit-rows.js fitColumns, viewer.css .battle-option-vehicle)
+    Rows.fitColumns(list);
   }
   // The 3D replay player of a battle (BACKLOG 104): its own page beside this one, with the host kept in its fragment.
   // In the game the 3D replay viewer has a window of its own (19.11, 'one mod, two entries'): the mod opens it on this

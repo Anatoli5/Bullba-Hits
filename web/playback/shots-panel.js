@@ -18,7 +18,7 @@
    the shell (the replay gives the shell's index in the shooter's gun and its calibre; the calibre is in the row's words).
    Nothing is guessed in their place.
 
-   BullbaShotsPanel {rows(battle, id), linkHits(battle), objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), create(options)}; create ->
+   BullbaShotsPanel {rows(battle, id), linkHits(battle), objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), other(row) (the row's other vehicle {id, view} | null, 29.11), create(options)}; create ->
    {toggle(id, anchor, side), open(id, anchor, side), close(), shown(), filter([f]), count() (the rows the filter shows),
    place()}. Under the title: Bullba Hits' direction filter (All / incoming / outgoing, 20.11 U1) and the rows' count. The page (playback.js) gives the
    anchor (its team list's box) and the side ('own' left, 'enemy' right), and the actions (pick, hits). */
@@ -139,6 +139,15 @@
     var dealt = row.hits.filter(function (h) { return h.damage > 0; });
     return dealt.length ? dealt[0] : row.hits[row.hits.length - 1];
   }
+  // THE OTHER VEHICLE OF A ROW (29.11, the user): the one the row's list does not belong to - an outgoing row's target (the
+  // hit the row shows, as the shot view takes it), an incoming row's shooter -, with the row's direction; null when the
+  // replay names none (a shot that met nothing, a shooter not named). The row's tile and the team list's mark of the open
+  // shot (playback.js shotMark) read it here.
+  function other(row) {
+    if (!row) return null;
+    var h = row.view === 'outgoing' && row.hits.length ? shownHit(row) : null, id = row.view === 'outgoing' ? (h && h.target != null ? h.target : row.target) : row.shooter;
+    return id == null ? null : { id: id, view: row.view };
+  }
 
   // ---- where a vehicle stood (battle.js 'pos': t, x, y, z, yaw, pitch, roll per row) -------------------------------------
   // (the track of the vehicle's life at t, battle.js trackOf: another life's samples are not used)
@@ -249,8 +258,8 @@
       return lines.join('\n');
     }
     function rowEl(row) {
-      var shown = shownHit(row), other = row.view === 'outgoing' ? row.target : row.shooter;
-      var tile = other == null ? { name: row.view === 'outgoing' ? 'No hit' : 'Shooter not named' } : (o.info(other,row.t) || { name: 'Unknown vehicle' });
+      var shown = shownHit(row), oth = other(row), id2 = oth ? oth.id : null;
+      var tile = id2 == null ? { name: row.view === 'outgoing' ? 'No hit' : 'Shooter not named' } : (o.info(id2,row.t) || { name: 'Unknown vehicle' });
       // 20.11 (the user on 1.14): the row coloured by its shooter's team (side)
       var shooter = row.view === 'outgoing' ? state.id : row.shooter, side = shooter == null || !o.side ? null : o.side(shooter);
       var b0 = R.hitRow(shown, row.view, tile, { time: o.clock(row.t), crits: [], side: side || 'unknown' });
@@ -319,6 +328,6 @@
     return b;
   }
 
-  var api = { rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, gutterOf: gutterOf, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
+  var api = { rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);

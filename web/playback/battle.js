@@ -10,7 +10,9 @@
    effects(collector, battle, defs, info, docs) -> adds hits, marks, muzzles to the battle. */
 (function () {
   'use strict';
-  var FORMAT = 11;                // 11, 28.11 (BACKLOG 132, outputs/shot-objects-2026-11-28.md): each shot's explosion list
+  var FORMAT = 12;                // 12, 29.11 (outputs/tracer-gun-agreement-2026-11-29.md): each shot's gunIndex (shotFields
+                                  // 19) - which barrel of a twin gun fired it (its shotOffsets entry: battle.js aimAt)
+                                  // 11, 28.11 (BACKLOG 132, outputs/shot-objects-2026-11-28.md): each shot's explosion list
                                   // (explodeProjectile damagedDestructibles, decoded: shotFields 18 'objects') - the map
                                   // objects a shell broke at its end (shot-context.js shotObjects)
                                   // 10, 27.11: the tracers' effectsIndex (shotFields 17) and the hits' effectsIndex and
@@ -22,7 +24,30 @@
                                   // (2, 19.11: hitEvents and the tracers' shell fields, for the shots panel - BACKLOG 109;
                                   // 3, 21.11: the player's camera (0x26), for the shot view's first person - NOTEBOOK S2;
                                   // 4, 20.11: the player's reticles a tick (0x1a, 0x39), for the shot view's aim circles - T3)
-  var DELAY_OWN = 0.20, DELAY_OTHER = 0.15;
+  // THE DRAW DELAYS (29.11, outputs/tracer-gun-agreement-2026-11-29.md, measured on 106 battles): every vehicle, own
+  // included, is drawn at the SERVER's moments of its packets - hull position and angles 0.21 s, turret yaw and gun pitch
+  // 0.11 s behind the replay's clock. The tracers' starts put the pivot there (best lag 0.21 s, IQR 0.14-0.25, own and others
+  // alike, whatever the packet interval or distance), the hits on the drawn hull at 0.22 s, the gun's direction ~0.10 s; a
+  // lag per vehicle is the estimator's noise (shooter side against target side r = -0.08). The one owner: playback.js
+  // delayOf / angleLead read it for every pose (scene, marks, muzzles, the shot view, the recorded camera).
+  var DELAY = { position: 0.21, angles: 0.11 };
+  // THE SHOOTER ON ITS TRACER (29.11, same report): at a shot the drawn gun stands ~0.5 deg off the recorded velocity at any
+  // lag (p90 2.5-3 deg, mostly vertical), while the recorded velocity is the server's gun axis within the dispersion (0.10
+  // deg median on own shots) and the recorded start its gun position (1 mm). So for a window round each shot the turret
+  // and gun are turned until the barrel lies along the recorded velocity and the vehicle is shifted until the gun's pivot
+  // stands on the recorded start (aimAt), eased in and out (aimBlend): the tracer leaves the bore along the barrel. The
+  // line on the barrel comes first, a visible move second (the user, 29.11). Interpolating the gun's WORLD direction
+  // between packets instead (the gun stabilised on its aim) was measured and is worse (others 0.51 -> 0.57 deg median),
+  // holding a value between packets sent on change changes nothing - poseInto keeps the relative linear rule. The guns more
+  // than 5 deg off (535 of 9 142 shots of 113 battles at these delays, measured 29.11) are, by cause: the shooter not in
+  // sight at the shot, so not drawn (357; its last known place a median 168 m from the recorded start) - not moved
+  // (aimWhy); in sight but on a HELD position sample (82: spotted by that very shot, its last sample 10-300 s old, the next
+  // one 0.1 s after the drawn moment) - posSpan now draws the fresh sample, then moved as any other; the rest (111) are
+  // that gun's own shots on a fresh pose - an autocannon's burst (56), a turret mid-turn between 0.1 s packets (51 with a
+  // step over 3 deg; 59 with a packet within 0.6 s that matches to 2 deg) - moved whatever the angle. Half the window is
+  // AIM_HALF[0] s, longer for a larger turn (AIM_TURN deg/s) or shift (AIM_SLIDE m/s), up to AIM_HALF[1] s; the window
+  // (0.25 s whole for small moves), the turn rate and the slide speed are GUESSES (the report: 0.2-0.3 s).
+  var AIM_HALF = [0.125, 0.5], AIM_TURN = 60, AIM_SLIDE = 2;
   var DESTRUCTION_KINDS = ['destroyedFragiles', 'destroyedModules', 'fallenTrees', 'fallenColumns'];
   var PIERCED_EFFECTS = [0, 4, 5, 6];
   var CAL_CLASS = [[50, 'small'], [75, 'medium'], [108, 'main'], [1e9, 'large']];
@@ -196,7 +221,8 @@
       if (a.isRicochet && this.tracers.has(key)) { do { key = a.shotID + 'r' + (++n); } while (this.tracers.has(key)); }
       var chain = this.live.get(a.shotID); if (!chain || !a.isRicochet) this.live.set(a.shotID, chain = []); chain.push(key);
       this.tracers.set(key, [t, a.shooterID, a.refStartPoint.slice(), a.velocity.slice(), a.gravity, a.isRicochet || 0,
-        a.shellTypeIdx === undefined ? -1 : a.shellTypeIdx, +(a.shellCaliber || 0), a.effectsIndex === undefined ? null : a.effectsIndex]);
+        a.shellTypeIdx === undefined ? -1 : a.shellTypeIdx, +(a.shellCaliber || 0), a.effectsIndex === undefined ? null : a.effectsIndex,
+        Number.isFinite(+a.gunIndex) ? +a.gunIndex : 0]);
     } else if (k === 'method' && (ev.name === 'explodeProjectile' || ev.name === 'stopTracer')) {
       a = ev.args;
       // the first tracer of this shotID's chain (the shot, then its ricochets) still without an end takes it
@@ -336,17 +362,16 @@
     var p = cut(v.pos, 7, v.np || 0, from, until), g = cut(v.gun, 3, v.ng || 0, from, until), h = cut(v.hp, 2, v.nh || 0, from, until);
     return { from: from, until: until, pos: p.a, np: p.n, gun: g.a, ng: g.n, hp: h.a, nh: h.n };
   }
-  // THE DRAWN ARC OF A SHOT (game axes): the recorded launch (refStartPoint = the gun's pivot, velocity, gravity), its end
-  // put on `endpoint` (the hit point; else the tracer's own end) and its start on `muzzle` (the drawn gun's muzzle less the
-  // recorded start; visual only). 22.11 (NOTEBOOK Y22, the user's screenshot of 1.28: the tracer curled back like a hook):
-  // no correction may turn the flight back. The muzzle lies ON the flight, a gun's length ahead of the pivot: 1.28 faded
-  // that whole offset out along the flight (offset * (1 - u)^2), so at a range under two gun lengths the line ran from the
-  // muzzle back toward the pivot first (every hit of the user's close-range battle of 22.11 nearer than two gun lengths).
-  // Now the part of the server's flight inside the barrel is skipped (the arc starts where the shell leaves the muzzle)
-  // and only the muzzle's sideways offset fades out; an end correction (delta * u^2) or a sideways offset that would turn
-  // the flight by more than TURN_MAX is not drawn: null, and `why.text` says why (a straight line stands for it).
+  // THE DRAWN ARC OF A SHOT (game axes): the recorded launch (refStartPoint = the gun's pivot, velocity, gravity) as the
+  // game recorded it, from the pivot, its end put on `endpoint` (the hit point; else the tracer's own end: delta * u^2).
+  // 29.11 (D-130, the user's point-blank shot of 28.11 on 1.40): nothing moves its start any more. From 17.11 to 1.40 the
+  // start was put on the drawn gun's muzzle (the model posed at the shot less the client delay) and its sideways offset
+  // from the recorded flight faded out along the flight: the drawn barrel points 2-5 degrees off the recorded velocity,
+  // so the muzzle stood 0.2-0.6 m beside the flight, faded out over the last 1 m of an 8 m shot - the bend he saw.
+  // 22.11 (NOTEBOOK Y22): an end correction that would turn the flight by more than TURN_MAX is not drawn: null, and
+  // `why.text` says why (a straight line stands for it).
   var TURN_MAX = 45;   // degrees
-  function trajectory(shot, muzzle, endpoint, why) {
+  function trajectory(shot, endpoint, why) {
     why = why || {};
     if (!shot || !shot.slice(3, 14).every(Number.isFinite)) return null;
     var start = shot.slice(3, 6), end = endpoint || shot.slice(11, 14);
@@ -375,21 +400,8 @@
       why.text = 'the end point lies ' + Math.hypot(delta[0], delta[1], delta[2]).toFixed(1) + ' m off the recorded flight (it would turn the arc by ' + bend.toFixed(0) + '°)';
       return null;
     }
-    // the muzzle: along the launch direction it skips the flight inside the barrel (w0), sideways it fades out
-    var m = muzzle || [0, 0, 0], dir = velocity.map(function (x) { return x / speed; });
-    var along = m[0] * dir[0] + m[1] * dir[1] + m[2] * dir[2], w0 = 0, side = m;
-    if (along > 0) { w0 = Math.min(.95, along / (speed * flight)); side = m.map(function (x, i) { return x - along * dir[i]; }); }
-    var rest = (1 - w0) * speed * flight, sideLength = Math.hypot(side[0], side[1], side[2]);
-    if (Math.atan2(2 * sideLength, rest) * 180 / Math.PI > TURN_MAX) {
-      why.note = 'the drawn muzzle stands ' + sideLength.toFixed(1) + ' m beside the recorded flight: the arc starts on the flight';
-      side = [0, 0, 0];
-    }
-    var duration = (1 - w0) * flight;
-    function point(u) {
-      u = Math.max(0, Math.min(1, u));
-      var p = flown(w0 + (1 - w0) * u), f = (1 - u) * (1 - u);
-      return [p[0] + side[0] * f, p[1] + side[1] * f, p[2] + side[2] * f];
-    }
+    var duration = flight;
+    function point(u) { return flown(Math.max(0, Math.min(1, u))); }
     var samples = [], length = 0, last = point(0);
     for (var i = 0; i <= 96; i++) {
       var p = point(i / 96);
@@ -403,8 +415,7 @@
       var a = samples[i - 1], b = samples[i], f = b.d > a.d ? (distance - a.d) / (b.d - a.d) : 0;
       return point(a.u + (b.u - a.u) * f);
     }
-    return { duration: duration, length: length, samples: samples, point: point, atDistance: atDistance, serverStart: start, endpoint: end, alignment: delta,
-      barrel: w0 * flight, note: why.note || null };
+    return { duration: duration, length: length, samples: samples, point: point, atDistance: atDistance, serverStart: start, endpoint: end, alignment: delta };
   }
   // THE GROWING TRACER (23.11, NOTEBOOK Z18): the one procedure both the replay's tracers (playback.js poseTracers) and
   // the shot episode's dashed line (shot-view.js flightLine) draw a shot's flight by. The line runs from the muzzle to
@@ -418,6 +429,169 @@
     if (!(tau >= 0)) return { n: 0, reach: 0 };
     for (var i = 0; i <= segs; i++) { var p = at(reach * i / segs); out[i * 3] = p[0]; out[i * 3 + 1] = p[1]; out[i * 3 + 2] = p[2]; }
     return { n: segs + 1, reach: reach };
+  }
+  // WHETHER A SHOT'S SHOOTER IS TURNED ONTO ITS LINE (29.11, AIM_HALF above): null - yes; else why not, by cause. The drawn
+  // vehicle must be the shooter where it fired: in sight at the shot (`sight`: its [from, until) intervals; out of sight it
+  // is not drawn) and on a position it interpolates (playback.js poseInto: a sample at or before the hull's moment `th` and
+  // the next within 1 s - else the page holds an old sample, the vehicle spotted by this very shot). A ricochet's tracer is
+  // no shot of the gun (it starts at the bounce): the caller leaves it out.
+  // 29.11 (second pass, 113 battles): a shell ALREADY IN FLIGHT - 102 in-sight shots start 20-360 m ahead of their
+  // shooter's hull exactly on their own flight line (cos 1.0000), 0.2 s of flight median (max 0.5), every one 0.1 s after
+  // the shooter came into sight: it fired unseen, the shot revealed it, and the server sent the shell where it then was
+  // (also a burst's earlier shells, 92 m apart at one tick). Its start is no barrel: never moved onto (the move would
+  // carry the vehicle 100+ m). Recognised from the row and the hull's place: the start more than IN_FLIGHT m from the
+  // hull's origin (beyond any vehicle) and on the flight line through it (cos > 0.999).
+  var IN_FLIGHT = 10;
+  function aimWhy(track, sight, clock, th, x) {
+    var s = sight || [], seen = false;
+    for (var q = 0; q < s.length; q++) if (clock >= s[q][0] && clock < s[q][1]) { seen = true; break; }
+    if (!seen) return 'not in sight at the shot';
+    var sp = posSpan(track, th);
+    if (!sp || sp.held) return 'position held (no fresh sample at the shot)';
+    if (x) {
+      var p = track.pos, a = sp.a * 7, d = [x[3] - p[a + 1], x[4] - p[a + 2], x[5] - p[a + 3]], D = Math.hypot(d[0], d[1], d[2]), V = Math.hypot(x[6], x[7], x[8]);
+      if (D > IN_FLIGHT && V > 0 && (d[0] * x[6] + d[1] * x[7] + d[2] * x[8]) / (D * V) > 0.999) return 'a shell already in flight (the shot revealed its shooter)';
+    }
+    return null;
+  }
+  // SHELLS OF ONE GUN AT ONE TICK (29.11, BACKLOG 147): an autocannon's second shell can come stamped with the same tick as
+  // its first (Tesak, Taschenratte: 55 such pairs from one place, 19 a vehicle that moved between them - up to 1.8 m apart
+  // at 18 m/s - in 113 battles); one drawn pose cannot meet both starts. Each gets its own moment, spread evenly across the
+  // tick in shotID order (the lower id the earlier: 19 of 19 moving pairs): n shells at t, t + TICK / n, ... - the rule the
+  // user asked for (29.11), not fitted (on the moving pairs the second shell's start lies ~0.1 s later on the path). A
+  // twin gun's two barrels at one tick (another gunIndex) fire together and keep the tick; a shell already in flight
+  // (aimWhy) is no barrel's either and keeps it. The row's t becomes that moment (the tracer, the shot view, the move onto
+  // the barrel follow it); 'tPacket' (field 20) keeps the replay's stamp.
+  var TICK = 0.1;
+  function spreadTicks(shots) {
+    var groups = new Map();
+    shots.forEach(function (x) { x[20] = x[0]; if (x[2]) return; var k = x[1] + ':' + (x[19] || 0) + ':' + Math.round(x[0] * 1000); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
+    groups.forEach(function (g) {
+      if (g.length < 2) return;
+      var at = g.filter(function (x) { return !inFlightOf(x, g); });
+      at.sort(function (a, b) { return Number(a[16]) - Number(b[16]); });
+      at.forEach(function (x, k) { x[0] = r3n(x[20] + k * TICK / at.length); });
+    });
+    shots.sort(cmpArr);
+    return shots;
+  }
+  // within one tick's group: a start ahead of another member's on that member's flight line by more than IN_FLIGHT m
+  function inFlightOf(x, g) {
+    return g.some(function (y) {
+      if (y === x) return false;
+      var d = [x[3] - y[3], x[4] - y[4], x[5] - y[5]], D = Math.hypot(d[0], d[1], d[2]), V = Math.hypot(y[6], y[7], y[8]);
+      return D > IN_FLIGHT && V > 0 && (d[0] * y[6] + d[1] * y[7] + d[2] * y[8]) / (D * V) > 0.999;
+    });
+  }
+  // WHICH SAMPLES A POSE IS READ FROM (one owner for playback.js poseInto and aimWhy): the last sample at or before t and
+  // the next, interpolated when they are less than `gap` s apart (position 1 s, turret and gun 0.5 s); across a longer gap
+  // the last one is held - unless the next comes within SPOT_AHEAD s: then the next one. 29.11 (measured on 113 battles):
+  // 82 shots came from a vehicle in sight on a held sample 10-300 s old - spotted by that very shot, its fresh sample 0.1 s
+  // after the drawn moment - so for the delay's length it stood at the place it was last seen, the tracer leaving from
+  // empty ground 40-600 m away. SPOT_AHEAD (0.25 s, the delay plus a tick) is a GUESS. Returns {a, b, f, held} (sample
+  // indices, the fraction from a to b, whether an old sample is held), null before the first sample.
+  var SPOT_AHEAD = 0.25;
+  function span(arr, stride, n, t, gap, clampFirst) {
+    var lo = 0, hi = n - 1, i = -1;
+    while (lo <= hi) { var m = (lo + hi) >> 1; if (arr[m * stride] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+    if (i < 0) { if (!clampFirst || n < 1) return null; i = 0; }
+    var a = i, b = i, f = 0, held = false;
+    if (i + 1 < n) {
+      var t0 = arr[i * stride], t1 = arr[(i + 1) * stride];
+      if (t1 - t0 < gap) { if (t > t0) { b = i + 1; f = Math.max(0, Math.min(1, (t - t0) / (t1 - t0))); } }
+      else if (t1 - t <= SPOT_AHEAD) { a = b = i + 1; }
+      else held = true;
+    }
+    return { a: a, b: b, f: f, held: held };
+  }
+  function posSpan(k, t) { return k && k.np ? span(k.pos, 7, k.np, t, 1.0, false) : null; }
+  function gunSpan(k, t) { return k && k.ng ? span(k.gun, 3, k.ng, t, 0.5, true) : null; }
+  // THE OFFSET THAT PUTS A DRAWN GUN ON ITS SHOT'S RECORDED FLIGHT (29.11, DELAY above). `pose`: the shooter as the page
+  // draws it at the shot from its packets alone (playback.js poseInto): p (game axes), hull [x, y, z] Euler 'YXZ', turret
+  // yaw, gun pitch (client sign, + down); `md`: turretAt, gunAt, gunLength, pitch [min, max] (the gun's limits); `x`: the
+  // battle's shot row (start 3-5, velocity 6-8). Returns {dyaw, dpitch, shift, angle, half}: the turret yaw and gun pitch to
+  // add so the barrel lies ALONG the recorded velocity, the world shift [x, y, z] that then puts the gun's pivot on the
+  // recorded start (the server's gun position) - so the line leaves the bore itself, along the barrel; the drawn gun's
+  // angle to the velocity (deg) and the half window of the move (s); null when nothing can be said. Turning the muzzle
+  // alone onto the line (the first cut of this, 29.11) crossed the barrel with the line wherever the drawn pivot stood
+  // off it (0.06 m median, p90 0.44 m: up to 25 deg on an autocannon) - a tracer leaving the barrel sideways. Any angle:
+  // whether to move is aimWhy's (by cause), not a cap. The window grows with the turn (AIM_TURN deg/s) and the shift (AIM_SLIDE m/s).
+  function aimAt(pose, md, x) {
+    if (!pose || !md || !x || !(md.gunLength > 0) || !md.turretAt || !md.gunAt) return null;
+    for (var q = 3; q < 9; q++) if (!Number.isFinite(x[q])) return null;
+    var sp = Math.hypot(x[6], x[7], x[8]);
+    if (!(sp > 0)) return null;
+    var hx = pose.hull[0], hy = pose.hull[1], hz = pose.hull[2], cy = Math.cos(hy), sy = Math.sin(hy), cx = Math.cos(hx), sx = Math.sin(hx), cz = Math.cos(hz), sz = Math.sin(hz);
+    function toHull(v) {     // R^T v, R = Ry(hy) Rx(hx) Rz(hz)
+      var a = [cy * v[0] - sy * v[2], v[1], sy * v[0] + cy * v[2]];
+      a = [a[0], cx * a[1] + sx * a[2], -sx * a[1] + cx * a[2]];
+      return [cz * a[0] + sz * a[1], -sz * a[0] + cz * a[1], a[2]];
+    }
+    function toWorld(v) {    // R v
+      var a = [cz * v[0] - sz * v[1], sz * v[0] + cz * v[1], v[2]];
+      a = [a[0], cx * a[1] - sx * a[2], sx * a[1] + cx * a[2]];
+      return [cy * a[0] + sy * a[2], a[1], -sy * a[0] + cy * a[2]];
+    }
+    var u = toHull([x[6] / sp, x[7] / sp, x[8] / sp]), y0 = pose.yaw, p0 = pose.pitch, T0 = md.turretAt, G = md.gunAt;
+    var d0 = [Math.cos(p0) * Math.sin(y0), -Math.sin(p0), Math.cos(p0) * Math.cos(y0)];
+    var angle = Math.acos(Math.max(-1, Math.min(1, d0[0] * u[0] + d0[1] * u[1] + d0[2] * u[2]))) * 180 / Math.PI;
+    // not held within the gun's pitch limits: on 259 of 8 702 moved shots (113 battles) the recorded velocity lies past
+    // them in the drawn hull's frame (median 0.58 deg; the drawn hull's tilt or the page's limits, not the server's gun) -
+    // held, the line left the barrel up to 1.7 m aside; the user puts the line on the barrel first (29.11)
+    var y = Math.atan2(u[0], u[2]), p = Math.asin(Math.max(-1, Math.min(1, -u[1])));
+    // the shot's start is the gun's pivot plus its barrel's shotOffsets entry in the gun's frame (measured 29.11 on 11
+    // vehicles: Ares 90 C x 0.264 against 0.265, Borkenkafer z -0.697 / -0.7005, M48A5 y -0.107 z -0.122 / -0.105 -0.124,
+    // the twin guns' two barrels at +-0.2); a twin gun's barrel by the shot's gunIndex (x[19])
+    var O = md.shotOffsets, o = O && O.length ? O[Math.min(O.length - 1, Math.max(0, x[19] | 0))] : null;
+    if (!o || o.length !== 3 || !o.every(Number.isFinite)) o = [0, 0, 0];
+    var cp = Math.cos(p), spp = Math.sin(p), ro = [o[0], cp * o[1] - spp * o[2], spp * o[1] + cp * o[2]];
+    var c = Math.cos(y), s = Math.sin(y), Gl = [G[0] + ro[0], G[1] + ro[1], G[2] + ro[2]];
+    var C = toWorld([T0[0] + c * Gl[0] + s * Gl[2], T0[1] + Gl[1], T0[2] - s * Gl[0] + c * Gl[2]]);
+    var shift = [x[3] - pose.p[0] - C[0], x[4] - pose.p[1] - C[1], x[5] - pose.p[2] - C[2]];
+    var dy = y - y0;
+    while (dy > Math.PI) dy -= 2 * Math.PI;
+    while (dy < -Math.PI) dy += 2 * Math.PI;
+    var half = Math.min(AIM_HALF[1], Math.max(AIM_HALF[0], angle / AIM_TURN, Math.hypot(shift[0], shift[1], shift[2]) / AIM_SLIDE));
+    return { dyaw: dy, dpitch: p - p0, shift: shift, angle: angle, half: half };
+  }
+  // one vehicle's shot offsets [[clock, dyaw, dpitch, half, sx, sy, sz], ...] -> the table aimBlend reads (time order; two
+  // shots at the same moment - a twin gun's two barrels - are one anchor, their mean: each barrel then stands within half
+  // the 1-2.4 cm by which the drawn barrels' spacing misses the recorded starts' (the drawn hull's roll); half AIM_HALF[0]
+  // and no shift when not given)
+  function aimTable(rows) {
+    var r = (rows || []).filter(function (q) { return q && [q[0], q[1], q[2]].every(Number.isFinite); }).sort(function (a, b) { return a[0] - b[0]; });
+    var t = [], o = [], h = [];
+    var n = [];
+    r.forEach(function (q) {
+      var row = [q[1], q[2], Number.isFinite(q[4]) ? q[4] : 0, Number.isFinite(q[5]) ? q[5] : 0, Number.isFinite(q[6]) ? q[6] : 0], j = t.length - 1;
+      if (j >= 0 && q[0] - t[j] < 1e-6) {
+        for (var k = 0; k < 5; k++) o[j][k] = (o[j][k] * n[j] + row[k]) / (n[j] + 1);
+        n[j]++; h[j] = Math.max(h[j], q[3] > 0 ? q[3] : AIM_HALF[0]); return;
+      }
+      t.push(q[0]); h.push(q[3] > 0 ? q[3] : AIM_HALF[0]); o.push(row); n.push(1);
+    });
+    return { n: t.length, t: t, o: o, half: h };
+  }
+  // the offset [dyaw, dpitch, sx, sy, sz] into `out` (5 numbers) at the replay's clock t: the shot's whole offset at its
+  // moment, eased in over its half window before it and out over it after it (smoothstep: no step, no kink); two shots
+  // whose windows meet ease from one shot's offset straight into the next's (an autoloader's or double barrel's shots
+  // never pull the gun back to the packets in between). A pure function of t: a seek or a held moment gives the same pose.
+  function aimBlend(A, t, out) {
+    var k;
+    for (k = 0; k < 5; k++) out[k] = 0;
+    if (!A || !A.n) return out;
+    var T = A.t, H = A.half, O = A.o, lo = 0, hi = A.n - 1, i = -1;
+    while (lo <= hi) { var m = (lo + hi) >> 1; if (T[m] <= t) { i = m; lo = m + 1; } else hi = m - 1; }
+    var j = i + 1;
+    function ease(f) { f = Math.max(0, Math.min(1, f)); return f * f * (3 - 2 * f); }
+    if (i >= 0 && j < A.n && T[j] - T[i] < H[i] + H[j]) {
+      var e = ease((t - T[i]) / (T[j] - T[i]));
+      for (k = 0; k < 5; k++) out[k] = O[i][k] + (O[j][k] - O[i][k]) * e;
+      return out;
+    }
+    if (i >= 0 && t - T[i] < H[i]) { var a = ease(1 - (t - T[i]) / H[i]); for (k = 0; k < 5; k++) out[k] += O[i][k] * a; }
+    if (j < A.n && T[j] - t < H[j]) { var b = ease(1 - (T[j] - t) / H[j]); for (k = 0; k < 5; k++) out[k] += O[j][k] * b; }
+    return out;
   }
   Vehicles.prototype.publicInfo = function (eid, info, t, listed, createHealth) {
     if (!isDict(info) || !info.compDescr) return;
@@ -518,7 +692,7 @@
     c.tracers.forEach(function (tr, sid) {
       var e = c.ends.get(sid);
       if (e === undefined) return;
-      shots.push([r3n(tr[0]), tr[1], tr[5]].concat(r3(tr[2]), r3(tr[3]), [Math.round(tr[4] * 1e4) / 1e4, r3n(e[0])], r3(e[1]), [tr[6], tr[7], String(sid), tr[8], e[2] === undefined ? null : e[2]]));
+      shots.push([r3n(tr[0]), tr[1], tr[5]].concat(r3(tr[2]), r3(tr[3]), [Math.round(tr[4] * 1e4) / 1e4, r3n(e[0])], r3(e[1]), [tr[6], tr[7], String(sid), tr[8], e[2] === undefined ? null : e[2], tr[9] || 0]));
     });
     shots.sort(cmpArr);
     return shots;
@@ -548,7 +722,7 @@
         nm: v.mini.length, mini: floats(v.mini.map(function (m) { return [m[0], m[1] == null ? NaN : m[1], m[2] == null ? NaN : m[2]]; }), 3),
         na: v.alive.length, alive: floats(v.alive, 2) });
     });
-    var shots = shotRows(c);
+    var shots = spreadTicks(shotRows(c));
     // every showDamageFromShot as the server sent it (19.11, the shots panel): the placed points of 'hits' (effects) leave
     // out a hit whose point the page cannot place; this list keeps each hit - its time, target, attacker (-1: none named),
     // damage and the effect, calibre and shell kind index (shellType of the point's params, -1 unknown) of every point
@@ -557,9 +731,9 @@
         h[5], h[6] === null ? null : Math.round(h[6] * 1000) / 1000];
     });
     var meta = { map: rec.map, gameplay: rec.gameplay, mapTitle: rec.mapTitle, dateTime: dateTime(rec.startedAt),
-      periods: c.periods, end: tmax, own: own, serverStart: c.serverStart, delayOwn: DELAY_OWN, delayOther: DELAY_OTHER, id: info.id };
+      periods: c.periods, end: tmax, own: own, serverStart: c.serverStart, id: info.id };
     return { collector: c, battle: { format: FORMAT, id: info.id, meta: meta, vehicles: vlist, shots: shots,
-      shotFields: ['t', 'shooter', 'ricochet', 'sx', 'sy', 'sz', 'vx', 'vy', 'vz', 'gravity', 'tEnd', 'ex', 'ey', 'ez', 'shellTypeIdx', 'caliber','shotId', 'effectsIndex', 'objects'],
+      shotFields: ['t', 'shooter', 'ricochet', 'sx', 'sy', 'sz', 'vx', 'vy', 'vz', 'gravity', 'tEnd', 'ex', 'ey', 'ez', 'shellTypeIdx', 'caliber','shotId', 'effectsIndex', 'objects', 'gunIndex', 'tPacket'],
       hitEvents: hitEvents, hitEventFields: ['t', 'target', 'attacker', 'damage', 'points', 'effectsIndex', 'shellVelocity'], hitPointFields: ['effect', 'caliber', 'shellType'],
       destroyed: c.destroyed, destroyedFields: ['t', 'initial', 'chunk', 'kind', 'tuple'],
       scenario: c.scenario, scenarioFields: ['t', 'initial', 'name', 'what'],
@@ -765,6 +939,7 @@
   }
 
   var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer,
+    DELAY: DELAY, AIM_HALF: AIM_HALF, AIM_TURN: AIM_TURN, AIM_SLIDE: AIM_SLIDE, SPOT_AHEAD: SPOT_AHEAD, posSpan: posSpan, gunSpan: gunSpan, aimWhy: aimWhy, spreadTicks: spreadTicks, TICK: TICK, IN_FLIGHT: IN_FLIGHT, aimAt: aimAt, aimTable: aimTable, aimBlend: aimBlend,
     setInflate: function (fn) { inflate = fn; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else self.PlaybackBattle = api;
 })();

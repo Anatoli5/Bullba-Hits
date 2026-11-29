@@ -174,4 +174,30 @@ ok(/--gold:#/.test(fs.readFileSync(path.join(root, 'rows.css'), 'utf8')) && html
 const index = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
 ok(index.indexOf('src="web/slider-wheel.js"') > 0 && index.indexOf('src="web/slider-wheel.js"') < index.indexOf('src="web/app.js"'), 'Viewer.html loads the same handler before app.js');
 
+// 29.11 (the user): the wheel over a drop-down picks its next option (wheel down = the next one down the list, as a native
+// select's own keys go) or the previous one (wheel up); no wrap at the ends; disabled options and a disabled, hidden or
+// data-wheel="off" select are passed over; the control's own 'change' (after an 'input', as a pick by hand), the page kept
+{
+  const sel = (o) => Object.assign({ tagName: 'SELECT', type: 'select-one', disabled: false, hidden: false, multiple: false, attrs: {}, events: [], selectedIndex: 0,
+    options: [{ value: 'a' }, { value: 'b', disabled: true }, { value: 'c' }, { value: 'd' }],
+    getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; },
+    dispatchEvent(e) { this.events.push(e.type + ':' + this.options[this.selectedIndex].value); return true; } }, o);
+  const h = harness(), s = sel();
+  let e = h.wheel(s, 100);
+  ok(s.selectedIndex === 2 && e.prevented && e.stopped, 'wheel down: the next option down, a disabled one passed over, the page kept', s.selectedIndex);
+  ok(s.events.join() === 'input:c,change:c', 'its own input and change at once', s.events);
+  h.wheel(s, 100); h.wheel(s, 100);
+  ok(s.selectedIndex === 3 && s.events.length === 4, 'held at the last option: no wrap, nothing fired', s.events);
+  h.wheel(s, -100);
+  ok(s.selectedIndex === 2, 'wheel up: the previous option', s.selectedIndex);
+  h.wheel(s, -100);
+  ok(s.selectedIndex === 0, 'up past the disabled one to the first', s.selectedIndex);
+  e = h.wheel(s, -100);
+  ok(s.selectedIndex === 0 && e.prevented, 'at the first: nothing moves, the page still kept', s.selectedIndex);
+  for (const o of [{ disabled: true }, { hidden: true }, { multiple: true }, { attrs: { 'data-wheel': 'off' } }]) {
+    const t = sel(o), w = h.wheel(t, 100);
+    ok(t.selectedIndex === 0 && !w.prevented && t.events.length === 0, 'left alone: ' + JSON.stringify(o), t.events);
+  }
+  ok(W.control({ tagName: 'OPTION', parentNode: s }) === s, 'the pointer over an option of it counts as over the select');
+}
 console.log('slider wheel: ' + checks + ' checks passed');

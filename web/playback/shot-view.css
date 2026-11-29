@@ -11,7 +11,8 @@
    its whole in the tooltip (shot-view.js say, chipsInto) */
 .sv-bar[hidden] { display:none; }
 /* 21.11 (BACKLOG 119, 120, 122): the top line - one line whatever it holds: the title is cut first, then the shell chips
-   (their whole list in their own tooltips); the two ⚠ keep their places hidden, so nothing moves when one shows */
+   (their whole list in their own tooltips); the shell estimate's ⚠ keeps its place hidden, the title's two stand in the
+   title's group (.sv-head), so nothing moves when one shows */
 .sv-top { display:flex; flex-wrap:nowrap; align-items:center; gap:8px; min-width:0; overflow:hidden; }
 .sv-shells { display:flex; flex-wrap:nowrap; gap:4px; flex:0 1 auto; min-width:0; overflow:hidden; }
 .sv-shells:empty { display:none; }
@@ -19,13 +20,20 @@
    type's icon, as tall as the line's buttons; pressed as this page marks a pressed button (playback.html button.on: the
    accent's border, its background in either style) */
 .sv-shells .aim-shell { width:22px; height:22px; padding:1px; }
+/* 29.11 (the user on 1.40: the icon added to the name, not in its place; "the line has room for it"): the icon and the
+   chip's text (hit-rows.js shellTile f.text), the line's height kept */
+.sv-shells .aim-shell.with-text { width:auto; padding:1px 6px 1px 1px; }
+.sv-shells .aim-shell.with-text .aim-icon { width:20px; }
 .sv-shells .aim-shell[aria-pressed=true] { border-color:var(--accent, var(--gold)); background:#4a3e1c; }
 :where(.ui-hits) .sv-shells .aim-shell[aria-pressed=true] { background:#302b23; }
 .sv-top .sv-warn { flex:none; }
 .sv-back { flex:none; white-space:nowrap; }
 .sv-back.on, .sv-back[aria-pressed=true] { border-color:var(--accent, #e0b44a); color:var(--accent, #e0b44a); }
 .sv-top > button, .sv-top > label { flex:none; }
-.sv-title { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:1 1 auto; }
+/* 29.11 (the user on 1.40: the ⚠ stood "at random places"): the title and its marks are one group that takes the free room;
+   the title shrinks but never grows, so its marks stand right after its text (shot-view.js .sv-head) */
+.sv-head { display:flex; align-items:center; gap:6px; flex:1 1 auto; min-width:0; overflow:hidden; }
+.sv-title { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto; }
 .sv-aim { display:flex; align-items:center; gap:4px; white-space:nowrap; flex:none; }
 .sv-aim[hidden] { display:none; }
 /* the shot's figures (20.11, NOTEBOOK U2, U3): two cells side by side - "Hit line" and the other point ("Under the

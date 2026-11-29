@@ -46,7 +46,7 @@ ok('recorded arc: grows along the arc to its end on its duration', () => {
   // shot fields: t, shooter, ricochet, start xyz, velocity xyz, gravity, end t, end xyz
   const v = 300, shot = [10, 1, 0, 0, 0, 0, v, 30, 0, 9.81, 0, 0, 0, 0];
   const T = 2; shot[10] = 10 + T; shot[11] = v * T; shot[12] = 30 * T - 0.5 * 9.81 * T * T; shot[13] = 0;
-  const p = PB.trajectory(shot, null, null, {});
+  const p = PB.trajectory(shot, null, {});
   assert.ok(p, 'an arc');
   const out = new Float32Array(97 * 3);
   const half = PB.growTracer(p.point, p.duration, p.duration / 2, 96, out);
@@ -64,7 +64,7 @@ ok('the eased camera never passes the shell (23.11, the user), lagging allowed',
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shot-view.js'), 'utf8'), sb);
   const A = sb.window.BullbaShotView.arty;
   const v = 800, shot = [0, 1, 0, 0, 0, 0, v, 2, 0, 9.81, 1, v, 2 - 4.905, 0];   // a 1 s direct-fire flight
-  const p = PB.trajectory(shot, null, null, {}), pt = (u) => p.point(u), dur = Math.max(0.6, p.duration), endU = 0.95;
+  const p = PB.trajectory(shot, null, {}), pt = (u) => p.point(u), dur = Math.max(0.6, p.duration), endU = 0.95;
   let ahead = 0, lag = 0, aheadUncapped = 0;
   for (let e = 0; e <= dur + 0.3; e += 1 / 60) {
     const f = Math.min(1, e / dur), sm = f * f * (3 - 2 * f), sf = PB.tracerReach(p.duration, e), shell = A.arcD(p, sf);

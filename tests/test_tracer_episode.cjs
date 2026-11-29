@@ -20,10 +20,9 @@ const FIXTURE = path.join(__dirname, 'fixtures-local', 'tracer-reach-2026-11-23'
 const DT = 1 / 60;
 let checks = 0;
 
-// the flight flightLine draws for a shot row: its arc's duration (the page passes the drawn muzzle too, which only
-// shortens it), else the recorded tracer's flight
+// the flight flightLine draws for a shot row: its arc's duration (from the gun's pivot, D-130), else the recorded tracer's flight
 function flightOf(shot) {
-  const p = PB.trajectory(shot, null, null, {});
+  const p = PB.trajectory(shot, null, {});
   return { p, flight: p ? p.duration : Math.max(0.05, shot[10] - shot[0]) };
 }
 // one episode as the page plays it: the battle clock from 0.5 s before the shot to the stop (shot-view.js clamp holds it,

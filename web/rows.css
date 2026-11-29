@@ -87,10 +87,12 @@
 .hit[data-side=unknown]{border-left-color:#3a4a5c}
 .hit[data-side=ally][data-result=none]{border-left-color:rgba(104,215,190,.6)}
 .hit[data-side=enemy][data-result=none]{border-left-color:rgba(251,133,128,.6)}
-.hit[data-side=ally] .outcome-dir,.hit[data-side=ally] .hit-damage{color:var(--mint)}
-.hit[data-side=enemy] .outcome-dir,.hit[data-side=enemy] .hit-damage{color:var(--red)}
-.hit[data-side=unknown] .outcome-dir,.hit[data-side=unknown] .hit-damage{color:var(--muted)}
+.hit[data-side=ally] .outcome-dir,.hit[data-side=ally] .hit-damage,.veh-shot[data-side=ally]{color:var(--mint)}
+.hit[data-side=enemy] .outcome-dir,.hit[data-side=enemy] .hit-damage,.veh-shot[data-side=enemy]{color:var(--red)}
+.hit[data-side=unknown] .outcome-dir,.hit[data-side=unknown] .hit-damage,.veh-shot[data-side=unknown]{color:var(--muted)}
 .hit[data-side][aria-pressed=true]{border-left-color:var(--gold)}
+/* 29.11.2026: the Replays team tile of the open shot's other vehicle carries that shot row's arrow (.veh-shot, an
+   .outcome-dir) in the row's colour above - the same glyph and colour, so the tile reads as the row's vehicle. */
 /* The replay viewer's team rows (playback.html .veh-tile with data-side, 20.11.2026): Bullba Hits' team stripe of its
    battle-scope vehicle rows (style.css .vehicle-row[data-side]: 3 px on the left, allies mint, enemies red, kept while the
    row is pressed - here while the camera follows it). On the left in the mirrored enemy list too: Hits has no mirrored
@@ -159,6 +161,11 @@ option[data-special]{color:#f2c94c}
 .aim-shell[aria-pressed=true]{border-color:var(--gold);background:#302b23}
 .aim-shell:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .aim-shell-mark{position:absolute;top:-3px;right:-2px;font-size:9px;line-height:1;color:var(--gold);text-shadow:0 1px 2px #000}
+/* 29.11 (the user on 1.40): a tile with its text (shellTile f.text - the Replays shot view): the icon at its square, the
+   shell's words beside it, the tile as wide as both; a tile without text keeps its square */
+.aim-shell.with-text{width:auto;justify-content:flex-start;gap:4px;padding-right:6px}
+.aim-shell.with-text .aim-icon{flex:none;width:24px}
+.aim-shell-text{font-size:12px;line-height:1;white-space:nowrap;font-variant-numeric:tabular-nums}
 .aim-icon{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%}
 .aim-icon img{width:100%;height:100%;object-fit:contain}
 .aim-icon-text{font-size:11px;color:var(--muted);text-align:center;line-height:1.2}

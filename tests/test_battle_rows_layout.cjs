@@ -78,15 +78,56 @@ ok(opt && cols(opt['grid-template-columns']).join(' ') === 'minmax(0,1fr) auto a
 ok(five && cols(five['grid-template-columns']).join(' ') === 'minmax(0,1fr) auto auto auto auto', 'Replays\' row: map, format, vehicle, day/time, star', five && five['grid-template-columns']);
 const list = rule(VIEWER, '.battle-list'), listCap = /min\((\d+)px,\s*calc\(100vw - 40px\)\)/.exec(list && list['max-width'] || '');
 ok(list && list.width === 'max-content' && listCap, 'the list is as wide as its rows, up to a cap within the window', list && list['max-width']);
-// Replays' five-column row at the cap, by the CSS (text widths at their font size are estimates: ~0.55 em a digit)
-const vt = px(rule(VIEWER, '.battle-option-vehicle .vehicle-tile').width), gap = px(opt.gap);
-const pad = opt.padding.split(/\s+/).map(px), rowPad = 2 * (pad[1] || pad[0]) + 3 + 1;   // padding, the 3 px result stripe, the right border
-const listPad = 2 * px(list.padding), scrollbar = 17;                                     // a classic vertical scrollbar (estimate)
-const formats = 3.4 * 15, star = 1.2 * 17, dayTime = 5 * 12 * 0.55;                       // .battle-option-formats min-width; the star; "28.11"
-const fixed = formats + vt + dayTime + star + 4 * gap + rowPad + listPad + scrollbar;
-const mapCol = Number(listCap[1]) - fixed;
-ok(mapCol >= 130, 'Replays\' map column at the cap has room for the usual map names (>= 130 px, computed)', Math.round(mapCol));
-// the user's case, the same arithmetic over 1.33-1.39's CSS (cap 430 px, the day and time on one line ~70 px): no room
-const before = 430 - (formats + vt + 70 + star + 4 * gap + rowPad + listPad + scrollbar);
+// ---- 29.11 (the user on 1.40): one style with the other panels; shared columns; the format with the map -------------
+// C1: the list's backing is the page's --panel and its rows the page's tile colour, both at the one strength --panel-s
+ok(list.background === 'var(--panel)', 'the list\'s backing: the page\'s --panel (follows the panel opacity)', list.background);
+ok(opt.background === 'var(--tile)', 'a row: the page\'s --tile', opt.background);
+const STYLE = read('style.css');
+ok(/--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(STYLE) && /--panel:rgba\(21,33,46,var\(--panel-s\)\)/.test(STYLE), 'Hits: --tile the rows\' #172330 and --panel the list\'s #15212e, at --panel-s');
+ok(/--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(PLAYBACK), 'Replays: its --tile (the team rows\', the shots panel\'s) the same colour');
+const home = rule(PLAYBACK, '#replay-home');
+ok(home && home.background === 'var(--panel)', 'Replays\' no-battle tiles: the same backing', home && home.background);
+// C2: the in-game browser is Chromium 109 (subgrid came in 117): the columns that must line up across rows take one
+// width the list's owner measures once per render - the longest vehicle name and the widest format mark
+ok(typeof R.fitColumns === 'function', 'hit-rows.js fitColumns: the one owner of the list\'s shared column widths');
+function stubList(names, formats) {
+  const props = {};
+  const mk = (t) => ({ textContent: t });
+  return { props, style: { setProperty(k, v) { props[k] = v; }, removeProperty(k) { delete props[k]; } },
+    querySelectorAll(sel) { return sel === '.battle-option-vehicle .vt-name' ? names.map(mk) : sel === '.battle-option-format' ? formats.map(mk) : []; } };
+}
+const widthOf = (e) => e.textContent.length * 7.3;   // a stub measure: 7.3 px a character
+const L = stubList(['T-34', 'Object 268 Version 4', 'IS-7'], ['15x15', '7x7']), got = R.fitColumns(L, widthOf);
+ok(L.props['--vt-name'] === Math.ceil(20 * 7.3) + 1 + 'px' && L.props['--fmt-w'] === Math.ceil(5 * 7.3) + 1 + 'px', 'the longest name and the widest format, rounded up', L.props);
+ok(got && got.name === Math.ceil(20 * 7.3) + 1 && got.format === Math.ceil(5 * 7.3) + 1, 'and returns them', got);
+const L0 = stubList(['T-34'], []); L0.props['--fmt-w'] = '9px'; R.fitColumns(L0, () => 0);
+ok(!('--vt-name' in L0.props) && !('--fmt-w' in L0.props), 'nothing measured (no canvas): the CSS defaults stand', L0.props);
+ok(/Rows\.fitColumns\(list\)/.test(hitsRows), 'Hits\' renderBattleList sets them once per render');
+ok(/BullbaRows\.fitColumns\(menu\)/.test(cut(PB, 'renderReplayMenu')) && /BullbaRows\.fitColumns\(home\)/.test(cut(PB, 'noBattle')), 'Replays\' menu and no-battle tiles too');
+const vcell = rule(VIEWER, '.battle-option-vehicle'), vtile = rule(VIEWER, '.battle-option-vehicle .vehicle-tile');
+ok(vcell && /var\(--vt-name,128px\)/.test(vcell.width) && /\+ 40px\)$/.test(vcell.width), 'the vehicle column: the longest name (floor, cap) plus the flag\'s 40 px - not a fixed width', vcell && vcell.width);
+ok(vtile && vtile.width === '100%' && vtile['box-sizing'] === 'border-box' && vtile['padding-right'] === '40px', 'its tile fills the column, the name ends where the flag begins (both pages: box-sizing set here)', vtile);
+const fmtRule = rule(VIEWER, '.battle-option-formats');
+ok(fmtRule && fmtRule.width === 'var(--fmt-w,3.4em)' && fmtRule['text-align'] === 'left', 'the format: one column right after the map, left - beside the map, not pressed to the vehicle', fmtRule);
+const rowSrc = cut(PB, 'battleRow');
+ok(rowSrc.indexOf("'battle-option-map'") < rowSrc.indexOf("'battle-option-formats'") && rowSrc.indexOf("'battle-option-formats'") < rowSrc.indexOf("'battle-option-vehicle'"), 'Replays\' row: map, format, vehicle');
+ok(when['min-width'] === '5ch', 'the day/time column keeps one width with no start time (the flags stay in line)', when['min-width']);
+const tileFloor = /max\(var\(--vt-name,128px\),(\d+)px\)/.exec(vcell.width), tileCap = /,(\d+)px\) \+ 40px\)$/.exec(vcell.width);
+ok(tileFloor && Number(tileFloor[1]) >= 68 && tileCap, 'the floor holds the tile\'s second line (tier 22 + class 18 + role 14 + two gaps 7 = 68 px); a cap keeps the map readable', vcell.width);
+
+// Replays' five-column row at the cap, by the CSS (text widths at their font size are estimates: ~0.55 em a character)
+const gap = px(opt.gap), pad = opt.padding.split(/\s+/).map(px);
+const rowPad = 2 * (pad[1] || pad[0]) + 3 + 1;                                     // padding, the 3 px result stripe, the right border
+const listPad = 2 * px(list.padding), scrollbar = 17;                              // a classic vertical scrollbar (estimate)
+const star = 1.2 * 17, dayTime = 5 * 12 * 0.55, format = 5 * 12 * 0.55;           // the star; "28.11" (5ch); "15x15"
+const vtOf = (name) => Math.min(Math.max(name, Number(tileFloor[1])), Number(tileCap[1])) + 40;
+const mapAt = (name) => Number(listCap[1]) - (format + vtOf(name) + dayTime + star + 4 * gap + rowPad + listPad + scrollbar);
+const mapCol = mapAt(128), mapLong = mapAt(1e9);
+const hitsCol = Number(listCap[1]) - (vtOf(128) + dayTime + 2 * gap + 2 * (pad[1] || pad[0]) + 2 + listPad + scrollbar);
+ok(mapCol >= 150, 'Replays\' map column at the cap, the longest name 128 px: room for the usual map names (>= 150 px, computed)', Math.round(mapCol));
+ok(mapLong >= 120, 'and with the longest name at the cap: still >= 120 px (computed)', Math.round(mapLong));
+// the user's case, the same arithmetic over 1.33-1.39's CSS (cap 430 px, the day and time on one line ~70 px, the tile 168 px)
+const before = 430 - (3.4 * 15 + 168 + 70 + star + 4 * gap + rowPad + listPad + scrollbar);
 ok(before < 20, '(1.33-1.39: the map column got about nothing at the 430 px cap - the first letter, beyond the head tile\'s width)', Math.round(before));
-console.log('battle rows layout: ' + passed + ' passed (Replays map column at the cap ' + Math.round(mapCol) + ' px computed; 1.33-1.39 ' + Math.round(before) + ' px)');
+console.log('battle rows layout: ' + passed + ' passed (Replays map column at the cap ' + Math.round(mapCol) + ' px with a 128 px longest name, ' + Math.round(mapLong) +
+  ' px at the name cap; Hits ' + Math.round(hitsCol) + ' px; 1.33-1.39 ' + Math.round(before) + ' px; computed)');

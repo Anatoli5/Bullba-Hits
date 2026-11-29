@@ -48,21 +48,26 @@
 /* The list under the tile: map, the player's vehicle tile, and the start day and time kept secondary. */
 /* 28.11 (D-128): the cap 560 px (430 before): Replays' row took 430 px with its map column at 0 since 1.33 added the format
    column - the map name read one letter; at 560 the map column has ~150 px (tests/test_battle_rows_layout.cjs, computed) */
-.battle-list{position:absolute;left:0;top:calc(100% + 8px);z-index:14;min-width:100%;width:max-content;max-width:min(560px,calc(100vw - 40px));max-height:min(60vh,420px);overflow:auto;display:flex;flex-direction:column;gap:3px;padding:12px;border-radius:8px;background:#15212e;box-shadow:0 15px 50px #0009}
+.battle-list{position:absolute;left:0;top:calc(100% + 8px);z-index:14;min-width:100%;width:max-content;max-width:min(560px,calc(100vw - 40px));max-height:min(60vh,420px);overflow:auto;display:flex;flex-direction:column;gap:3px;padding:12px;border-radius:8px;background:var(--panel);box-shadow:0 15px 50px #0009}
 .battle-list[hidden]{display:none}
 /* A row: map, vehicle tile, day and time, and in Replays the format and the keep-forever star (28.11, D-128: Hits' rows no
    longer link to Replays; the map is the one flexible column). The button base
    Hits' rows take from its style.css 'button' rules (colour, font, cursor, hover, focus ring) is written here, so Replays'
    rows (a div: a row holding the star button cannot be a button) have it too; the hover comes before the selected look. */
-.battle-option{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;width:100%;text-align:left;min-height:48px;padding:3px 10px;font-size:15px;border:1px solid #293849;border-radius:4px;background:#172330;color:inherit;font-family:inherit;cursor:pointer}
+.battle-option{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;width:100%;text-align:left;min-height:48px;padding:3px 10px;font-size:15px;border:1px solid #293849;border-radius:4px;background:var(--tile);color:inherit;font-family:inherit;cursor:pointer}
 .battle-option:hover{background:#263749;border-color:#9daebf}
 .battle-option:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
 .battle-option[aria-selected=true]{border-color:var(--gold);background:#302d25;box-shadow:inset 3px 0 var(--gold)}
 .battle-option-map{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.battle-option-vehicle{display:flex;align-items:center;min-width:0}
-.battle-option-vehicle .vehicle-tile{flex:0 0 auto;width:168px;padding-right:40px}
+/* 29.11 (the user on 1.40: with a short name the flag stood far from it, against the date): the vehicle column is as wide as
+   the list's longest name needs (--vt-name, hit-rows.js fitColumns, set once per render: rows are grids of their own and
+   CEF 109 has no subgrid) plus the flag's 40 px - every flag in one line, right after the names. The floor holds the
+   tile's second line (tier 22 + class 18 + role 14 + two 7 px gaps = 68 px), the cap (180) keeps the map readable; the
+   width sits on the cell, so a row with no vehicle keeps the column; box-sizing set here (Replays is content-box) */
+.battle-option-vehicle{display:flex;align-items:center;min-width:0;width:calc(min(max(var(--vt-name,128px),68px),180px) + 40px)}
+.battle-option-vehicle .vehicle-tile{flex:0 0 auto;width:100%;box-sizing:border-box;padding-right:40px}
 /* the start day above the time (hit-rows.js whenCell, 28.11 D-128: one line took ~70 px of the map's room, two take ~35) */
-.battle-option-when{display:flex;flex-direction:column;font-size:12px;line-height:16px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.battle-option-when{display:flex;flex-direction:column;min-width:5ch;font-size:12px;line-height:16px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 /* Replays: the battle's keep-forever star (BACKLOG 107), as Hits drew it before 1.28: unframed, gold; a button here, so
    playback.html's own button look is taken off; muted while it cannot act (its tooltip says why) */
 .battle-option-keep{min-width:1.2em;font-size:17px;line-height:1;text-align:center;color:var(--gold);padding:0;border:0;border-radius:0;background:transparent;min-height:0;font-family:inherit;cursor:pointer}
@@ -77,7 +82,9 @@
 .battle-option[data-result=victory]{border-left-color:var(--mint)}
 .battle-option[data-result=defeat]{border-left-color:var(--red)}
 .battle-option[data-result=draw]{border-left-color:#9daebf}
-.battle-option-formats{min-width:3.4em;text-align:right}
+/* 29.11 (the user on 1.40: the format stood pressed to the vehicle): it belongs to the map - its column right after the map's,
+   left, as wide as the list's widest mark (--fmt-w, fitColumns), so the formats stand in one line beside the map column */
+.battle-option-formats{width:var(--fmt-w,3.4em);text-align:left}
 .battle-option-format{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .battle-option-format.tag{font-weight:600;color:#e5edf5}
 /* the no-battle screen's rich tile: under the map, the mode, result or place, damage dealt and kills */

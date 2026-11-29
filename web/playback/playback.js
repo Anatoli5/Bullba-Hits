@@ -1274,7 +1274,6 @@
     if (m !== 'visual') ensureCollision();
     layers.visual.visible = m !== 'collision'; layers.objects.visible = m !== 'visual';
     $('sel-objects').value = m;
-    var cb = document.querySelector('[data-layer="objects"]'); if (cb) cb.checked = true;
     shadowDirty();
   }
 
@@ -1694,8 +1693,19 @@
     cast.forEach(function (im) { im.castShadow = on || !csm; });
   }
 
+  // 29.11 (the user: water is a fairly transparent substance, to see how it looks): Settings > water, the surface's opacity
+  // (0..1, 0.78 = the look before it); at 0 the surface is not drawn at all - a plane of opacity 0 would still write depth
+  // and hide what is drawn after it (tracers, effects). One material for every water plane of the map (space.bin BWWa:
+  // flat rectangles at the water level, mapbuild.js water); under it the map's own terrain.
+  var waterMat = null, WATER_A = 0.78;
+  function waterAlpha() { var a = +$('rng-water').value; return isFinite(a) ? Math.max(0, Math.min(1, a)) : WATER_A; }
+  function setWater() {
+    var a = waterAlpha(); $('water-v').textContent = a.toFixed(2);
+    if (waterMat) { waterMat.opacity = a; waterMat.visible = a > 0; }
+  }
   function buildWater(water) {
-    var mat = new T.MeshLambertMaterial({ color: 0x3a6f9a, transparent: true, opacity: 0.78, side: T.DoubleSide });
+    var a = waterAlpha(), mat = waterMat = new T.MeshLambertMaterial({ color: 0x3a6f9a, transparent: true, opacity: a, side: T.DoubleSide });
+    mat.visible = a > 0;
     water.forEach(function (w) {
       var g = new T.PlaneGeometry(w.x1 - w.x0, w.z1 - w.z0); g.rotateX(-Math.PI / 2);
       var m = new T.Mesh(g, mat); m.position.set((w.x0 + w.x1) / 2, w.y, (w.z0 + w.z1) / 2); m.receiveShadow = true; layers.water.add(m);
@@ -1775,21 +1785,12 @@
     falling = falling.filter(function (ev) { return !poseFall(ev, t); });
   }
 
-  // ------------------------------------------------------------------ round 5f: destruction list and flash
-  // The list names every change the battle file records (repeats of an already applied item left out); a click seeks
-  // to just before it and moves the camera there. While an event is fresh (FLASH_S after its time) a box outline marks
-  // its object, drawn over everything, so a change under a vehicle's hull is seen.
+  // ------------------------------------------------------------------ round 5f: the breaking's flash
+  // While a change the battle file records is fresh (FLASH_S after its time) a box outline marks its object, drawn over
+  // everything, so a change under a vehicle's hull is seen. 29.11 (the user on 1.40: not clear what it is for): the
+  // destruction list - Settings > destruction list, its panel, its rows' seek-and-look - is gone; the breaking is drawn as
+  // before (MB.destruction's events drive the scene), the flash keeps its one pulse per change (buildDestrPulses).
   var FLASH_S = 1.2, flashOn = true, dRows = [], flashBoxes = [], flashGeo = null, flashMat = null;
-  function destrKind(ev) {
-    var tp = ev[2];
-    if (tp === 3) return 'tree';
-    if (tp === 4) return 'bush';
-    if (tp === 2) return 'lamp post';
-    if (tp === 0) return 'house part';
-    if (tp === 1 && ev[5] >= 1) return 'map event';
-    var r = mapData.objects[ev[3]], n = r ? r.name.toLowerCase() : '';
-    return /fence|gaf|wall|gate|hedge/.test(n) ? 'fence-like' : 'fragile';
-  }
   function destrName(ev) {
     if (ev[2] >= 3) { var tr = treeRecs[ev[3]]; return tr ? tr.kind.name : 'plant'; }
     if (ev[2] === 1 && ev[5] === 2) { var vr = visRecs[ev[3]]; return vr ? vr.rec.name.replace(/^hd_/, '') : '?'; }
@@ -1812,36 +1813,13 @@
     }
     return { base: base, lo: lo, hi: hi };
   }
-  function destrAt(ev) { var b = destrBox(ev); return b ? new T.Vector3().setFromMatrixPosition(b.base) : null; }
-  function buildDestrList() {
-    var seen = {}, box = $('destr-rows'); if (!box) return;
-    box.innerHTML = ''; dRows = [];
+  // the breaking's flash pulses: each change the battle file records once (repeats of an already applied item left out)
+  function buildDestrPulses() {
+    var seen = {}; dRows = [];
     dEvents.forEach(function (ev) {
       var key = ev[2] === 1 && ev[5] >= 1 ? 'scenario:' + ev[0] : ev[2] + ':' + ev[3] + ':' + ev[4] + ':' + (ev[2] === 0 ? ev[5] : '');
       if (seen[key]) return; seen[key] = 1;
-      var el = document.createElement('div'); el.className = 'drow' + (ev[1] ? ' init' : '');
-      var kind = destrKind(ev), name = destrName(ev);
-      var when = ev[1] ? (ev[0] <= 0.01 ? 'start' : fmt(ev[0] - tBattle)) : fmt(ev[0] - tBattle);
-      el.innerHTML = '<span class="dt"></span><span class="dk"></span><span class="dn"></span>';
-      el.children[0].textContent = when; el.children[1].textContent = kind; el.children[2].textContent = name;
-      el.title = name + '\n' + (ev[1] ? (ev[0] <= 0.01 ? 'Already broken when the replay starts (ruins by design, or broken before the recording).'
-        : 'Found broken when this area came into the recorder\'s view; when it broke is not known.') : 'Broken at ' + fmt(ev[0] - tBattle) + ' battle time.') +
-        '\n• click: go to 2 s before it and look at it';
-      el.onclick = function () {
-        t = Math.max(0, ev[0] - 2);
-        var p = destrAt(ev); if (!p) return;
-        setFollow(null); cam.tx = p.x; cam.tz = p.z; cam.ty = heightAt(p.x, p.z) + 1; cam.tyGoal = null;
-        cam.dist = ev[2] === 0 ? 30 : 18; cam.pitch = Math.max(camGoal.pitch, 0.45); cam.yaw = camGoal.yaw; camSnap();
-      };
-      box.appendChild(el); dRows.push({ ev: ev, el: el });
-    });
-    $('destr-n').textContent = dRows.length;
-  }
-  function tickDestrList() {
-    dRows.forEach(function (r) {
-      var ev = r.ev, done = ev[0] <= t, fresh = done && t < ev[0] + FLASH_S;
-      var c = 'drow' + (ev[1] ? ' init' : '') + (done ? ' done' : '') + (fresh ? ' fresh' : '');
-      if (r.el.className !== c) r.el.className = c;
+      dRows.push({ ev: ev });
     });
   }
   function flashBox(n) {
@@ -1899,24 +1877,21 @@
   // end markerLayout
   var MARKER_W = 104, MARKER_H = markerLayout(MARKER_W).h, MARKER_PX = 3, MARKER_K = 2 * Math.tan(55 / 2 * Math.PI / 180) / 720, MARKER_GAP = 2.5, MARKER_LIFT = 8;
   var MARKER_COL = { own: { name: '#d8c78f', bar: 'rgba(200,168,84,.75)' }, ally: { name: '#b2cfa4', bar: 'rgba(104,160,84,.75)' }, enemy: { name: '#e2aa9f', bar: 'rgba(190,92,78,.75)' } };
-  // the markers' opacity (28.11 after 1.39, the user: too see-through, the nickname's own .72 on top): one factor over the whole
-  // sprite - nickname, name, HP bar together; Settings > marker opacity (percent), 85 by default (0.78 before)
-  var markerAlpha = 0.85;
-  function setMarkerAlpha() {
-    var a = Math.max(0.3, Math.min(1, (+$('rng-marker-a').value || 85) / 100));
-    markerAlpha = a; $('marker-a-v').textContent = Math.round(a * 100) + ' %';
-    (vehicles || []).forEach(function (rec) { (rec.parts || []).forEach(function (p) { if (p.bar) p.bar.material.opacity = a; }); });
-  }
+  // the markers' strength (29.11, the user on 1.40: "even at 100 % it is only just enough"): the sprite is drawn whole - no
+  // opacity factor over it (Settings > marker opacity, 1.40's, is gone; a value 1.40 stored is ignored: the settings store
+  // restores only the controls the page has) and no fog (a constant-size mark over the scene, not a thing in it: three's
+  // default fog on a sprite washed far markers into the sky). What is see-through is the canvas's own design: the outlines
+  // (.45), the bar's empty part (.4) and its team fill (.75), the nickname's and the number's light grey (MARKER_NICK, MARKER_NUM)
+  var MARKER_NICK = 'rgba(225,228,232,.86)', MARKER_NUM = 'rgba(225,228,232,.72)';
   function drawMarker(r, hp) {
     var c = r.canvas, ctx = c.getContext('2d'), k = MARKER_PX, W = MARKER_W * k, col = MARKER_COL[r.role] || MARKER_COL.ally, L = markerLayout(MARKER_W);
-    var NICK = 'rgba(225,228,232,.72)';
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
     function fit(text, width) { while (text.length > 3 && ctx.measureText(text).width > width) text = text.slice(0, -2) + '…'; return text; }
     function line(text, y, color) { ctx.lineWidth = k; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.strokeText(text, W / 2, y); ctx.fillStyle = color; ctx.fillText(text, W / 2, y); }
     // the player's nickname on top (when the battle file names him), small and dim
     ctx.font = (L.nick.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
-    if (r.v.player) line(fit(String(r.v.player), W - 4 * k), L.nick.y * k, NICK);
+    if (r.v.player) line(fit(String(r.v.player), W - 4 * k), L.nick.y * k, MARKER_NICK);
     // the vehicle's short name alone, in the team's colour
     ctx.font = '600 ' + (L.name.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
     line(fit(tileOf(r).name || '', W - 4 * k), L.name.y * k, col.name);
@@ -1927,7 +1902,7 @@
     // the HP number on the bar, in the nickname's light grey with the marker's dark outline: apart from the fill's team
     // colour, and read over the filled part and the empty part alike ('?': the record does not know the HP)
     ctx.font = '600 ' + (L.num.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
-    line(Number.isFinite(hp) ? String(Math.max(0, Math.round(hp))) : '?', L.num.y * k, NICK);
+    line(Number.isFinite(hp) ? String(Math.max(0, Math.round(hp))) : '?', L.num.y * k, MARKER_NUM);
   }
   function buildMode(mode, ownTeam) {
     function teamColor(team) { return team === ownTeam ? TEAM_COLOR.ally : (team ? TEAM_COLOR.enemy : 0xe8e8e8); }
@@ -2001,7 +1976,9 @@
   // map's sun and sky they come out pale blue. Now the model's colour is a chosen base (a preset, sRGB, mid luminance,
   // low saturation) times a brightness; Hits' part tones stay as each part's brightness against the hull's (chassis
   // darker, turret lighter, gun between), the outer layer greyer and darker, the groups a shade apart and the seams.
-  var VEHICLE_COLORS = { steel: [0.45, 0.46, 0.47], khaki: [0.42, 0.39, 0.26], green: [0.29, 0.34, 0.21], panzer: [0.29, 0.31, 0.33] };
+  // 29.11 (the user): two choices - steel grey or each nation's paint (khaki, dark green, panzer grey gone; a stored one is
+  // not an option of the select any more, so the settings store keeps the default, by nation)
+  var VEHICLE_COLORS = { steel: [0.45, 0.46, 0.47] };
   // The game's own base paint of each nation (19.11): scripts/item_defs/customization/default.xml, the first colour of
   // the nation's list - what every tech-tree vehicle wears (outputs/nation-paint-colours-2026-11-19.md); sRGB.
   var NATION_COLORS = { ussr: [0.298, 0.298, 0.235], germany: [0.353, 0.353, 0.353], usa: [0.412, 0.384, 0.302],
@@ -2162,7 +2139,7 @@
       // MARKER_LIFT px higher on screen (the sprite's centre below its own bottom edge)
       var canvas = document.createElement('canvas'); canvas.width = MARKER_W * MARKER_PX; canvas.height = MARKER_H * MARKER_PX;
       var tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace;
-      var bar = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false, transparent: true, opacity: markerAlpha }));
+      var bar = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false, transparent: true, fog: false }));
       bar.scale.set(MARKER_W * MARKER_K, MARKER_H * MARKER_K, 1); bar.center.set(0.5, -MARKER_LIFT / MARKER_H); bar.renderOrder = 10; g.add(bar);
       layers.vehicles.add(g);
       // round 5d: the hull's footprint for the halo (its model's bounds in the vehicle's frame: x right, z forward)
@@ -2190,7 +2167,7 @@
     return ownTeam;
   }
   // the record's drawn things are its current part's (one owner: the part; nothing copied onto the record)
-  var PART_KEYS = ['group', 'turret', 'gun', 'mat', 'md', 'bar', 'canvas', 'tex', 'foot', 'life', 'track'];
+  var PART_KEYS = ['group', 'turret', 'gun', 'mat', 'md', 'bar', 'canvas', 'tex', 'foot', 'life', 'track', 'aim'];
   function partGetters(rec) {
     PART_KEYS.forEach(function (k) { Object.defineProperty(rec, k, { get: function () { return this.part ? this.part[k] : null; }, enumerable: true }); });
   }
@@ -2232,27 +2209,36 @@
     return r;
   }
   function angLerp(a, b, f) { var d = b - a; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return a + d * f; }
-  function delayOf(r) { return delayOn ? (r.v.own ? battle.meta.delayOwn : battle.meta.delayOther) : 0; }
+  // the draw delay of vehicle r's hull (its position track time = the clock less this), and how much later on that track
+  // its turret and gun are read: one pair for every vehicle (battle.js DELAY, 29.11); the "client delay" switch off: none
+  function delayOf(r) { return delayOn ? PlaybackBattle.DELAY.position : 0; }
+  function angleLead() { return delayOn ? PlaybackBattle.DELAY.position - PlaybackBattle.DELAY.angles : 0; }
+  // the shooter on its tracer (battle.js aimAt / aimBlend): each part's table of shot offsets (computeMuzzles), added to the
+  // packets' turret yaw and gun pitch by poseInto; aimRaw: computeMuzzles' first pass, the packets alone
+  var aimRaw = false, aimOut = [0, 0, 0, 0, 0];
 
   var tmpEuler = new T.Euler(0, 0, 0, 'YXZ');
   // pose of one vehicle at track time t into (group, turret, gun) objects; false when it has no sample
   // (the track of the life shown: r.track, PlaybackBattle.trackOf - a sample of another life is never used)
   function poseInto(r, t, group, turret, gun) {
-    var k = r.track, i = k ? search(k.pos, 7, k.np, t) : -1;
-    if (i < 0) return false;
-    var p = k.pos, a = i * 7, f = 0, b = a;
-    if (i + 1 < k.np && p[a + 7] - p[a] < 1.0) { b = a + 7; f = Math.max(0, Math.min(1, (t - p[a]) / (p[b] - p[a]))); }
+    // which samples (battle.js posSpan / gunSpan: interpolated, held, or the next one when a vehicle is just spotted)
+    var k = r.track, sp = PlaybackBattle.posSpan(k, t);
+    if (!sp) return false;
+    var p = k.pos, a = sp.a * 7, b = sp.b * 7, f = sp.f;
+    // at a shot: the barrel along its recorded flight, the gun's pivot on its recorded start (battle.js aimBlend at the
+    // replay's clock = t + the hull's delay): turret yaw, gun pitch and a shift of the whole vehicle
+    var aim = r.aim && !aimRaw ? PlaybackBattle.aimBlend(r.aim, t + delayOf(r), aimOut) : null;
     group.position.set(p[a + 1] + (p[b + 1] - p[a + 1]) * f, p[a + 2] + (p[b + 2] - p[a + 2]) * f, p[a + 3] + (p[b + 3] - p[a + 3]) * f);
+    if (aim) { group.position.x += aim[2]; group.position.y += aim[3]; group.position.z += aim[4]; }
     tmpEuler.set(angLerp(p[a + 5], p[b + 5], f), angLerp(p[a + 4], p[b + 4], f), angLerp(p[a + 6], p[b + 6], f), 'YXZ');
     group.rotation.copy(tmpEuler);
     if (turret && k.ng) {
-      var gi = search(k.gun, 3, k.ng, t), q = k.gun;
-      if (gi < 0) gi = 0;
-      var c = gi * 3, d = c, g = 0;
-      if (gi + 1 < k.ng && q[c + 3] - q[c] < 0.5 && t > q[c]) { d = c + 3; g = Math.min(1, (t - q[c]) / (q[d] - q[c])); }
-      turret.rotation.y = angLerp(q[c + 1], q[d + 1], g);
-      var pt = q[c + 2] + (q[d + 2] - q[c + 2]) * g;
-      gun.rotation.x = r.md.pitch[0] + pt * (r.md.pitch[1] - r.md.pitch[0]);
+      // the turret and gun at their own moment: angleLead s later on the track than the hull (battle.js DELAY)
+      var gs = PlaybackBattle.gunSpan(k, t + angleLead()), q = k.gun, c = gs.a * 3, d = gs.b * 3, g = gs.f;
+      var yaw = angLerp(q[c + 1], q[d + 1], g), pt = q[c + 2] + (q[d + 2] - q[c + 2]) * g, P = r.md.pitch, pitch = P[0] + pt * (P[1] - P[0]);
+      if (aim) { yaw += aim[0]; pitch += aim[1]; }
+      turret.rotation.y = yaw;
+      gun.rotation.x = pitch;
     }
     return true;
   }
@@ -2338,43 +2324,59 @@
     $('halo-shade-v').textContent = (+$('rng-halo-shade').value).toFixed(2); $('halo-grad-v').textContent = (+$('rng-halo-grad').value).toFixed(2); poseHalo();
   }
 
-  // muzzle of the drawn model at each shot's time (the same pose the page draws then): tracers start there
+  // muzzle of the drawn model at each shot's time (the same pose the page draws then): a readout only (window.__muzzle:
+  // where the recorded start lies from the drawn pivot). 29.11 (D-130): tracers no longer start there - the drawn arc is
+  // the recorded flight from the gun's pivot (battle.js trajectory), so it does not change with the delay switch.
   var scratch = { g: new T.Object3D(), t: new T.Object3D(), k: new T.Object3D() };
   scratch.g.add(scratch.t); scratch.t.add(scratch.k);
   var muzzleOffsets = [], shotPaths = [], shotEndless = [];
+  // 29.11: also each part's table of shot offsets (battle.js aimAt -> part.aim, read by poseInto): this pass poses the
+  // packets alone (aimRaw), so the readout below is the packets' gun; again on the delay switch (the poses move with it)
   function computeMuzzles() {
-    var byId = {}; vehicles.forEach(function (r) { byId[r.v.id] = r; });
+    var byId = {}; vehicles.forEach(function (r) { byId[r.v.id] = r; r.parts.forEach(function (p) { p.aim = null; }); });
     muzzleOffsets = []; shotPaths = []; shotEndless = [];
-    var diag = [];
-    shots.forEach(function (x, n) {
+    var diag = [], aims = new Map(), aimSkipped = {};
+    aimRaw = true;
+    try { shots.forEach(function (x, n) {
       var r = recordAt(x[1],x[0]) || byId[x[1]], m = null;
       if (r && r.md.model) {
         scratch.t.position.fromArray(r.md.turretAt); scratch.k.position.fromArray(r.md.gunAt);
         scratch.t.rotation.set(0, 0, 0); scratch.k.rotation.set(0, 0, 0);
         if (poseInto(r, x[0] - delayOf(r), scratch.g, scratch.t, scratch.k)) {
+          // a ricochet's tracer starts at the bounce, not the gun (battle.js Collector chains it to its shot); a shooter not
+          // drawn where it fired is not turned (battle.js aimWhy) - both counted by cause in window.__muzzle
+          var G = scratch.g, why = x[2] ? 'ricochet' : PlaybackBattle.aimWhy(r.track, r.v.sight, x[0], x[0] - delayOf(r), x);
+          var a = why ? null : PlaybackBattle.aimAt({ p: [G.position.x, G.position.y, G.position.z], hull: [G.rotation.x, G.rotation.y, G.rotation.z],
+            yaw: scratch.t.rotation.y, pitch: scratch.k.rotation.x }, r.md, x);
+          if (why) aimSkipped[why] = (aimSkipped[why] || 0) + 1;
+          if (a) { if (!aims.has(r.part)) aims.set(r.part, []); aims.get(r.part).push([x[0], a.dyaw, a.dpitch, a.half].concat(a.shift)); }
           scratch.g.updateMatrixWorld(true);
           var p = new T.Vector3(0, 0, r.md.gunLength).applyMatrix4(scratch.k.matrixWorld);
           var pivot = new T.Vector3(0, 0, 0).applyMatrix4(scratch.k.matrixWorld);
           var fwd = p.clone().sub(pivot).normalize(), vel = new T.Vector3(x[6], x[7], x[8]).normalize();
           m = [p.x - x[3], p.y - x[4], p.z - x[5]];
-          diag.push({ angle: Math.acos(Math.max(-1, Math.min(1, fwd.dot(vel)))) * 180 / Math.PI,
+          if (!x[2]) diag.push({ angle: Math.acos(Math.max(-1, Math.min(1, fwd.dot(vel)))) * 180 / Math.PI,
             pivot: Math.hypot(pivot.x - x[3], pivot.y - x[4], pivot.z - x[5]),
             along: (x[3] - pivot.x) * fwd.x + (x[4] - pivot.y) * fwd.y + (x[5] - pivot.z) * fwd.z });
         }
       }
       muzzleOffsets[n] = m;
       var why = {};
-      shotPaths[n] = PlaybackBattle.trajectory(x, m, null, why);
+      shotPaths[n] = PlaybackBattle.trajectory(x, null, why);
       // 22.11 (NOTEBOOK Y22): a tracer whose recorded end lies off its own flight (the fixture of 18.11: a ricochet's
       // stopTracer in its first tick, 600 m behind its start) is not drawn - a line to that end would run backwards
       shotEndless[n] = !!why.text;
-    });
+    }); } finally { aimRaw = false; }
+    var aimCount = 0;
+    aims.forEach(function (rows, part) { part.aim = PlaybackBattle.aimTable(rows); aimCount += rows.length; });
     var d = muzzleOffsets.filter(Boolean).map(function (m) { return Math.hypot(m[0], m[1], m[2]); }).sort(function (a, b) { return a - b; });
     window.__muzzle = { shots: shots.length, withMuzzle: d.length, medianOffset: d.length ? +d[d.length >> 1].toFixed(2) : null,
       p90: d.length ? +d[Math.floor(d.length * 0.9)].toFixed(2) : null,
       // the drawn gun's direction against the shot's velocity, and where the server's start lies from the gun pivot
       gunVsVelocityDeg: med(diag.map(function (q) { return q.angle; })), startFromPivot: med(diag.map(function (q) { return q.pivot; })),
-      startAlongGun: med(diag.map(function (q) { return q.along; })) };
+      startAlongGun: med(diag.map(function (q) { return q.along; })),
+      // shots whose shooter is turned onto the line at the shot, and those left as drawn (over AIM_MAX degrees off)
+      aimed: aimCount, aimSkipped: aimSkipped };
     function med(a) { a = a.slice().sort(function (x, y) { return x - y; }); return a.length ? +a[a.length >> 1].toFixed(2) : null; }
   }
 
@@ -2400,12 +2402,9 @@
       if (tau > flight + FADE) continue;
       var fade = tau > flight ? 1 - (tau - flight) / FADE : 1;
       var c = shotColors[x[1]] || [1, 1, 0.6], k = x[2] ? [1, 0.6, 0.2] : c;
-      var mo = muzzleOffsets[s] || [0, 0, 0];
-      // the server's arc (its own start on the flight, Y22); no arc: the straight line from the drawn muzzle, then the
-      // server's start to its end - grown to the shell's place now by the shared procedure (battle.js growTracer, Z18)
-      var at = path ? path.point : function (f) {
-        return f <= 0 ? [sx + mo[0], sy + mo[1], sz + mo[2]] : [sx + (ex - sx) * f, sy + (ey - sy) * f, sz + (ez - sz) * f];
-      };
+      // the server's arc from the gun's pivot (D-130); no arc: the straight line from the server's start to its end -
+      // grown to the shell's place now by the shared procedure (battle.js growTracer, Z18)
+      var at = path ? path.point : function (f) { return [sx + (ex - sx) * f, sy + (ey - sy) * f, sz + (ez - sz) * f]; };
       var gr = PlaybackBattle.growTracer(at, flight, tau, SEG, trPts);
       for (var i = 1; i < gr.n && n < MAXSEG; i++) {
         var o = n * 6, a = (i - 1) * 3, b = i * 3;
@@ -2976,11 +2975,17 @@
     if (dragDirect()) { drag.p = BullbaFrame.pointer(smoothKind()); drag.p.start(e, e.clientX, e.clientY); drag.px = e.clientX; drag.py = e.clientY; drag.pos = { x: e.clientX, y: e.clientY, more: false }; }
   });
   // 23.11 (the user): a single short left click (no drag) on a drawn vehicle follows it - the team row's path (followFromList)
+  // 29.11 (D-131, the user on 1.40): the shot view module (shotView) is kept for the page's life once created - only an
+  // OPEN view (shotView.active()) has a say. 29.11 (the user: an action gets its response): with a view open the click on
+  // its target is the view's own (Hits' pin, shotView.owns); on any other vehicle it follows it as outside the view, the
+  // view staying open (setFollow: who drives the camera)
   renderer.domElement.addEventListener('pointerup', function (e) {
     if (drag && drag.p) dragFrame(null);  // '3': what its pointer still holds, applied now
     var d = drag; drag = null;
-    if (!d || d.b !== 0 || d.moved > 4 || performance.now() - d.t0 > 400 || shotView) return;
-    var r = pickVehicle(e.clientX, e.clientY); if (r && follow !== r) followFromList(r);
+    if (!d || d.b !== 0 || d.moved > 4 || performance.now() - d.t0 > 400) return;
+    var r = pickVehicle(e.clientX, e.clientY);
+    if (!r || follow === r || (shotView && shotView.active() && shotView.owns(r.v.id))) return;
+    followFromList(r);
   });
   renderer.domElement.addEventListener('pointermove', function (e) {
     if (!drag) return;
@@ -3092,7 +3097,13 @@
   function dragDirect() { var k = smoothKind(); return k !== 'off' && !!(window.BullbaFrame && BullbaFrame.pointerDirect && BullbaFrame.pointerDirect(k)); }
   $('mouse-smoothing').onchange = function () { if (window.BullbaFrame) BullbaFrame.smoothing = this.value; };
   function setFollow(r) {
-    if (follow === r) return; follow = r;
+    if (follow === r) return;
+    // who drives the camera (29.11, the user: a tile clicked during a shot view did nothing - the view's first person
+    // returned before the follow was looked at, placeCamera): a follow taken with a shot view open takes the camera from
+    // it, the view stays open (shot-view.js followed); asked before `follow` changes, so the view's hand-over to the
+    // orbit (orbitFrom -> setFollow(null)) finds nothing to change
+    if (shotView) shotView.followed(!!r);
+    follow = r;
     followSmooth = false; followKey = undefined; followGlide = null; followSrcShown = undefined;
     // 23.11 (outputs/follow-wrecks-2026-11-23.md (b), the user: a row sent the camera to a place with no vehicle): with no
     // place known at all the camera stays (centre and distance) and a note says so; the follow stays armed and zooms in once
@@ -3203,13 +3214,9 @@
   Array.prototype.forEach.call(document.querySelectorAll('[data-speed]'), function (b) {
     b.onclick = function () { var v = $('speed-value'); v.value = b.dataset.speed; v.dispatchEvent(new Event('change')); };
   });
-  Array.prototype.forEach.call(document.querySelectorAll('[data-layer]'), function (c) {
-    c.onchange = function () {
-      if (c.dataset.layer === 'objects') { if (c.checked) setObjectsMode($('sel-objects').value); else { layers.visual.visible = false; layers.objects.visible = false; } }
-      else { if (c.dataset.layer === 'helpers' && c.checked) ensureCollision(); layers[c.dataset.layer].visible = c.checked; }
-      shadowDirty();
-    };
-  });
+  // 29.11 (the user on 1.40: "nobody will turn a layer off"): no layer switches - terrain, objects, trees, bushes, vehicles,
+  // tracers, water and bases/spawns are always drawn; only the code hides a layer for a moment (the bench, the shot view's
+  // bare target) and puts it back. A layer's stored "off" of 1.40 and before is dropped by settingsRead.
   function setShadows(on) { shadowsOn = on; applyShadowLights(); $('sw-shadows').checked = on; applyShadowCasters(); }
   $('sw-shadows').onchange = function () { setShadows(this.checked); };
   $('sw-hits').onchange = function () { setHits(this.checked); };
@@ -3226,7 +3233,6 @@
   $('sw-grain').onchange = function () { setGrain(this.checked); };
   $('rng-grain').oninput = function () { setGrain($('sw-grain').checked); };
   $('rng-tint').oninput = function () { setTeamTint(); };
-  $('rng-marker-a').oninput = function () { setMarkerAlpha(); };
   $('sel-vcolor').onchange = function () { setVehicleColor(); };
   $('rng-vbright').oninput = function () { setVehicleColor(); };
   $('rng-foliage').oninput = function () { setFoliage(); };
@@ -3258,16 +3264,15 @@
   $('sw-sky').onchange = function () { setSky(this.checked); };
   $('sw-light').onchange = function () { setLight(this.checked); };
   $('rng-light').oninput = function () { setLight($('sw-light').checked); };
-  // Z11 (23.11): the cost readout and the destruction list are panels of the bottom-right column (playback.html #br-stack),
-  // each shown by its Settings switch; the enemy side gives up the column's height (--br-h, kept by brStack)
+  $('rng-water').oninput = function () { setWater(); };
+  // Z11 (23.11): the cost readout is a panel of the bottom-right column (playback.html #br-stack), shown by its Settings
+  // switch; the enemy side gives up the column's height (--br-h, kept by brStack). 29.11: the destruction list is gone
   $('sw-cost').onchange = function () { costOn = this.checked; $('cost').hidden = !costOn; gpuHist.length = 0; brStack(); };
-  $('sw-destr').onchange = function () { $('destr').hidden = !this.checked; brStack(); };
   function brStack() {
     var h = $('br-stack').offsetHeight;
     document.documentElement.style.setProperty('--br-h', (h ? h + 6 : 0) + 'px');
   }
   if (typeof ResizeObserver === 'function') new ResizeObserver(brStack).observe($('br-stack'));
-  $('destr').addEventListener('toggle', brStack);
   // Z12 (23.11): one opacity for every panel background (playback.html --panel-a)
   $('rng-panel-a').oninput = function () {
     var a = Math.max(0.2, Math.min(1, +this.value || 1));
@@ -3303,13 +3308,34 @@
   // a vehicle's name, tier, class, role and nation: the client's vehicle list by its type (NAMES, BullbaRows.vehicleNamer) -
   // the same for every configuration of the type; the configuration's model file only for a type the list lacks
   function tileOf(r) { return NAMES(typeOf(r), r.md && r.md.tile); }
+  // a vehicle's team as the replay's player sees it: 'ally' | 'enemy', null not known (the shots panel's rows, the team
+  // list's mark of the open shot)
+  function sideOf(id) { var r = id == null ? null : fxById[id]; return r ? (r.role === 'enemy' ? 'enemy' : 'ally') : null; }
+  // THE OPEN SHOT'S OTHER VEHICLE in the team lists (29.11, the user: of the two vehicles of the open shot he knows the
+  // one whose shots list it came from; the other was pointed out nowhere). Its tile carries the row's own direction arrow
+  // in the row's colour (rows.css: the shooter's team) - the glyph that row shows, on the vehicle it names; the tile's
+  // gold stays "the camera follows it". {id, key (the row), glyph, side, tip} or null: no shot view open, the other
+  // vehicle not named by the replay or not in the lists.
+  function shotMark() {
+    var row = shotView && shotView.active() ? shotView.row() : null, m = row ? BullbaShotsPanel.other(row) : null;
+    if (!m || !fxById[m.id]) return null;
+    return { id: m.id, key: row.key, glyph: BullbaRows.dirGlyph(m.view), side: sideOf(row.shooter) || 'unknown',
+      tip: m.view === 'outgoing' ? 'Target of the open shot\nThe vehicle the shot in the shot view hit.' : 'Shooter of the open shot\nThe vehicle that fired the shot in the shot view.' };
+  }
+  // a team list scrolled just enough to show row `el` - only a list that scrolls (its content taller than its box)
+  function showInList(list, el) {
+    if (!list || !el || !(list.scrollHeight > list.clientHeight)) return;
+    var top = el.offsetTop, bottom = top + el.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
+  }
   var panel = null;
   function shotsPanel() {
     if (!panel) panel = BullbaShotsPanel.create({ battle: battle,
       info: function (id,at) { var r = at==null?fxById[id]:recordAt(id,at); return r ? tileOf(r) : null; },
       player: function (id) { var r = fxById[id]; return (r && r.v.player) || ''; },
       // R3 (20.11): a row's colour is its shooter's team as the replay's player sees it
-      side: function (id) { var r = id == null ? null : fxById[id]; return r ? (r.role === 'enemy' ? 'enemy' : 'ally') : null; },
+      side: sideOf,
       clock: function (s) { return fmt(s - tBattle); },
       // the shot view takes the camera: no vehicle followed (the shots button follows its vehicle), free after Leave
       pick: function (row, j) { var sv = shotViewer(); if (sv) { setFollow(null); sv.open(row); } else jumpTo(j); },
@@ -3369,12 +3395,13 @@
       vehicleAt: recordAt,
       aimInputs: shotAimInputs,
       targetBounds: shotTargetBounds,
-      trajectory:function(index,endpoint,why){return endpoint?PlaybackBattle.trajectory(battle.shots[index],muzzleOffsets[index],endpoint,why):shotPaths[index]||null;},
+      trajectory:function(index,endpoint,why){return endpoint?PlaybackBattle.trajectory(battle.shots[index],endpoint,why):shotPaths[index]||null;},
       name: function (id,at) { var r = id == null ? null : at==null?fxById[id]:recordAt(id,at); return r ? tileOf(r).name : 'not known at this time'; },
       clock: function (s) { return fmt(s - tBattle); },
       seek: function (x) { t = Math.min(tEnd, Math.max(0, x)); $('slider').value = t; },
       play: function (on) { if (!!on !== playing) togglePlay(); },
       speed: setEpisodeSpeed, orbit: orbitFrom, veil: veil, look: shotLook,
+      take: function () { setFollow(null); },   // 29.11: the view takes its camera back from a follow (Look back, Replay episode)
       recordedOk: shotRecordedOk, recorded: shotRecordedCamera, gunAt: shotGunAt, aimToggle: $('sv-aim-circle'),
       ground: function (x, z) { return heightAt ? heightAt(x, -z) : null; },   // scene x, z -> the ground's scene y
       delay: function (id) { var r = fxById[id]; return r ? delayOf(r) : 0; },
@@ -3499,7 +3526,7 @@
   // recorded arc to its end (battle.js trajectory), else its start and end
   function pathPoints(i, world) {
     var s = battle.shots[i]; if (!s) return [];
-    var p = PlaybackBattle.trajectory(s, null, null, {}), pts = p ? p.samples.map(function (q) { return q.p; }) : [s.slice(3, 6), s.slice(11, 14)];
+    var p = PlaybackBattle.trajectory(s, null, {}), pts = p ? p.samples.map(function (q) { return q.p; }) : [s.slice(3, 6), s.slice(11, 14)];
     return pts.map(function (q) { return new T.Vector3(q[0], q[1], world ? -q[2] : q[2]); });
   }
   // an item's object (the map's axes): its placement and local box (destrBox), the visual model's only - a collision record alone has no
@@ -3662,6 +3689,7 @@
   }
   function renderList(force) {
     if (!force && listRows.length) {
+      var mk = shotMark();
       listRows.forEach(function (row) {
         var r = row.r, hp = rowHp(r), dead = hp != null && hp <= 0;
         var known=PlaybackBattle.lifeAt(r.v,t),configKey=known?known.index:'unknown';
@@ -3674,6 +3702,12 @@
         if (!r.visible) { var why = outWhy(r); if (row.why !== why) { row.why = why; row.mark.title = why; } }
         row.bar.style.width = (maxHp(r)>0&&Number.isFinite(hp)?Math.max(0,Math.min(100,100*hp/maxHp(r))):0)+'%';
         if (row.hb) { var lit = !!panel && panel.shown() === r.v.id; row.hb.classList.toggle('on', lit); row.hb.setAttribute('aria-pressed', String(lit)); }
+        // the open shot's other vehicle (shotMark): marked, and its list scrolled to it once a shot names it
+        var mkKey = mk && mk.id === r.v.id ? mk.key : null;
+        if (row.shotKey !== mkKey) {
+          row.shotKey = mkKey; row.shot.hidden = mkKey == null;
+          if (mkKey != null) { row.shot.textContent = mk.glyph; row.shot.setAttribute('data-side', mk.side); row.shot.title = mk.tip; showInList(row.el.parentNode, row.el); }
+        }
       });
       return;
     }
@@ -3695,9 +3729,12 @@
       // Z15 (23.11): the greyed row's mark - its words say why (outWhy); a click on it shows them, not the row's follow
       var mark = document.createElement('span'); mark.className = 'veh-out'; mark.setAttribute('data-tip-own', '');
       var hb =BullbaShotsPanel.button(function () { shotsPanel().toggle(r.v.id, box, side); followFromList(r); });
-      tile.appendChild(bar); tile.appendChild(made.nm); tile.appendChild(mark); el.appendChild(tile); el.appendChild(hb);
+      // 29.11: the open shot's other vehicle - the row's direction arrow (shotMark; hidden while no shot names it)
+      var shotMk = document.createElement('span'); shotMk.className = 'veh-shot outcome-dir'; shotMk.hidden = true; shotMk.setAttribute('aria-hidden', 'true');
+      tile.appendChild(bar); tile.appendChild(made.nm); tile.appendChild(shotMk); tile.appendChild(mark); el.appendChild(tile); el.appendChild(hb);
+      // 29.11: the same with a shot view open - the follow takes the camera from it (setFollow), the view stays
       tile.onclick = function () { followFromList(follow === r ? null : r); };
-      box.appendChild(el); listRows.push({ r: r, el: el, tile: tile, mark: mark, bar: bar, base: base, hb: hb, config: known ? known.index : 'unknown' });
+      box.appendChild(el); listRows.push({ r: r, el: el, tile: tile, mark: mark, bar: bar, base: base, hb: hb, shot: shotMk, shotKey: null, config: known ? known.index : 'unknown' });
     });
     if (listRows.length) renderList(false);  // round 9: a map alone has no vehicles
   }
@@ -3804,7 +3841,7 @@
     var cms = performance.now() - c0;
     cpuTimes.push([now, cms]);
     if (costOn) costTick(now);
-    if (now - lastList > 250) { lastList = now; renderList(false); tickDestrList(); $('slider').value = t; $('time').textContent = fmt(t); showCountdown(); }   // 28.11 after 1.39 (the user): one clock on the bar, from the replay's start
+    if (now - lastList > 250) { lastList = now; renderList(false); $('slider').value = t; $('time').textContent = fmt(t); showCountdown(); }   // 28.11 after 1.39 (the user): one clock on the bar, from the replay's start
     if (now - lastMeter > 500) {
       lastMeter = now;
       var iv = window3s(intervals, now), cp = window3s(cpuTimes, now);
@@ -3912,7 +3949,6 @@
     out.vehiclesInSight = vehicles.filter(function (r) { return r.visible; }).length;
     Object.keys(saved).forEach(function (k) { layers[k].visible = saved[k]; });
     setShadows(savedShadows);
-    Array.prototype.forEach.call(document.querySelectorAll('[data-layer]'), function (c) { c.checked = c.dataset.layer === 'objects' ? (layers.visual.visible || layers.objects.visible) : layers[c.dataset.layer].visible; });
     if (was) togglePlay();
     showBench(out); benchBusy = false;
     window.__bench = out;
@@ -4169,6 +4205,18 @@
     return [s.charCodeAt(p) | s.charCodeAt(p + 1) << 8, s.charCodeAt(p + 2) | s.charCodeAt(p + 3) << 8];
   }
   function vehicleModel(veh, docs) {
+    // THE GUN'S PITCH RANGE the packed pitch is decoded over (29.11, D-132): the gun's ABSOLUTE limits, as the client
+    // (Vehicle.set_gunAnglesPacked -> decodeGunAngles(packed, gun.pitchLimits['absolute'])) and replay_scene.py decode it -
+    // the vehicle file's gunPitchLimits.absolute (or pitchLimits). Until 1.40 the min / max over the per-yaw tables, which
+    // for Ares 90 C and Foch B are not those limits (up to 1.1 deg of drawn gun pitch, aim-circles-other-vehicles-2026-11-12.md
+    // round 3); the tables stay the fallback for a file without the limits, -0.2 / 0.1 rad for one without either.
+    function gunPitchRange(veh) {
+      var L = veh.gunPitchLimits || {}, abs = Array.isArray(L.absolute) ? L.absolute : veh.pitchLimits;
+      if (Array.isArray(abs) && abs.length === 2 && abs.every(Number.isFinite) && abs[0] < abs[1]) return [abs[0], abs[1]];
+      var samples = L.samples || [];
+      if (!samples.length) return [-0.2, 0.1];
+      return [Math.min.apply(null, samples.map(function (s) { return s[1]; })), Math.max.apply(null, samples.map(function (s) { return s[2]; }))];
+    }
     var parts = {}, wheels = [], carry = { 1: [], 2: [], 3: [] }, body = window.ArmorInspectorData.partBody, carrierOf = window.ArmorViewer.carrierOf;
     veh.parts.forEach(function (p) {
       var b = body(p), m = b && (b.wheel || docs[b.modelKey]); if (!m) return;
@@ -4202,13 +4250,11 @@
       var big = vs.length / 3 >= 65536;
       return { v: new Float32Array(vs), i: big ? new Uint32Array(ids) : new Uint16Array(ids), i32: big, nt: ids.length / 3, gv: new Uint16Array(gv), gt: gt };
     }
-    var samples = (veh.gunPitchLimits || {}).samples || [], pmin = -0.2, pmax = 0.1;
-    if (samples.length) { pmin = Math.min.apply(null, samples.map(function (s) { return s[1]; })); pmax = Math.max.apply(null, samples.map(function (s) { return s[2]; })); }
     var gun = geo(['gun'].concat(carry[3]), gt.slice(12, 15)), barrel = carry[3].length ? geo(['gun'], gt.slice(12, 15)) : gun, gl0 = 0;
     for (var q = 2; q < barrel.v.length; q += 3) if (barrel.v[q] > gl0) gl0 = barrel.v[q];  // the barrel's own length, not a prefab's
     // tile: what Bullba Hits' vehicle tile shows (web/hit-rows.js) - the team lists and the shots panel (BACKLOG 109)
     return { model: true, name: veh.name, cls: veh['class'], tile: { name: veh.name, level: veh.level, 'class': veh['class'], role: veh.role, nation: veh.nation, type: veh.type }, turretAt: tt.slice(12, 15), gunAt: [gt[12] - tt[12], gt[13] - tt[13], gt[14] - tt[14]],
-      pitch: [pmin, pmax], wheels: wheels.length, gunLength: gl0, turretGun: turretGun(veh.compactDescriptor),
+      pitch: gunPitchRange(veh), wheels: wheels.length, gunLength: gl0, shotOffsets: veh.aim && Array.isArray(veh.aim.shotOffsets) ? veh.aim.shotOffsets : null, turretGun: turretGun(veh.compactDescriptor),
       // 20.11 (the shot view, shot-view.js partTransforms): each part's rest transform by its id; 28.11 (shot-view.js
       // modelMatch) the collision model drawn for it by its identity (local-data.js modelIdentity), not its file's name
       rest: veh.parts.reduce(function (o, p) { if (p.id != null && p.transform) o[p.id] = { transform: p.transform, model: window.ArmorInspectorData.modelIdentity(p.modelKey ? docs[p.modelKey] : null) }; return o; }, {}),
@@ -4546,6 +4592,8 @@
     if(files.length){group('Replay files');files.forEach(function(f){add(f.battle||f.id,f,true);});}
     if(battles.length){group('Bullba Hits battles');battles.forEach(function(b){add(b.id,b,false);});}
     if(BID&&!menu.querySelector('[aria-selected=true]'))add(BID,{map:thisBattle||'This battle'},false);
+    // 29.11: the vehicle and format columns as wide as the list's longest name and widest mark (hit-rows.js fitColumns)
+    BullbaRows.fitColumns(menu);
   }
   $('replay-pick').onclick=function(){replayMenu($('replay-menu').hidden);};
   $('replay-picker').addEventListener('keydown',function(e){
@@ -4800,6 +4848,7 @@
     function group(text) { home.appendChild(BullbaRows.node('div', text, 'battle-list-group')); }
     if (files.length) { group('Replay files'); files.forEach(function (f) { home.appendChild(battleRow(f.battle || f.id, f, true, true)); }); }
     if (BATTLES.length) { group('Bullba Hits battles'); BATTLES.forEach(function (b) { home.appendChild(battleRow(b.id, b, false, true)); }); }
+    BullbaRows.fitColumns(home);
   }
   function choose(id, shot) {
     if (!/^[-a-zA-Z0-9_]{1,100}$/.test(id)) return;
@@ -4873,6 +4922,10 @@
     if (v && !(box.v >= 7) && v['rng-foliage'] != null && isFinite(+v['rng-foliage'])) {
       v = Object.assign({}, v); v['rng-foliage'] = String(Number((1 - Math.max(0, Math.min(1, +v['rng-foliage']))).toFixed(2)));
     }
+    // 29.11 (the user on 1.40), any version: the controls taken off the page - the layer switches (a layer is always drawn),
+    // the marker opacity (the markers are drawn whole) and the destruction list's switch - are dropped from what was stored, so no stored value of theirs
+    // is ever read (the store restores only the page's controls anyway; this makes it hold for any later control too)
+    if (v) { v = Object.assign({}, v); Object.keys(v).forEach(function (k) { if (/^ly-/.test(k) || k === 'rng-marker-a' || k === 'sw-destr') delete v[k]; }); }
     return v;
   }
   // end settingsRead
@@ -4972,7 +5025,7 @@
     var p3 = battle.meta.periods.filter(function (p) { return p[1] === 3; })[0];
     tBattle = p3 ? p3[0] : 0;
     $('slider').max = tEnd; t = tBattle;
-    buildDestrList();
+    buildDestrPulses();
     setFoliage(null);
     setVehicleColor();  // round 14: before the tint and the halo (the halo takes the model's colour)
     setTeamTint(null);  // round 13: the slider's value (its default or the remembered one)
