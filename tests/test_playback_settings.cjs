@@ -212,7 +212,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(!/\\n- /.test(pb) && !/, '- '\)/.test(pb), 'and the tooltips playback.js writes', (pb.match(/.{30}\\n- .{20}/g) || []));
   // 29.11 (the user on 1.40): no layer switches - every layer always drawn; the hits switch (not a layer) kept
   ok(!/id="ly-|data-layer|id="layers"/.test(html) && !/data-layer/.test(pb), 'the layer switches and their handler are gone');
-  ok(/<input type="checkbox" id="sw-hits" checked> hits<\/label>/.test(html) && html.indexOf('id="sw-hits"') < html.indexOf('id="sw-shadows"') && html.indexOf('id="sw-hits"') > html.indexOf('<div id="settings"'), 'hits stays, at the head of the shadows row');
+  ok(/<input type="checkbox" id="sw-hits" checked> hits<\/label>/.test(html) && html.indexOf('id="sw-hits"') < html.indexOf('id="sw-shadows"') && html.indexOf('id="sw-hits"') > html.indexOf('<div id="settings"'), 'hits stays, at the head of Settings > Playback');
 }
 // 28.11 after 1.38: Settings > style - Bullba Hits' colours of the controls (the root's class ui-hits) or this page's own;
 // default Hits, remembered with the other settings, applied at once by its handler (playback.js uiStyle)
@@ -281,7 +281,9 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const bg = (sel) => (/background(?:-color)?:\s*([^;}]+)/.exec(rule(sel)) || [])[1];
   ok(/--panel-k:\.86;/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(css), 'one strength: --panel and --tile on --panel-s (rows.css: --panel-k x --panel-a)');
   for (const sel of ['.panel', '#meter', '#follow-note', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
-  for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--tile)', sel + ': the tiles\' background', bg(sel));
+  // 29.11 after 1.43: through the four states' normal fill (rows.css --ctl-fill = var(--tile))
+  for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--ctl-fill)', sel + ': the tiles\' background', bg(sel));
+  ok(/--ctl-fill:var\(--tile[,)]/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8')), 'rows.css --ctl-fill is the tiles\' --tile');
   ok(bg('.shots-panel') === 'transparent', 'the shots panel box itself: none (its rows are the layer)', bg('.shots-panel'));
   ok(/--panel-s/.test(bg('.veh.out .veh-tile')) && /--panel-s/.test(bg('.veh.dead .veh-tile')), 'out of sight and dead tiles relative to the one strength');
 }
@@ -332,12 +334,76 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const fb = { dEvents: [[5, 0, 3, 7, 1], [6, 0, 3, 7, 1], [9, 0, 0, 2, 4, 0], [9, 0, 0, 2, 4, 1], [12, 0, 1, 3, 0, 1], [12, 0, 1, 4, 0, 1]] };
   vm.runInNewContext('var dRows = [];' + cut('web/playback/playback.js', '  function buildDestrPulses', '  function flashBox') + '\nthis.run = function () { buildDestrPulses(); return dRows; };', fb);
   ok(fb.run().map((r) => r.ev[0]).join() === '5,9,9,12', 'one pulse per change: a repeat dropped, two house modules two, one map event one', fb.run().map((r) => r.ev));
-  ok(/title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, sky, replays, panels: cost readout, panel opacity, style\."/.test(html), 'the Settings button says what Settings holds now (29.11 after 1.42: sky)');
+  ok(/title="Settings&#10;Opens or closes the settings, in blocks: Playback, Camera and shot view, Vehicles, Map, Surroundings, Panels, Replays\."/.test(html), 'the Settings button names the blocks Settings holds (29.11 after 1.43)');
   const r2 = read({ v: 7, values: { 'sw-destr': true, 'sel-vcolor': 'khaki' } });
   ok(!('sw-destr' in r2) && r2['sel-vcolor'] === 'khaki', 'the destruction switch dropped on read; the colour left to the store\'s option check', r2);
   // 29.11 (the user on 1.41): the client delay switch removed - a stored "off" must not turn the delay off: dropped on read
   const r3 = read({ v: 7, values: { 'sw-delay': false, 'sw-shadows': true } });
   ok(!('sw-delay' in r3) && r3['sw-shadows'] === true, 'a stored client delay switch dropped on read, at any version', r3);
   ok(!/id="sw-delay"/.test(html), 'no client delay control on the page');
+}
+// 29.11 after 1.43 (the user: much empty room, crammed corners, vague categories): Settings in blocks by category, each
+// under its heading. Every control the store kept before the regrouping is still on the page, exactly once, where the
+// store's selector takes it (inside #settings, or one of the named controls outside it), so a stored value is restored and
+// Reset reaches it; the store's version and migrations are untouched (no key renamed). Each control sits in its block.
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
+  // the remembered controls of 1.43 (before the regrouping): inside #settings, then the named ones outside it
+  const BEFORE = ['sw-hits', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'sel-relief', 'sw-light', 'rng-light', 'rng-water',
+    'sel-vcolor', 'rng-vbright', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad', 'sw-haze', 'sel-outside',
+    'sel-extent', 'sw-far', 'sel-crowns', 'rng-sky-hor', 'rng-sky-bright', 'rng-sky-haze', 'rng-fog', 'rng-fog-bright', 'rng-sky-mix',
+    'sw-special-warn', 'sw-cost', 'sw-flash', 'rng-panel-a', 'ui-style', 'mouse-smoothing', 'sv-shell-clock', 'rng-sv-gear-bright',
+    'rng-sv-gear-alpha', 'rng-sv-gear-fill'];
+  const NAMED = ['sel-sky', 'rng-foliage', 'rng-tint', 'sw-flash', 'speed-value', 'sv-aim-circle'];
+  const sel = /var settingStore = BullbaSettings\.bind\([\s\S]*?querySelectorAll\('([^']*)'\)/.exec(pb)[1];
+  ok(sel === '#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), ' + NAMED.map((x) => '#' + x).join(', '),
+    'the store\'s selector: every control inside #settings and the named ones, as before', sel);
+  // #settings' own markup: from its opening tag to the matching close (div nesting counted)
+  const at = html.indexOf('<div id="settings"');
+  let depth = 0, end = -1;
+  for (const m of html.slice(at).matchAll(/<(\/?)div\b[^>]*>/g)) { depth += m[1] ? -1 : 1; if (depth === 0) { end = at + m.index + m[0].length; break; } }
+  ok(at > 0 && end > at, '#settings found, its end too');
+  const inside = html.slice(at, end);
+  const tagOf = (id) => (new RegExp('<(input|select)\\b[^>]*\\bid="' + id + '"[^>]*>').exec(html) || [])[0];
+  for (const id of BEFORE.concat(NAMED.filter((x) => BEFORE.indexOf(x) < 0))) {
+    const n = (html.match(new RegExp('\\bid="' + id + '"', 'g')) || []).length, tag = tagOf(id);
+    const taken = !!tag && (NAMED.indexOf(id) >= 0 || (inside.indexOf(tag) >= 0 && !/data-mod-setting|data-shared-setting/.test(tag)));
+    ok(n === 1 && taken, id + ': on the page once, one of the store\'s controls', { n, tag });
+  }
+  ok(/version: 8,/.test(pb), 'the store\'s version stays 8: no stored key changed');
+  ok(/data-mod-setting/.test(tagOf('replay-limit-on')) && /data-mod-setting/.test(tagOf('replay-limit')) && /data-shared-setting/.test(tagOf('impact-color')) &&
+    inside.indexOf(tagOf('impact-color')) > 0 && inside.indexOf(tagOf('replay-limit')) > 0, 'the mod\'s replay limit and the shared impact colour: still in Settings, still outside the store');
+  // the blocks, in this order, each with its heading and its controls
+  const BLOCKS = [['set-playback', 'Playback', ['sw-hits', 'sw-flash', 'sw-special-warn']],
+    ['set-camera', 'Camera and shot view', ['mouse-smoothing', 'sv-shell-clock', 'impact-color', 'rng-sv-gear-bright', 'rng-sv-gear-alpha', 'rng-sv-gear-fill']],
+    ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
+    ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'rng-water', 'sel-crowns', 'sw-haze', 'sel-outside', 'sel-extent']],
+    ['set-surroundings', 'Surroundings', ['sw-far', 'rng-fog', 'rng-fog-bright', 'rng-sky-haze', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
+    ['set-panels', 'Panels', ['rng-panel-a', 'ui-style', 'sw-cost']],
+    ['set-replays', 'Replays', ['replay-limit-on', 'replay-limit']]];
+  const blocks = [...inside.matchAll(/<section class="set-block" id="([^"]+)"><h3 class="set-title">([^<]*)[\s\S]*?<\/section>/g)];
+  ok(blocks.map((b) => b[1]).join() === BLOCKS.map((b) => b[0]).join(), 'the blocks in order', blocks.map((b) => b[1]));
+  const placed = [];
+  BLOCKS.forEach(([id, title, ids], i) => {
+    const b = blocks[i];
+    ok(b && b[2].trim() === title, id + ': its heading ' + title, b && b[2]);
+    const got = b ? [...b[0].matchAll(/<(?:input|select)\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]) : [];
+    ok(got.join() === ids.join(), id + ': its controls', got);
+    placed.push(...got);
+  });
+  const all = [...inside.matchAll(/<(?:input|select)\b[^>]*\bid="([^"]+)"/g)].map((m) => m[1]);
+  ok(all.length === placed.length && all.every((x) => placed.indexOf(x) >= 0), 'no control of Settings outside a block', all.filter((x) => placed.indexOf(x) < 0));
+  ok(!/type="range"[^>]*style=/.test(inside), 'no slider width of its own: one rule for the sliders of Settings');
+  const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
+  ok(/#settings \.set-cols \{ column-width:200px;/.test(css) && /#settings \.set-block \{ break-inside:avoid;/.test(css), 'columns of 200 px at least, a block never split');
+  ok(/#settings \{ margin-top:4px; max-height:calc\(100vh - 110px\); overflow:auto; \}/.test(css) && !/\.set-cols \{[^}]*(max-height|height:)/.test(css), 'the height limit on #settings, none on the columns (no sideways overflow)');
+  ok(!/subgrid|@container|container-type/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'nothing the game\'s Chromium 109 lacks');
+  // the tooltips of this round: the outline's time is the code's FLASH_S, no tooltip names a place that is gone
+  const flashS = /var FLASH_S = ([\d.]+),/.exec(pb)[1];
+  ok(new RegExp('title="Outline on break&#10;Marks an object with a yellow box for ' + flashS.replace('.', '\\.') + ' s of replay time after it breaks').test(html), 'Outline on break says ' + flashS + ' s, the code\'s FLASH_S', flashS);
+  ok(!/2\.5 s/.test(html) && !/Settings, Sky|Settings &gt; Sky|Settings > Sky|sliders to the right/.test(html), 'no tooltip names the old places');
+  const crowns = /<label title="(Crowns[^"]*)">crowns/.exec(html);
+  ok(crowns && /^Crowns&#10;[^&]+\.&#10;• /.test(crowns[1]), 'crowns: title, one sentence, points', crowns && crowns[1].slice(0, 80));
 }
 console.log('test_playback_settings: ' + checks + ' checks passed');

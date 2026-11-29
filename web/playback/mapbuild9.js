@@ -13,7 +13,7 @@
 (function (G) {
   'use strict';
   var MB = G.MapBuild, f = Math.fround, C = MB.counts;
-  MB.VERSION = 'r9.9';   // r9.9 (29.11, BACKLOG 148): the far relief (arena.far, the outland's near cascade; later the same day, still unbuilt so not bumped: its far cascade arena.far.ring, its holes, water rectangles at one level cut apart); the panorama's colour bands at sky.js HORIZON_V
+  MB.VERSION = 'r9.10';   // r9.10 (29.11 after 1.43): the far relief coloured from the outland's own tile maps (arena.far.tex, far.ring.tex; mapbuild.js tileColour).  r9.9 (29.11, BACKLOG 148): the far relief (arena.far, the outland's near cascade; later the same day, still unbuilt so not bumped: its far cascade arena.far.ring, its holes, water rectangles at one level cut apart); the panorama's colour bands at sky.js HORIZON_V
   //   // r9.8 (29.11, BACKLOG 148): the arena's sky (arena.sky, the game's panorama) and extent; maps of extent 'chunks'
   //   // r9.7 (28.11, after 1.38): a structure's materials by module id and its carried modules (lookup.carry)   // r9.6 (28.11): plant kinds drawn with their render states' textures, no collision meshes (KIND_V 2)   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
   var RESV = 'p3';   // version of the per-resource products (p2: a LOD's numeric material properties and uv2; p3 (23.11): textures from 512 px down)

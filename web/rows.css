@@ -2,12 +2,20 @@
    unchanged (web/hit-rows.js builds the markup); loaded before style.css by Viewer.html and by playback.html. The four
    colour tokens the rows use live here; the rest of the palette stays in style.css. */
 :root{--muted:#96a9bd;--gold:#eac36e;--mint:#68d7be;--red:#fb8580}
-/* THE ONE LOOK OF A CLICKABLE THING (29.11 after 1.42, the user: every clickable thing of Bullba Replays alike): a frame at
-   rest, lighter on hover; pressed / open = a gold frame over ONE gold fill; "linked" (the thing that goes with what the
-   pointer is on, or with what is lit now) = the gold frame without the fill; one corner radius. The values live here, the
-   one file both pages load; Replays' rules that use them: playback.html "the one look", shots-panel.css, shot-view.css.
-   Bullba Hits' own rules keep their literal values (not restyled). */
-:root{--ctl-frame:#35475a;--ctl-frame-hover:#8094a7;--ctl-press:#302d25;--ctl-radius:4px}
+/* THE FOUR STATES OF A CLICKABLE THING (29.11 after 1.42; 29.11 after 1.43, the user: defined states, one look each, across
+   Bullba Replays - its battle tile and battle rows, team tiles, shot chips, shots list rows and filter toggles, the shots
+   button, the shell tiles). The one place of their values; every Replays rule of those things takes them from here
+   (playback.html, shots-panel.css, shot-view.css), Bullba Hits' own rules keep their literal values (not restyled):
+     normal   --ctl-frame, --ctl-fill (the tiles' colour, playback.html --tile)
+     hover    --ctl-frame-hover and --ctl-fill-hover (a lighter background)
+     pressed  (also open, followed, chosen) --ctl-frame-press over --ctl-press - the one gold
+     linked   (tied to the thing under the pointer: a shots list row -> the other vehicle's team tile; the chips standing
+              now -> their rows in the open list) --ctl-fill-hover, the frame left as it is - NOT a gold frame (1.43's gold
+              frame rejected by the user)
+   one corner radius --ctl-radius. --ctl-fill-hover: Bullba Hits' hover colour (#263749, viewer.css .battle-option:hover)
+   at the panels' strength raised by .35 - always lighter than a tile at any panel opacity (a guess, not measured). */
+:root{--ctl-frame:#35475a;--ctl-fill:var(--tile,#172330);--ctl-frame-hover:#8094a7;--ctl-fill-hover:rgba(38,55,73,calc(.35 + .65*var(--panel-s)));
+  --ctl-frame-press:var(--gold);--ctl-press:#302d25;--ctl-radius:4px}
 /* Panel opacity, one rule for both pages (28.11 after 1.38): --panel-a is the page's Settings slider (Bullba Hits: Panel
    opacity, 1 by default = its solid menus; Bullba Replays: panel opacity, .55), --panel-k the page's own full strength
    (Replays' panels were .86 solid, Hits' menus 1), --panel-s the strength each page's --panel (and Replays' --tile) wears */
@@ -73,15 +81,17 @@
 .hit-crits[data-n="0"],.hit-crits[data-n="1"]{grid-template-columns:auto;grid-auto-rows:auto}
 .crit-icon{width:16px;height:16px;display:block}
 /* The compact tile (vehicleTile opts.compact, 19.11.2026 BACKLOG 109): the replay viewer's team lists lie over the 3D view, so
-   a row stays light - one line of the tier, the class mark and the name, no flag and no role mark. 23.11 (NOTEBOOK Z16): the
+   a row stays light - one line of the tier, the class mark and the name, no role mark. 23.11 (NOTEBOOK Z16): the
    tier first at one width (the tiers of a list in one column), and with opts.player a second line - the player's name,
-   under the vehicle's name. */
+   under the vehicle's name. 29.11 after 1.43 (the user: tiles elsewhere carry the flag): the nation flag too, as every
+   tile's (the .vehicle-tile[data-nation]::before pictures below); its lines stand over it (position relative), the page
+   dims it (shots-panel.css .tlist .vehicle-tile::before). */
 .vehicle-tile.compact{flex-direction:column;align-items:stretch;justify-content:center;gap:0;height:auto;overflow:hidden}
-.vehicle-tile.compact .vt-line{display:flex;align-items:center;gap:3px;min-width:0}
+.vehicle-tile.compact .vt-line{position:relative;display:flex;align-items:center;gap:3px;min-width:0}
 .vehicle-tile.compact .vt-class{flex:0 0 auto;width:13px;height:13px}
 .vehicle-tile.compact .vt-tier{flex:0 0 auto;min-width:20px;font-size:10px;line-height:14px}
 .vehicle-tile.compact .vt-name{flex:0 1 auto;font-size:inherit;line-height:inherit}
-.vehicle-tile.compact .vt-player{min-width:0;padding-left:39px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c9ced3;font-size:11px;line-height:14px}
+.vehicle-tile.compact .vt-player{position:relative;min-width:0;padding-left:39px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c9ced3;font-size:11px;line-height:14px}
 /* The replay viewer's shot row (hitRow o.side - 20.11.2026, the user on 1.14). Bullba Hits never sets it, so its rows above
    stay as they are.
    Side: the edge, the arrow and the figure in the colour of the SHOOTER'S team as the player whose battle it is sees it -

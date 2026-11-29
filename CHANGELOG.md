@@ -2,6 +2,20 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.44 (2026-11-29)
+
+- Replays: Settings is grouped into blocks, each under a heading - Playback, Camera and shot view, Vehicles, Map, Surroundings (experimental: far relief, fog, horizon haze and the sky's sliders), Panels and Replays - laid out in columns, so the pop-up stays compact and a setting is found by its block. Every setting keeps its value. The outline on break tooltip now gives its real time, 1.2 s of replay time.
+- Replays: a fading shot chip shows at full strength while the pointer is on it, and goes back to its fade when the pointer leaves.
+- Replays: the vehicle tiles of the team lists carry the vehicle's nation flag as a dim backing, as the other tiles do.
+- Replays: the shots list is only as wide as its rows - no more empty room in the rows.
+- Replays: the shots list's direction filter is two switches, incoming and outgoing, both on at first; turning both off closes the list. The "All" button is gone.
+- Replays: the shots list has no close cross; a short click anywhere outside it closes it (a drag that turns the camera does not), and the click still does its own job. The shots button still opens and closes it.
+- Replays: pointing at a shots list row shows a small Bullba Hits icon at its right end when Bullba Hits has that shot; a click on it opens the shot there, a click elsewhere on the row plays it as before.
+- Replays: every clickable thing has the same four looks - at rest; under the pointer a lighter background and frame; pressed or open the one gold; linked (the tile of the vehicle in the row under the pointer, the rows of the chips standing now) the same lighter background, no longer a gold frame.
+- Replays: a fog beyond the map (experimental). It begins at the map's border and thickens with distance and downward, so looking down past the border ends in fog, valleys beyond the map fill first and hills rise out of it; it covers the far relief, the map's rim and the sky below the horizon alike. Settings > Sky: fog (its density; 0 turns it off) and fog brightness (down to black, apart from the sky's brightness). The map's own light haze is part of the same fog.
+- Replays: Settings > Sky: the horizon slider goes from -45 to +45 degrees, and a picture slider (experimental) mixes the game's sky picture with the drawn sky, so the picture's mountains and clouds can show through the drawn sky's haze.
+- Replays: the far relief is coloured from the game's own ground maps of the land round the map (each kind of ground in its mean colour, finer near the map, coarser far out) instead of one plain colour. Each map is built again once after this update (the game copies its map files again, now with those ground maps: about 0.8-2.1 MB more per map).
+
 ## 1.43 (2026-11-29)
 
 - Replays: Settings > outside has a far relief switch (experimental, off by default): the game's own coarse terrain round the map, out to about 2.8 km and then on to the far hills at 16-21 km, drawn where the map's ground ends - low detail and one plain ground colour, fading into the sky's horizon colours toward its end (into black with the sky off). It costs two meshes of about 8 000 triangles together. The far hills' heights are read from the game's files in a way not yet confirmed, so their shape may be off. Each map is built again once after this update (the game copies its map files again, now with the far terrain); on the map's end setting the ground no longer drops in a thin wall at the map's east and north ends.

@@ -81,16 +81,35 @@ ok(!/sp-count/.test(css) && !/sp-count|count\.textContent/.test(src), 'no count 
 // room. Widths below are arithmetic over the real rules, text at ~0.55 em a character (estimates, marked), for a typical
 // vehicle: name "Object 140", a 17 px gutter.
 ok(!/sp-head|sp-title/.test(css) && !/sp-head|sp-title|title\.textContent/.test(src), 'no title line: no head or title element, rule or text left');
-ok(/tools\.appendChild\(group\); tools\.appendChild\(close\); box\.appendChild\(tools\);/.test(src), 'the filter line holds the filter group and the close cross');
 const crits = decls('.shots-panel .hit-crits[data-n="0"]');
 ok(crits.display === 'none', 'an empty crits column takes no room in a shot row', crits);
-const EM = 0.55, G = 17;
-const tools = decls('.sp-tools'), fb = decls('.shots-panel .filters button'), fl = decls('.shots-panel .filters'), cl = decls('.sp-close');
-const btn = (chars) => Math.max(parseFloat(fb['min-width']) || 0, side(fb, 'padding', 'left') + side(fb, 'padding', 'right') + 2 + chars * 12 * EM);
-const filtersW = btn(3) + btn(1) + btn(1) + 2 * (parseFloat(fl.gap) || 0);
-const toolsFrame = side(tools, 'padding', 'left') + side(tools, 'padding', 'right') + 2 + G;   // padding, the 1 px frame each side, the gutter margin
-const closeW = side(cl, 'padding', 'left') + side(cl, 'padding', 'right') + 2 + 12 * 0.75;    // the cross glyph ~0.75 em
-const toolsW = toolsFrame + filtersW + (parseFloat(tools.gap) || 0) + closeW;
-const hitR = { pad: 5 + 4, border: 1 + 3 }, rowW = hitR.pad + hitR.border + 'Object 140'.length * 12 * EM + 4 + 6 + 46 + G;  // tile, outcome
-ok(toolsW <= rowW + 0.5, 'the filter line with the close cross needs no more than a typical row (computed)', [Math.round(toolsW), Math.round(rowW)]);
-console.log('test_shots_panel_width: ' + checks + ' checks passed (typical row ' + Math.round(rowW) + ' px, filter line with the close cross ' + Math.round(toolsW) + ' px; computed)');
+// ---- 29.11 (the user on 1.43): "since the rows have no second vehicle the list kept its old width - the rows show empty
+// room". The cause: the box is max-content, and its widest child was no longer a row but the filter line (three buttons -
+// 'All' with its word - and the close cross: ~152 px against a row's ~79 px, computed below). Now: no 'All', no close cross
+// (a short click outside closes the list), and the filter line asks for no width of its own (width 0; its min-width, a
+// percentage, counts for nothing in the box's max-content) - so the box is as wide as its widest row, and the line is
+// stretched to the rows' width. Widths: arithmetic over the real rules, a glyph ~0.6 em (estimates, marked).
+ok(!/sp-close/.test(css) && !/sp-close|'✕'/.test(src), 'no close cross: no element, rule or text left');
+ok(!/\['all', 'All'/.test(src) && /tools\.appendChild\(group\); box\.appendChild\(tools\);/.test(src), 'the filter line holds the two toggles alone');
+const tools = decls('.sp-tools'), fb = decls('.shots-panel .filters button'), fl = decls('.shots-panel .filters'), slot = decls('.sp-hits');
+ok(tools.width === '0' && /^calc\(100% - var\(--sp-gutter/.test(tools['min-width']), 'the filter line asks for no width; stretched to the rows (the box less the gutter)', tools);
+ok(fb['min-width'] === '0' && /^1 1 0/.test(fb.flex) && fl['min-width'] === '0', 'the toggles share the line and may shrink', [fb, fl]);
+const G = 17, GLYPH = 12 * 0.6;
+const hit = decls('.shots-panel .hit'), out = parseFloat(decls('.hit-outcome')['min-width'] || '46') || 46;   // rows.css .hit-outcome
+const rowInner = side(hit, 'padding', 'left') + side(hit, 'padding', 'right') + 1 + 3 + out + (parseFloat(hit.gap) || 0) + (parseFloat(slot.width) || 0);
+ok(parseFloat(slot.width) === 16 && /^0 0 16px/.test(slot.flex), 'the Hits icon\'s room is kept on every row: 16 px', slot);
+const lineInner = rowInner - side(tools, 'padding', 'left') - side(tools, 'padding', 'right') - 2;
+const toggle = side(fb, 'padding', 'left') + side(fb, 'padding', 'right') + 2 + GLYPH;
+ok(2 * toggle + (parseFloat(fl.gap) || 0) <= lineInner, 'the two toggles fit in the narrowest row\'s width (computed)', [Math.round(2 * toggle + 4), Math.round(lineInner)]);
+// a short click outside closes the list; a drag (the camera) does not (the scene's own click: 4 px, 400 ms)
+ok(typeof SP.closeOutside === 'function', 'shots-panel.js closeOutside');
+const P0 = { x: 100, y: 100, far: 0, t0: 1000 };
+ok(SP.closeOutside(P0, 102, 101, 1200) === true, 'a short click (3 px, 200 ms): closes');
+ok(SP.closeOutside(P0, 140, 100, 1200) === false, 'a drag (40 px): does not');
+ok(SP.closeOutside({ x: 100, y: 100, far: 60, t0: 1000 }, 100, 100, 1200) === false, 'a drag that came back to its start: does not');
+ok(SP.closeOutside(P0, 100, 100, 1600) === false, 'a long press (600 ms): does not');
+ok(/target\.closest\('\.sp-btn'\)/.test(src) && /document\.addEventListener\('pointerup'/.test(src), 'a shots button is no outside (it toggles its own list)');
+// both toggles off closes the list (and both are on again for the next one)
+const td = src.slice(src.indexOf('function toggleDir'), src.indexOf('function filterWord'));
+ok(/if \(!state\.dirs\.incoming && !state\.dirs\.outgoing\) \{ state\.dirs\.incoming = state\.dirs\.outgoing = true; paintDirs\(\); hide\(\); return; \}/.test(td), 'both off: the list closes', td);
+console.log('test_shots_panel_width: ' + checks + ' checks passed (narrowest row ' + Math.round(rowInner + G) + ' px with the gutter, two toggles ' + Math.round(2 * toggle + 4) + ' px; computed)');

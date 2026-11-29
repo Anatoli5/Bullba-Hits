@@ -3,10 +3,10 @@
    +-16..21 km - drawn as the low meshes the map builder made of them (mapbuild.js farOf -> the arena record's `far` and
    `far.ring`: positions in game axes, display colour bytes, triangles, each with a hole where the nearer ground is
    drawn). Cheap by design: ~2 900 + ~1 250..1 550 vertices, ~5 400 + ~2 300..2 900 triangles, one draw call each, no
-   shadow, their own normals. They fade with distance through the page's one fog (playback.js setupHaze's chunk): with
-   the sky or the haze on, the rim fade's range is this file's `fade` while the relief is shown (sky.js look carries the
-   switch), so the map's ground runs on into the relief and the relief goes into the sky's horizon colours by its outer
-   edge; with both off, the linear fog to black as for everything else.
+   shadow, their own normals. They fade with distance through the page's one fog (playback.js setupHaze's chunk, sky.js
+   fogOD: thickening beyond the playable border with distance and downward); while the relief is shown the end of what
+   is built lies at this file's `fade` (sky.js look carries the switch), so the map's ground runs on into the relief and
+   its outer edge never shows; with the sky, the haze and the fog all off, the linear fog to black as for everything else.
    DEPTH BY DISTANCE (29.11, the user: what lies 21 km away must not share the depth of what lies 3 m away): the page
    draws the far scenery - the sky sphere and the relief - in a pass of its own with its own near / far planes, clears
    the depth, then draws the map with near / far fitted to the map (`split`). A relief mesh goes to the far pass only
@@ -15,7 +15,9 @@
    BullbaFarRelief.usable(far)              -> a record the page can draw
    BullbaFarRelief.ringUsable(far)          -> it also has the far ring (cascade 1)
    BullbaFarRelief.fade(margin, far, arena) -> [start, end] metres beyond the playable border of the fade while shown
-   BullbaFarRelief.colours(col)             -> linear vertex colours (Float32Array) of the display bytes
+   BullbaFarRelief.colours(col)             -> linear vertex colours (Float32Array) of the display bytes (the fallback)
+   BullbaFarRelief.texUsable(tex), texUv(tex, x, z) -> (29.11 after 1.43) the game's ground colour of a ring (its `tex`,
+                                               mapbuild.js tileColour) and a point's place in it; mesh() draws it mipmapped
    BullbaFarRelief.mesh(T, rec, outside, name) -> a hidden three.js mesh in game axes of a relief record (`far` or
                                                `far.ring`; `outside`: the ground's uOutside uniform - dimmed beyond the
                                                border as the map's own ground)
@@ -27,13 +29,15 @@
   function rec(r) { return !!(r && r.pos && r.col && r.idx && r.verts > 0 && r.cascade && r.cascade.length === 6); }
   function usable(far) { return rec(far); }
   function ringUsable(far) { return rec(far) && rec(far.ring); }
-  // the fade while the relief is shown: complete at the relief's nearest outer edge (the outermost cascade's box against
-  // the playable box: 2 300 m on the maps read with cascade 0 alone, 15 500 - 20 500 m with the ring), begun at a quarter
-  // of it but never before the map's own built margin - a GUESS (reasoned: the outer edge must not show; how hazy it
-  // may look is the user's call in the game)
+  // the end of what is built while the relief is shown: complete at the relief's nearest outer edge (the outermost
+  // cascade's box against the playable box: 2 300 m on the maps read with cascade 0 alone, 15 500 - 20 500 m with the
+  // ring), begun at FADE_AT of it but never before the map's own built margin. 29.11 after 1.43: it only hides the outer
+  // edge - the fog (sky.js fogOD, Settings > sky > fog) is what the relief goes into; before, this ramp began at a quarter
+  // (4-5 km out) and was the relief's only fade. FADE_AT: a GUESS (reasoned: the outer edge must not show)
+  var FADE_AT = 0.6;
   function fade(margin, far, ar) {
     var c = ringUsable(far) ? far.ring.cascade : far.cascade, reach = Math.min(c[3] - ar[2], ar[0] - c[0], c[5] - ar[3], ar[1] - c[2]);
-    return [Math.max(margin, 0.25 * reach), reach];
+    return [Math.max(margin, FADE_AT * reach), reach];
   }
   // display bytes -> linear, as the map's ground takes its colour map (pow 2.2)
   function colours(col) {
@@ -41,22 +45,39 @@
     for (var i = 0; i < col.length; i++) out[i] = Math.pow(col[i] / 255, 2.2);
     return out;
   }
+  // 29.11 after 1.43: the ground colour of the game's own tile maps (mapbuild.js tileColour: display bytes, row 0 north
+  // over the cascade's box) -> a usable record, the texture's coordinates of a vertex (game axes)
+  function texUsable(t) { return !!(t && t.rgb && t.w > 0 && t.h > 0 && t.rgb.length === t.w * t.h * 3 && t.box && t.box.length === 6); }
+  function texUv(t, x, z) { var b = t.box; return [(x - b[0]) / (b[3] - b[0]), (b[5] - z) / (b[5] - b[2])]; }
+  function texture(T, t) {
+    var n = t.w * t.h, rgba = new Uint8Array(n * 4);
+    for (var i = 0; i < n; i++) { rgba[i * 4] = t.rgb[i * 3]; rgba[i * 4 + 1] = t.rgb[i * 3 + 1]; rgba[i * 4 + 2] = t.rgb[i * 3 + 2]; rgba[i * 4 + 3] = 255; }
+    var tex = new T.DataTexture(rgba, t.w, t.h, T.RGBAFormat);
+    // mipmapped: the detail falls with distance by itself (11 m a texel near, 80 m on the far ring at 512 a side)
+    tex.colorSpace = T.SRGBColorSpace; tex.flipY = false; tex.generateMipmaps = true;
+    tex.minFilter = T.LinearMipmapLinearFilter; tex.magFilter = T.LinearFilter; tex.needsUpdate = true;
+    return tex;
+  }
   function mesh(T, r, outside, name) {
-    var g = new T.BufferGeometry();
+    var g = new T.BufferGeometry(), tx = texUsable(r.tex) ? r.tex : null;
     g.setAttribute('position', new T.BufferAttribute(r.pos, 3));
-    g.setAttribute('color', new T.BufferAttribute(colours(r.col), 3));
+    if (tx) {
+      var uv = new Float32Array(r.verts * 2);
+      for (var i = 0; i < r.verts; i++) { var q = texUv(tx, r.pos[i * 3], r.pos[i * 3 + 2]); uv[i * 2] = q[0]; uv[i * 2 + 1] = q[1]; }
+      g.setAttribute('uv', new T.BufferAttribute(uv, 2));
+    } else g.setAttribute('color', new T.BufferAttribute(colours(r.col), 3));
     g.setIndex(new T.BufferAttribute(r.idx, 1));
     g.computeVertexNormals(); g.computeBoundingSphere();
     // pushed back in depth: its strip under the nearer ground's rim lies only 0.5-3 m below that ground - this matters
     // when the mesh is drawn in the map's pass (the camera beyond its hole); in the far pass the map is drawn over it
-    var mat = new T.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
+    var mat = new T.MeshLambertMaterial({ vertexColors: !tx, map: tx ? texture(T, tx) : null, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
     mat.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outside;
       sh.fragmentShader = 'uniform float uOutside;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' +
         // all of it lies beyond the border: dimmed as the map's own ground there (playback.js buildTerrain)
         ' if (uOutside > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))), 0.7) * 0.55;');
     };
-    mat.customProgramCacheKey = function () { return 'far148'; };
+    mat.customProgramCacheKey = function () { return tx ? 'far148t' : 'far148'; };
     var m = new T.Mesh(g, mat);
     m.castShadow = false; m.receiveShadow = false; m.visible = false; m.name = name || 'far relief';
     return m;
@@ -130,6 +151,6 @@
     for (var j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) m = Math.max(m, g.top[j * g.nx + i]);
     return m === -Infinity ? TOP.r : Math.max(0, Math.min(TOP.r, p[1] - m - TOP.pad));
   }
-  G.BullbaFarRelief = { usable: usable, ringUsable: ringUsable, fade: fade, colours: colours, mesh: mesh, split: split, depthStep: depthStep,
+  G.BullbaFarRelief = { usable: usable, ringUsable: ringUsable, fade: fade, FADE_AT: FADE_AT, colours: colours, texUsable: texUsable, texUv: texUv, mesh: mesh, split: split, depthStep: depthStep,
     topGrid: topGrid, clearance: clearance, NEAR: NEAR, NEAR_CAP: NEAR_CAP, PAD: PAD, TOP: TOP };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

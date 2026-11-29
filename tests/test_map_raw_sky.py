@@ -1,6 +1,7 @@
 """The raw map bundle for the replay viewer's far backdrop (BACKLOG 148, 29.11.2026): map_raw copies the forward sky
 dome's panorama as sky.dds, the objects / plants to the terrain chunks' end and (format 6) the outland cascades'
-height maps as outland/height_0.png and outland/height_1.png with their boxes, in a new manifest format the page reads
+height maps as outland/height_0.png and outland/height_1.png with their boxes, (format 7, 29.11 after 1.43) their
+tile maps and the tiles those index (outland/tile_<n>.png, outland/tiles/<i>.dds), in a new manifest format the page reads
 (web/playback/mapbuild-page.js RAW_VERSION), so cached bundles of the old format are copied again. The chunk box and
 the sky texture's name are checked on synthetic input; the copy itself on the client's own Fjords files, read only
 (skipped when the client or the fixture's copy of the mod's package table is absent)."""
@@ -20,7 +21,7 @@ INDEX = os.path.join(ROOT, 'tests', 'fixtures-local', 'far-backdrop-2026-11-29',
 
 
 def test_format_version_changed_and_page_reads_it():
-    assert map_raw.MANIFEST_VERSION == 6
+    assert map_raw.MANIFEST_VERSION == 7   # 29.11 after 1.43: the outland's tile maps and tiles
     with open(os.path.join(ROOT, 'web', 'playback', 'mapbuild-page.js')) as f:
         page = f.read()
     assert int(re.search(r'var RAW_VERSION = (\d+);', page).group(1)) == map_raw.MANIFEST_VERSION
@@ -51,6 +52,18 @@ def test_outland_cascades_from_bwt2():
     assert o[1]['height'] == 'h1.png' and o[1]['normal'] is None   # a name the table lacks
     assert map_raw.outland_cascades(bwt2([]), st) == []
     assert map_raw.outland_cascades(bwt2([(0,) * 6 + (1, 2, 3, 0)])[:-30], st) == []   # cut short: no outland, no error
+
+
+def test_outland_tiles_follow_the_outland_vector():
+    """29.11 after 1.43: the outland's ground tiles - the vector of BWST hashes right after the outland vector, its
+    position the index the tile maps hold (measured on Prokhorovka, Fjords, Pilsen)."""
+    st = {1: 'h0.png', 11: 'maps/landscape/00_All_Outland_Tiles/a.dds', 12: 'maps/landscape/00_All_Outland_Tiles/b.dds'}
+    b = bwt2([(-2800, -15, -2800, 2800, 400, 2800, 1, 2, 3, 90)])
+    assert map_raw.outland_tiles(b + struct.pack('<II', 4, 3) + struct.pack('<3I', 11, 12, 99), st) == [st[11], st[12], None]
+    assert map_raw.outland_tiles(b, st) == []                      # the section ends after the outland: none, no error
+    assert map_raw.outland_tiles(b + struct.pack('<II', 8, 1) + b'\0' * 8, st) == []   # not a hash vector
+    assert map_raw.outland_tiles(bwt2([])[:-30], st) == []
+    assert map_raw.outland_cascades(b + struct.pack('<II', 4, 1) + struct.pack('<I', 11), st)[0]['height'] == 'h0.png'
 
 
 def test_sky_texture_named_by_the_dome():
@@ -87,5 +100,13 @@ def test_collect_lists_the_sky_and_objects_to_the_chunks_end():
     size, src = files['outland/height_1.png']
     assert size == 793050 and src['path'] == 'spaces/33_fjord/outland/height_map_cascade_1.png'
     assert src['box'] == [-21000.0, -200.0, -21000.0, 21000.0, 1100.0, 21000.0]
+    # 29.11 after 1.43 (format 7): the tile maps whole with their boxes and the 8 tiles cut to their 64 px levels
+    size, src = files['outland/tile_0.png']
+    assert size == 975369 and src['path'] == 'spaces/33_fjord/outland/tile_map_cascade_0.png' and src['box'][0] == -2800.0
+    size, src = files['outland/tile_1.png']
+    assert size == 140798 and src['path'] == 'spaces/33_fjord/outland/tile_map_cascade_1.png'
+    tiles = sorted(n for n in files if n.startswith('outland/tiles/'))
+    assert tiles == ['outland/tiles/%d.dds' % i for i in range(8)]
+    assert all(files[n][0] == 5616 and '00_all_outland_tiles/' in files[n][1]['path'].lower() for n in tiles)
     # objects as far as the chunks reach: the hd_out cliffs of Fjords stand beyond +-560 m
     assert len(found['objects']) > 0 and len(found['plants']) > 0

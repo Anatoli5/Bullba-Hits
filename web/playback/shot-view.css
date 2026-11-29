@@ -25,10 +25,11 @@
 .sv-shells .aim-shell.with-text { width:auto; padding:1px 6px 1px 1px; }
 .sv-shells .aim-shell.with-text .aim-icon { width:20px; }
 /* 29.11 after 1.42 (the user: one look for every clickable thing, rows.css --ctl-*): pressed in the one gold in either
-   style (it was the accent over #4a3e1c, Hits' style #302b23), the frame lighter on hover */
+   style (it was the accent over #4a3e1c, Hits' style #302b23), the frame lighter on hover. 29.11 after 1.43 (the user:
+   defined states, one look each - rows.css "the four states"): hover also the lighter background */
 .sv-shells .aim-shell { border-color:var(--ctl-frame); border-radius:var(--ctl-radius); }
-.sv-shells .aim-shell:hover { border-color:var(--ctl-frame-hover); }
-.sv-shells .aim-shell[aria-pressed=true] { border-color:var(--gold); background:var(--ctl-press); }
+.sv-shells .aim-shell:hover { border-color:var(--ctl-frame-hover); background:var(--ctl-fill-hover); }
+.sv-shells .aim-shell[aria-pressed=true] { border-color:var(--ctl-frame-press); background:var(--ctl-press); }
 /* the open shot's ONE way to Bullba Hits (29.11 after 1.42, the user; shot-view.js hitsSlot, playback.js hitsLink): the
    page's jump button (rows.css .view-jump) at the bar's corner radius, shown only when Hits has the shot */
 .sv-hits { flex:none; display:flex; align-self:stretch; }

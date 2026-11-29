@@ -23,10 +23,12 @@ import array, bisect, io, json, math, os, re, shutil, struct, sys, time, zlib, b
 
 PART_BYTES = 8 << 20       # raw bytes per part script (~11 MB of base64 text)
 INDEX_VERSION = 3
-MANIFEST_VERSION = 6       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
+MANIFEST_VERSION = 7       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
 #                            5 (29.11, BACKLOG 148): sky.dds (the forward sky panorama) and the objects / plants to the chunks' end
 #                            6 (29.11, BACKLOG 148): outland/height_0.png and outland/height_1.png (the outland cascades'
 #                              height maps, their boxes; format 6 was never built, so cascade 1 joined it unbumped)
+#                            7 (29.11 after 1.43, BACKLOG 148): outland/tile_<n>.png and outland/tiles/<i>.dds (the
+#                              outland's ground: its tile maps and the tiles they index, cut to 64 px)
 HASH_STEP = 20000          # index entries hashed a step (Packages.build_steps)
 SORT_BITS = 6              # the table sorted in 2**SORT_BITS runs, a run a step (Packages.build_steps)
 # Arenas whose minimap is a rendered top view: the page balances the global colour map on it (the trial's
@@ -1235,6 +1237,42 @@ def chunk_box(names, sp):
     return (min(xs) * 100.0, min(zs) * 100.0, (max(xs) + 1) * 100.0, (max(zs) + 1) * 100.0)
 
 
+def outland_vector(b2):
+    """(count, start, end) of the outland vector of a BWT2 section (outland_cascades), or None."""
+    try:
+        q = 4 + 32
+        q = vec(b2, q)[3]
+        q = vec(b2, q)[3]
+        if struct.unpack_from('<I', b2, q)[0] != 128:
+            return None
+        q = vec(b2, q + 4 + 128)[3]
+        q = vec(b2, q)[3]
+        size, n, at, end = vec(b2, q)
+        if size != 40 or end > len(b2):
+            return None
+    except struct.error:
+        return None
+    return n, at, end
+
+
+def outland_tiles(b2, st):
+    """The outland's ground tiles of a BWT2 section: the vector right after the outland vector, 4-byte BWST hashes, its
+    position the index the cascades' tile maps hold (bits 8-10 and 12-14 of each 16-bit texel) - each a path
+    'maps/landscape/00_All_Outland_Tiles/<name>.dds' (None for a name the table lacks). Measured 29.11.2026 on
+    Prokhorovka, Fjords, Pilsen (NA 2.4.2.0): 8 tiles each, the only references to those names in space.bin. [] where
+    the section has none or ends early."""
+    v = outland_vector(b2)
+    if not v:
+        return []
+    try:
+        size, n, at, end = vec(b2, v[2])
+    except struct.error:
+        return []
+    if size != 4 or n > 64 or end > len(b2):
+        return []
+    return [st.get(h) for h in struct.unpack_from('<%dI' % n, b2, at)]
+
+
 def outland_cascades(b2, st):
     """The outland (far terrain round the map) of a BWT2 section: per cascade, nearest first, a dict of its box
     (x0, y0, z0, x1, y1, z1 in metres; y the height range its 16-bit height map spans), the height, normal and tile map
@@ -1242,19 +1280,10 @@ def outland_cascades(b2, st):
     a guess). BWT2 after its 128-byte settings: the LOD distances, a vector skipped, then the outland vector of 40-byte
     elements 6f3If (work/map-recon/spacebin.py bwt2; measured on Prokhorovka, Fjords, Pilsen, NA 2.4, 29.11.2026).
     [] where the section has none or ends early."""
-    try:
-        q = 4 + 32
-        q = vec(b2, q)[3]
-        q = vec(b2, q)[3]
-        if struct.unpack_from('<I', b2, q)[0] != 128:
-            return []
-        q = vec(b2, q + 4 + 128)[3]
-        q = vec(b2, q)[3]
-        size, n, at, end = vec(b2, q)
-        if size != 40 or end > len(b2):
-            return []
-    except struct.error:
+    v = outland_vector(b2)
+    if not v:
         return []
+    n, at = v[0], v[1]
     out = []
     for i in range(n):
         v = struct.unpack_from('<6f3If', b2, at + 40 * i)
@@ -1373,6 +1402,18 @@ def collect(pk, arena, minimap, out, found):
             break
         out('outland/height_%d.png' % k, pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5], box=c['box'],
                                                               blend=c['blend'], cascades=len(ol)))
+        # 29.11 after 1.43 (format 7, the user: the far relief had no detail): what the game colours the outland
+        # with - each cascade's tile map whole as outland/tile_<n>.png (16-bit: two tile indices and a weight a texel)
+        # and, below, the tiles it indexes (outland_tiles) cut to their 64 px levels down as outland/tiles/<i>.dds
+        # (DXT5, ~5.5 KB each of 1.4 MB); the page averages a tile's colour and blends the pair (mapbuild.js
+        # tileColour). A missing file: none copied
+        tpkg, te = get(c['tile'], False) if c['tile'] else (None, None)
+        if te:
+            out('outland/tile_%d.png' % k, pk.read(tpkg, te), dict(path=te[0], pkg=tpkg, crc=te[5], box=c['box']))
+    for i, name in enumerate(outland_tiles(b2, st) if ol else []):
+        pkg, e = get(name, False) if name else (None, None)
+        if e:
+            out('outland/tiles/%d.dds' % i, dds_slice(pk.read(pkg, e), 64), dict(path=e[0], pkg=pkg, crc=e[5], tile=i))
     # the arena definition (bases, control point, spawns per gameplay)
     pkg, e = get('scripts/arena_defs/%s.xml' % arena)
     out('arena_defs.xml', pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5]))

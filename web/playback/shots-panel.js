@@ -21,13 +21,15 @@
    BullbaShotsPanel {rows(battle, id), linkHits(battle), chips(battle, t), heat(battle, t, id), chipFigure(chip), light(button, open,
    glow) (the shot chips beside the team tiles and the shots button's glow, 29.11 after 1.42), FADE, CHIPS, objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), other(row) (the row's other vehicle {id, view} | null, 29.11), create(options)}; create ->
    {toggle(id, anchor, side), open(id, anchor, side), close(), shown(), filter([f]), count() (the rows the filter shows),
-   place(), linked(keys) (the rows of the chips lit now, marked 'linked')}. Its top line: Bullba Hits' direction filter (All / incoming / outgoing, 20.11 U1; the rows' count beside it
-   removed 29.11 - the user on 1.41: no use, the buttons show each list, and it made the panel wider than its rows) and the
-   close cross (29.11, the user on 1.42: the title line with the vehicle and the player is gone - the team tile the list
-   stands beside already says it; the counts it carried in its tooltip went with it). The page (playback.js) gives the
-   anchor (its team list's box) and the side ('own' left, 'enemy' right), and the actions (pick, hover). A row holds no
-   vehicle tile (29.11 after 1.42, the user): the team tile beside the list names this vehicle, the hovered row lights the
-   other vehicle's team tile (o.hover); the time to a tenth of a second (o.clock, the page's). */
+   place(), linked(keys) (the rows of the chips lit now, marked 'linked')}. Its top line: the direction filter (20.11 U1; the
+   rows' count beside it removed 29.11 - the user on 1.41; 29.11 after 1.43, the user: no 'All', two on/off toggles -
+   incoming, outgoing -, both on at first; both off closes the list). No title line (29.11, the user on 1.42: the team tile
+   the list stands beside already says it) and no close cross (29.11 after 1.43, the user): a short click anywhere outside
+   the list closes it (closeOutside), the shots button still toggles it. The page (playback.js) gives the anchor (its team
+   list's box) and the side ('own' left, 'enemy' right), and the actions (pick, hover, hitsLink). A row holds no vehicle
+   tile (29.11 after 1.42, the user): the team tile beside the list names this vehicle, the hovered row lights the other
+   vehicle's team tile (o.hover); the time to a tenth of a second (o.clock, the page's); at its right end the way to Bullba
+   Hits, shown on hover (29.11 after 1.43, o.hitsLink). */
 (function (root) {
   'use strict';
   var R = root.BullbaRows;
@@ -278,38 +280,48 @@
   function gutterOf(list) { var g = (list.offsetWidth || 0) - (list.clientWidth || 0); return g > 0 ? g : 0; }
   // options: {battle, info(id) -> the tile's vehicle {name, level, class, role, nation, type} or null, side(id) -> 'ally' | 'enemy' (the vehicle's team as the replay's player sees it; a row takes its
   // shooter's) or null, clock(t) -> the row's time text, pick(row, jump) - jump: {t, camera} -, hover(id | null) - the
-  // row under the pointer names its other vehicle (other(row)), null when it leaves -; parent (document.body)}
+  // row under the pointer names its other vehicle (other(row)), null when it leaves -, hitsLink(row, id) -> the row's
+  // element that opens the shot in Bullba Hits, or null (Hits does not have it); parent (document.body)}
   function create(o) {
     var b = o.battle, box = R.node('div', undefined, 'shots-panel'), list = R.node('div', undefined, 'sp-list');
-    var close = R.node('button', '✕', 'sp-close');
-    close.type = 'button'; close.title = 'Close\nCloses the list of this vehicle’s shots and hits.'; close.setAttribute('aria-label', 'Close'); close.onclick = function () { hide(); };
     // U1 (20.11): Bullba Hits' direction filter over its hit list (web/index.html #hit-direction, app.js renderHits) - the
-    // same group, glyphs and meaning: all rows, the hits on this vehicle (row.view 'incoming'), its shots and hits
-    // ('outgoing'). The filter outlives show(): another vehicle's panel keeps it. (No count beside it since 29.11.) The
-    // close cross ends the same line (29.11, the user on 1.42: no title line above it).
+    // same glyphs and meaning: the hits on this vehicle (row.view 'incoming'), its shots and hits ('outgoing'). 29.11 after
+    // 1.43 (the user): two toggles of their own, each on or off, both on at first (= every row; no 'All' button); turning
+    // the last one off closes the list. The filter outlives show(): another vehicle's panel keeps it.
     var tools = R.node('div', undefined, 'sp-tools'), group = R.node('div', undefined, 'filters');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Hit direction');
-    [['all', 'All', null, null], ['incoming', '↙', 'Incoming\nHits on this vehicle in the replay.', 'Hits on this vehicle'],
-      ['outgoing', '↗', 'Outgoing\nThis vehicle’s shots and hits in the replay.', 'Hits by this vehicle']].forEach(function (f) {
-      var bt = R.node('button', f[1]); bt.type = 'button'; bt.setAttribute('data-filter', f[0]); bt.setAttribute('aria-pressed', String(f[0] === 'all'));
-      if (f[2]) bt.title = f[2];
-      if (f[3]) bt.setAttribute('aria-label', f[3]);
-      bt.onclick = function () { setFilter(f[0]); };
+    [['incoming', '↙', 'Incoming\nShows or hides the hits on this vehicle in the replay.\n• Gold: shown\n• Both directions off: the list closes', 'Hits on this vehicle'],
+      ['outgoing', '↗', 'Outgoing\nShows or hides this vehicle’s shots and hits in the replay.\n• Gold: shown\n• Both directions off: the list closes', 'Hits by this vehicle']].forEach(function (f) {
+      var bt = R.node('button', f[1]); bt.type = 'button'; bt.setAttribute('data-filter', f[0]); bt.setAttribute('aria-pressed', 'true');
+      bt.title = f[2]; bt.setAttribute('aria-label', f[3]);
+      bt.onclick = function () { toggleDir(f[0]); };
       group.appendChild(bt);
     });
-    tools.appendChild(group); tools.appendChild(close); box.appendChild(tools); box.appendChild(list);
+    tools.appendChild(group); box.appendChild(tools); box.appendChild(list);
     box.hidden = true; (o.parent || document.body).appendChild(box);
-    var state = { id: null, anchor: null, side: null, rows: [], filter: 'all', picked: null, linked: {} };
-    var FILTERS = ['all', 'incoming', 'outgoing'];
+    var state = { id: null, anchor: null, side: null, rows: [], dirs: { incoming: true, outgoing: true }, picked: null, linked: {} };
+    function paintDirs() {
+      Array.prototype.forEach.call(group.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(!!state.dirs[x.getAttribute('data-filter')])); });
+    }
+    // one toggle pressed: its direction shown or hidden; none left on - the list closes and both are on again for the next
+    // opening (a list opened with nothing to show would be empty; a guess at what he wants, not his word)
+    function toggleDir(d) {
+      state.dirs[d] = !state.dirs[d];
+      if (!state.dirs.incoming && !state.dirs.outgoing) { state.dirs.incoming = state.dirs.outgoing = true; paintDirs(); hide(); return; }
+      paintDirs();
+      if (!box.hidden) render();
+    }
+    // the filter in words: 'all' (both on), 'incoming' or 'outgoing' (that one alone) - the page's carried state (viewState)
+    function filterWord() { return state.dirs.incoming && state.dirs.outgoing ? 'all' : state.dirs.incoming ? 'incoming' : 'outgoing'; }
     function setFilter(f) {
-      if (FILTERS.indexOf(f) < 0 || f === state.filter) return;
-      state.filter = f;
-      Array.prototype.forEach.call(group.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(x.getAttribute('data-filter') === f)); });
+      if (['all', 'incoming', 'outgoing'].indexOf(f) < 0 || f === filterWord()) return;
+      state.dirs = { incoming: f !== 'outgoing', outgoing: f !== 'incoming' };
+      paintDirs();
       if (!box.hidden) render();
     }
     // the list as the filter leaves it, the picked row kept pressed
     function render(only) {
-      var f = only || state.filter, shown = state.rows.filter(function (r) { return f === 'all' || r.view === f; });
+      var f = only || filterWord(), shown = state.rows.filter(function (r) { return f === 'all' || r.view === f; });
       list.replaceChildren();
       if (!shown.length) list.appendChild(R.node('p', state.rows.length ? 'No shots or hits for the chosen filter.' : 'No shots or hits of this vehicle in the replay.', 'sp-empty'));
       shown.forEach(function (r) { list.appendChild(rowEl(r)); });
@@ -356,10 +368,15 @@
       b0.onclick = function () { pick(row); };
       b0.onmouseenter = function () { if (o.hover) o.hover(id2); };
       b0.onmouseleave = function () { if (o.hover) o.hover(null); };
+      // the row's way to Bullba Hits (29.11 after 1.43, the user; 20.11-27.11 a link beside the row, then only the shot view's
+      // button): a small Hits icon at the row's right end, shown on hover (shots-panel.css .sp-hits), its room kept on every
+      // row; the page's one link of a shot (playback.js hitsLink: only when Bullba Hits has the shot) - an element inside
+      // the row's button, its click its own (hit-rows.js openLink stops it), elsewhere the row plays the shot
+      var slot = R.node('span', undefined, 'sp-hits'), link = o.hitsLink ? o.hitsLink(row, state.id) : null;
+      if (link) slot.appendChild(link);
+      b0.appendChild(slot);
       var wrap = R.node('div', undefined, 'sp-row');
       wrap.appendChild(b0);
-      // the row's link to Bullba Hits (20.11-27.11) moved to the shot view (27.11; 29.11 after 1.42 one button in its control
-      // part, shot-view.js hitsSlot)
       return wrap;
     }
     function pick(row) {
@@ -388,6 +405,26 @@
       if (w > 0) box.style.width = Math.ceil(w) + 'px';
     }
     function hide() { state.id = null; box.hidden = true; if (o.hover) o.hover(null); if (o.changed) o.changed(null); }
+    // A SHORT CLICK OUTSIDE CLOSES THE LIST (29.11 after 1.43, the user: no close cross): a press of the main button that
+    // starts outside the list and comes up near where it started, soon (closeOutside: the scene's own click figures,
+    // playback.js pointerup - 4 px, 400 ms) - a drag that turns the camera is not one. The click keeps its own action, as
+    // with the battle list (playback.js closes it on any press outside and lets the press act): a click on the scene still
+    // follows the vehicle under it, a click on another team tile follows that one. A shots button is no 'outside': it
+    // toggles its own list (the same vehicle's closes it, another's opens that one). Help mode takes the whole press
+    // before it reaches here (web/tooltips.js take, on the window in capture).
+    var press = null;
+    function outside(target) { return !(target && (box.contains(target) || (target.closest && target.closest('.sp-btn')))); }
+    document.addEventListener('pointerdown', function (e) {
+      press = !box.hidden && e.button === 0 && outside(e.target) ? { x: e.clientX, y: e.clientY, far: 0, t0: Date.now() } : null;
+    }, true);
+    document.addEventListener('pointermove', function (e) {
+      if (press) press.far = Math.max(press.far, Math.abs(e.clientX - press.x) + Math.abs(e.clientY - press.y));
+    }, true);
+    document.addEventListener('pointerup', function (e) {
+      var p = press; press = null;
+      if (!p || box.hidden || e.button !== 0) return;
+      if (closeOutside(p, e.clientX, e.clientY, Date.now())) hide();
+    }, true);
     // beside the team list it belongs to, from the list's top: right of the left list, left of the right one. Its height is
     // that of a full team list (20.11: a short tournament team squeezed it to 1.5 rows) - FULL_TEAM rows at the list's own
     // row pitch, so it follows the font; the page's max-height for its side (playback.html, the lists' bottom) limits it
@@ -403,10 +440,18 @@
       open: show, close: hide, place: place, element: box, linked: linked,
       toggle: function (id, anchor, side) { if (state.id === id && !box.hidden) hide(); else show(id, anchor, side); },
       shown: function () { return box.hidden ? null : state.id; },
-      // the direction filter: read, or set ('all' | 'incoming' | 'outgoing'; anything else is left out)
-      filter: function (f) { if (f !== undefined) setFilter(f); return state.filter; },
+      // the direction filter: read, or set ('all' = both on | 'incoming' | 'outgoing'; anything else is left out)
+      filter: function (f) { if (f !== undefined) setFilter(f); return filterWord(); },
       count: function () { return box.hidden ? 0 : list.querySelectorAll('.sp-row').length; }
     };
+  }
+  // whether a press (from pointerdown: x, y, far - the farthest it went from there, px along both axes -, t0 ms) that came
+  // up at (x, y) at `now` ms was a short click, not a drag: the scene's own click (playback.js pointerup: moved at most
+  // 4 px, within 400 ms). Pure: tests/test_shots_panel_width.cjs
+  var CLICK_MOVE = 4, CLICK_MS = 400;
+  function closeOutside(p, x, y, now) {
+    var far = Math.max(p.far || 0, Math.abs(x - p.x) + Math.abs(y - p.y));
+    return far <= CLICK_MOVE && now - p.t0 <= CLICK_MS;
   }
   // The small button of a team-list row that opens the panel (its own click: the row's click follows the vehicle).
   // 20.11: 'shots' (it lists shots; 'hits' read as the rows' link to Bullba Hits)
@@ -417,6 +462,6 @@
     return b;
   }
 
-  var api = { chips: chips, heat: heat, chipFigure: chipFigure, light: light, FADE: FADE, CHIPS: CHIPS, rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
+  var api = { chips: chips, heat: heat, chipFigure: chipFigure, light: light, FADE: FADE, CHIPS: CHIPS, rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, closeOutside: closeOutside, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);

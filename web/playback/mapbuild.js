@@ -546,8 +546,8 @@
   // up a seam of 75-120 m (cascade 1 read as cascade 0 lies that much lower at cascade 0's edge, measured 29.11: its
   // reading is not confirmed, docs/KNOWLEDGE.md §20).
   // Cascade 0 lies under the map's ground (FAR), cascade 1 under cascade 0 (FAR1). Spacings, depths and widths: GUESSES
-  // (reasoned, not looked at). Colour: the outland's tile texture table is unknown (docs/KNOWLEDGE.md), so a plain colour
-  // taken from the map's ground near the rim - global_am's 40 m mean at the nearest rim point, blending into the whole
+  // (reasoned, not looked at). Colour (29.11 after 1.43): the outland's own tile maps where the bundle has them
+  // (tileColour, a texture per ring); else, and as each vertex's colour, a plain colour taken from the map's ground near the rim - global_am's 40 m mean at the nearest rim point, blending into the whole
   // rim's mean over 1 200 m (so cascade 1, 2.2 km and more from the map, takes the mean) -, display (sRGB) bytes. A map
   // without the file, a built box not inside the cascade or a PNG not 16-bit grey -> null (nothing drawn); cascade 1
   // only beside a cascade 0 and round it.
@@ -651,6 +651,50 @@
       // the inner rim against the cascade under it (the edge vertex's height minus the cascade's), over the edge vertices
       rim: { n: abs.length, meanAbs: abs.length ? r1(abs.reduce(function (s, v) { return s + v; }, 0) / abs.length) : 0, maxAbs: abs.length ? r1(Math.max.apply(null, abs)) : 0 } };
   }
+  // The outland's ground colour (29.11 after 1.43, the user: the relief one smeared colour) - what the game itself
+  // colours it from (docs/KNOWLEDGE.md §20): a cascade's tile map outland/tile_<k>.png, 16-bit grey, a texel = tile A in
+  // bits 8-10, tile B in bits 12-14, A's weight in bits 0-7 (128..255: A dominant), read as wA = lo / 255 (the scale
+  // INFERRED from boundary profiles, not read); the tiles outland/tiles/<i>.dds (space.bin's table, map_raw.outland_tiles)
+  // each as its mean colour over its 64 px level (the tile's albedo on average - INFERRED; its detail, tiling and the
+  // game's outland tint are not drawn). -> { w, h, rgb (display bytes, row 0 north, as the height map), box (the
+  // cascade's), palette, source } reduced to at most FAR_TEX a side by block means, or null without the files
+  var FAR_TEX = 512;
+  MB.FAR_TEX = FAR_TEX;
+  function tilePalette(raw) {
+    var pal = [];
+    for (var i = 0; i < 8; i++) {
+      var n = 'outland/tiles/' + i + '.dds';
+      if (!raw.has(n)) { pal.push(null); continue; }
+      var u = u8of(raw.get(n)), L = ddsLevels(u)[0], img = decodeColour(u, L), s = [0, 0, 0], c = 0;
+      for (var o = 0; o < img.rgba.length; o += 4) { s[0] += img.rgba[o]; s[1] += img.rgba[o + 1]; s[2] += img.rgba[o + 2]; c++; }
+      pal.push(c ? s.map(function (v) { return v / c; }) : null);
+    }
+    return pal;
+  }
+  MB.tilePalette = tilePalette;
+  async function tileColour(raw, k, pal) {
+    var man = raw.manifest, e = (man && man.files || []).filter(function (x) { return x.name === 'outland/tile_' + k + '.png'; })[0];
+    if (!e || !raw.has(e.name) || !e.box || e.box.length !== 6) return null;
+    var have = pal.filter(Boolean); if (!have.length) return null;
+    // a tile the bundle lacks takes the others' mean
+    var avg = [0, 1, 2].map(function (ch) { return have.reduce(function (a, p) { return a + p[ch]; }, 0) / have.length; });
+    var P = pal.map(function (p) { return p || avg; });
+    var png = u8of(raw.get(e.name)); once('png', e.name);
+    if (png[24] !== 16 || png[25] !== 0 || png[28] !== 0) return null;   // 16-bit grey, not interlaced
+    var I = pngIdat(png, 0), W = I.w, H = I.h, px = unfilter(await MB.inflate(I.z), W, H, 2, new Uint8Array(W * H * 2));
+    var f = Math.max(1, Math.ceil(Math.max(W, H) / FAR_TEX)), RW = Math.floor(W / f), RH = Math.floor(H / f), rgb = new Uint8Array(RW * RH * 3);
+    for (var j = 0; j < RH; j++) for (var i = 0; i < RW; i++) {
+      var r = 0, g = 0, b = 0;
+      for (var bj = 0; bj < f; bj++) for (var bi = 0; bi < f; bi++) {
+        var o = ((j * f + bj) * W + i * f + bi) * 2, v = px[o] << 8 | px[o + 1], A = P[v >> 8 & 7], B = P[v >> 12 & 7], w = (v & 255) / 255;
+        r += A[0] * w + B[0] * (1 - w); g += A[1] * w + B[1] * (1 - w); b += A[2] * w + B[2] * (1 - w);
+      }
+      var q = (j * RW + i) * 3, n = f * f;
+      rgb[q] = Math.round(r / n); rgb[q + 1] = Math.round(g / n); rgb[q + 2] = Math.round(b / n);
+    }
+    return { w: RW, h: RH, rgb: rgb, box: e.box.slice(), palette: pal.map(function (p) { return p && p.map(Math.round); }), source: e.path, size: [W, H] };
+  }
+  MB.tileColour = tileColour;
   async function farOf(raw, box, terrain, glob) {
     var F0 = await heightField(raw, 'outland/height_0.png'); if (!F0) return null;
     var cb = F0.box, k;
@@ -695,14 +739,19 @@
     }
     var far = { pos: P, col: colours(r0), idx: r0.idx, verts: n, tris: r0.tris, grid: r0.grid, hole: r0.hole, ext: r0.ext,
       cascade: cb.slice(), box: box.slice(), source: F0.path, size: F0.size,
-      colour: 'plain: the map\'s ground near the rim (global_am), rim mean ' + mean.map(Math.round).join(' '), rim: r0.rim, ring: null };
+      colour: 'plain: the map\'s ground near the rim (global_am), rim mean ' + mean.map(Math.round).join(' '), rim: r0.rim, ring: null, tex: null };
+    // 29.11 after 1.43: the game's own ground colour where the bundle has it (tileColour; the vertex colours stay the
+    // fallback a mesh without it draws)
+    var pal = tilePalette(raw);
+    far.tex = await tileColour(raw, 0, pal);
+    if (far.tex) far.colour = 'the outland\'s tile maps (' + far.tex.w + 'x' + far.tex.h + ', tiles ' + pal.filter(Boolean).length + ')';
     // cascade 1 round cascade 0 (its hole under cascade 0's box), when the map has it and it holds cascade 0's box
     var F1 = await heightField(raw, 'outland/height_1.png'), c1 = F1 && F1.box;
     if (F1 && c1[0] < cb[0] && c1[2] < cb[2] && c1[3] > cb[3] && c1[5] > cb[5]) {
       var r1 = ringOf(F1, { box: [cb[0], cb[2], cb[3], cb[5]], low: F0.low,
         edge: function (xa, xb, za, zb) { return F0.mean((xa + xb) / 2, (za + zb) / 2, (xb - xa) / 2, (zb - za) / 2); } }, FAR1);
       far.ring = { pos: r1.pos, col: colours(r1), idx: r1.idx, verts: r1.verts, tris: r1.tris, grid: r1.grid, hole: r1.hole, ext: r1.ext,
-        cascade: c1.slice(), box: [cb[0], cb[2], cb[3], cb[5]], source: F1.path, size: F1.size, rim: r1.rim };
+        cascade: c1.slice(), box: [cb[0], cb[2], cb[3], cb[5]], source: F1.path, size: F1.size, rim: r1.rim, tex: await tileColour(raw, 1, pal) };
     }
     return far;
   }
