@@ -13,7 +13,7 @@
 (function (G) {
   'use strict';
   var MB = G.MapBuild, f = Math.fround, C = MB.counts;
-  MB.VERSION = 'r9.6';   // r9.6 (28.11): plant kinds drawn with their render states' textures, no collision meshes (KIND_V 2)   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
+  MB.VERSION = 'r9.7';   // r9.7 (28.11, after 1.38): a structure's materials by module id and its carried modules (lookup.carry)   // r9.6 (28.11): plant kinds drawn with their render states' textures, no collision meshes (KIND_V 2)   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
   var RESV = 'p3';   // version of the per-resource products (p2: a LOD's numeric material properties and uv2; p3 (23.11): textures from 512 px down)
   MB.RESV = RESV;   // the page names it with its digest of the products it holds (mapbuild-page.js heldDigest)
   // the plant kind product's own version, in its key ('kind|<path>|<crc>|<KIND_V>|<RESV>'; the mod's map_raw.py asks for
@@ -257,6 +257,34 @@
     });
     return out;
   }
+  // 28.11 (the user's Prokhorovka battle of 28.11 19:53, docs/DEFECTS.md D-126): a structure's module and
+  // material names are '<n|d>_<material word><level>_<id>[_<id>...]' (n_wood0_1_5, n_wood1_5, n_stone3_2): the first number
+  // is the module the name belongs to, the numbers after it the modules it carries (a wall 'n_wood0_1_5' carries the
+  // roof 'n_wood1_5'). The replay reports only the modules that took damage themselves: of the walls' carried roofs 153
+  // never came (35 stored battles), so a carried module falls with any module that carries it. A visual material is the
+  // module of its id even when its name is no module's matName (MiddleWoodShed: n_wood0_1, n_wood2_1, n_wood3_1 of the
+  // module n_wood1_1). Names without a material word (n_0_7) or with an id no module has: none (drawn as the whole).
+  function nameNumbers(name) {
+    var t = name.split('_').slice(1);
+    if (!t.length || !/[a-z]/i.test(t[0])) return null;
+    var out = [];
+    for (var i = 1; i < t.length; i++) { if (!/^\d+$/.test(t[i])) return null; out.push(parseInt(t[i], 10)); }
+    return out.length ? out : null;
+  }
+  // a structure's modules ({matName: material kind}, the destructibles product) -> {byId: id -> module k, carry: [[k,
+  // carried k, ...], ...]} (k = kind - FIRST_MODULE_KIND, the replay's module number)
+  function structureModules(mods) {
+    var byId = {}, carry = [];
+    Object.keys(mods).forEach(function (n) { var x = nameNumbers(n); if (x) byId[x[0]] = mods[n] - FIRST_MODULE_KIND; });
+    Object.keys(mods).forEach(function (n) {
+      var x = nameNumbers(n); if (!x || x.length < 2) return;
+      var cs = x.slice(1).map(function (id) { return byId[id]; }).filter(function (k) { return k != null && k !== byId[x[0]]; });
+      if (cs.length) carry.push([byId[x[0]]].concat(cs));
+    });
+    carry.sort(function (a, b) { return a[0] - b[0]; });
+    return { byId: byId, carry: carry };
+  }
+  MB.structureModules = structureModules;
   function bushNames(data) { var root = MB.packedXml(data, 'bushes.xml'); return root.kids.map(function (c) { return c.tag.toLowerCase(); }); }
 
   // ---------------------------------------------------------------- havok TAG0 (local_armor_inspector.havok, lazy structs)
@@ -809,11 +837,18 @@
   MB.fitAtlas = fitAtlas;
   function budget(diag, n) { return Math.min(diag > 12 ? 800 : (diag > 4 ? 360 : 160), Math.max(100, Math.floor(50000 / Math.max(1, n)))); }
   function skipPath(p) { var pl = p.toLowerCase(); return pl.indexOf('particles/') === 0 || pl.indexOf('objects/misc/') === 0 || pl.indexOf('system/') === 0 || pl.indexOf('null_model') >= 0; }
+  // a visual material's module code (MOD_SHADER): k+1 intact module k, -(k+1) its remains, 0 the whole, MOD_WHOLE_REMAINS
+  // the whole's remains; 28.11: a structure's material by its module id (structureModules), not only by an exact matName
   function moduleOf(mid, mods) {
-    if (mid.indexOf('n_') === 0 && mid in mods) { var k = mods[mid] - FIRST_MODULE_KIND; return k < MAX_MODULES ? k + 1 : 0; }
-    if (mid.indexOf('d_') === 0) { var key = 'n_' + mid.slice(2); if (key in mods) { k = mods[key] - FIRST_MODULE_KIND; return k < MAX_MODULES ? -(k + 1) : 0; } return MOD_WHOLE_REMAINS; }
-    return 0;
+    var intact = mid.indexOf('n_') === 0, remains = mid.indexOf('d_') === 0;
+    if (!intact && !remains) return 0;
+    var k = null;
+    if ('n_' + mid.slice(2) in mods) k = mods['n_' + mid.slice(2)] - FIRST_MODULE_KIND;
+    else { var x = nameNumbers(mid); if (x) { var id = structureModules(mods).byId[x[0]]; if (id != null) k = id; } }
+    if (k === null) return remains ? MOD_WHOLE_REMAINS : 0;
+    return k < MAX_MODULES ? (intact ? k + 1 : -(k + 1)) : 0;
   }
+  MB.moduleOf = moduleOf;
   // 23.11 (NOTEBOOK A6): the textures a LOD is drawn with (textureOf per group, lower case)
   function lodTextures(P, g) { var s = new Set(); g.groups.forEach(function (x) { var t = textureOf(P, x); if (t) s.add(t.toLowerCase()); }); return s; }
   // The first LOD whose textured triangles fit the budget, or the last. 23.11 (NOTEBOOK A6): the walk stops before a LOD
@@ -1014,7 +1049,7 @@
     return objs;
   }
   function collisionRecords(P, objs, destr, arena, stats) {
-    var placed = new Map(), out = [], bsmiObj = new Map();
+    var placed = new Map(), out = [], bsmiObj = new Map(), carry = {};
     objs.forEach(function (o, key) { if (o.havok) { var pk = o.ruin ? o.havok + '|ruin' : o.havok; if (!placed.has(pk)) placed.set(pk, []); placed.get(pk).push([key, o]); } });
     placed.forEach(function (os) {
       var hav = os[0][1].havok;
@@ -1031,13 +1066,14 @@
       os.forEach(function (x, k) { var t = x[1].t; [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14].forEach(function (j, m) { mats[k * 12 + m] = t[j]; }); if (!(arena[0] <= t[12] && t[12] <= arena[2] && arena[1] <= t[14] && t[14] <= arena[3])) { outF[k] = 1; anyOut = true; } });
       var rec = { name: hav.split('/').pop().split('.havok').join(''), cat: category(hav), n: os.length, m: mats, destructible: d.kind || null, modules: Object.keys(mods).length };
       if (os[0][1].ruin) rec.ruin = 1;   // 21.11: a scenario's ruin (shown once its whole-object bit is set)
+      if (d.kind === 'structure') { var cy = structureModules(mods).carry; if (cy.length) carry[out.length] = cy; }   // 28.11: lookup.carry
       if (anyOut) rec.out = outF;
       if (mainT) rec.nt = mainT;
       rec._keys = os.map(function (x) { return x[0]; });
       os.forEach(function (x, k) { x[1].bsmi.forEach(function (n) { bsmiObj.set(n, [out.length, k]); }); });
       out.push(rec);
     });
-    return { recs: out, bsmiObj: bsmiObj };
+    return { recs: out, bsmiObj: bsmiObj, carry: carry };
   }
 
   // ---------------------------------------------------------------- plants (srt_geom, srt_shape, build.plant_kind)
@@ -1369,7 +1405,7 @@
     Array.from(col.bsmiObj.keys()).sort(function (a, b) { return a - b; }).forEach(function (n) { var r = col.bsmiObj.get(n); bs.push(n, r[0], r[1]); });
     Array.from(pl.treeRef.keys()).sort(function (a, b) { return a - b; }).forEach(function (n) { var r = pl.treeRef.get(n); tr.push(n, r[0], r[1]); });
     var lookup = { visibilityBit: bit, objects: col.recs.length, groups: pl.trees.groups.length, groupCls: pl.trees.groups.map(function (g) { return g.cls; }), bsmi: Int32Array.from(bs), tree: Int32Array.from(tr), wgde: W,
-      scenario: scenarioLookup(S, objs, col, vis) };
+      scenario: scenarioLookup(S, objs, col, vis), carry: col.carry };
     // the placements the light map's footprints and the minimap white balance read (light5c.masks, ground5.fit_to_minimap)
     var placements = { kinds: pl.trees.kinds.map(function (k) { return k.crown; }), groups: pl.trees.groups.map(function (g) { return { kind: g.kind, m: g.m }; }),
       visual: vis.recs.map(function (r) { return { name: r.name, pmin: r.pmin, prange: r.prange, m: r.m }; }) };
@@ -1436,6 +1472,29 @@
       if (k === 0 && kind === 'fragile') { ev.push([r3(t), 0, 1, r[0], r[1], 0]); inc('explosion list: fragile'); }
       else if (k >= 0 && k < MAX_MODULES && (kind === 'structure' || k > 0 && kind == null)) { ev.push([r3(t), 0, 0, r[0], r[1], k]); inc('explosion list: module'); }
       else inc('explosion list: kind not known');
+    });
+    // 28.11: a structure's carried modules fall with the first module that carries them (structureModules; the replay
+    // names only the carrier): per instance each module's earliest break, carried on through the chain, an event for each
+    // carried module not broken by then (after byItem, which keeps each item's own event)
+    var carry = lookup.carry || {}, down = new Map();
+    ev.forEach(function (e) {
+      if (e[2] !== 0 || !carry[e[3]]) return;
+      var key = e[3] + ':' + e[4], m = down.get(key); if (!m) down.set(key, m = { r: e[3], k: e[4], at: new Map(), own: new Map() });
+      var o = m.own.get(e[5]); if (!o || e[0] < o[0]) m.own.set(e[5], [e[0], e[1]]);
+    });
+    down.forEach(function (m) {
+      m.own.forEach(function (v, k) { m.at.set(k, v); });
+      for (var changed = true; changed;) {
+        changed = false;
+        carry[m.r].forEach(function (c) {
+          var by = m.at.get(c[0]); if (!by) return;
+          for (var q = 1; q < c.length; q++) { var was = m.at.get(c[q]); if (!was || by[0] < was[0]) { m.at.set(c[q], by); changed = true; } }
+        });
+      }
+      m.at.forEach(function (v, k) {
+        var own = m.own.get(k); if ((own && own[0] <= v[0]) || k >= MAX_MODULES) return;
+        ev.push([v[0], v[1], 0, m.r, m.k, k]); inc('module carried by a broken one');
+      });
     });
     scenarioSwitches(scenario || [], lookup.scenario || []).forEach(function (sw) {
       if (sw.t === null) { inc('scenario part standing'); return; }

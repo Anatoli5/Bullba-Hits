@@ -122,18 +122,19 @@ for (const file of ['web/playback.html', 'web/index.html']) {
 }
 // 28.11 (the owner, of 1.37): Settings > Shot view target - three sliders of the shot view's target model, remembered with
 // the page's settings (inside #settings, so the store's selector takes them), each with its readout: the outer layers'
-// grid lines' brightness 40 % and opacity 50 %, the running gear's fill whose default is Bullba Hits' stored Screen opacity
+// grid lines' brightness and opacity 30 % and 30 % (28.11 after 1.38, the user; 40 % and 50 % before - a value he stored
+// stays his), the running gear's fill whose default is Bullba Hits' stored Screen opacity
 // (playback.js gearFillDefault writes it as the control's HTML default before the store binds), else the HTML's 20.
 {
   const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
   const settingsAt = html.indexOf('<div id="settings"'), resetAt = html.indexOf('id="reset-settings"');
-  const want = { 'rng-sv-gear-bright': ['0', '100', '40'], 'rng-sv-gear-alpha': ['5', '100', '50'], 'rng-sv-gear-fill': ['5', '85', '20'] };
+  const want = { 'rng-sv-gear-bright': ['0', '100', '30'], 'rng-sv-gear-alpha': ['5', '100', '30'], 'rng-sv-gear-fill': ['5', '85', '20'] };
   for (const id of Object.keys(want)) {
     const m = new RegExp('<input type="range" id="' + id + '" min="([^"]*)" max="([^"]*)" step="1" value="([^"]*)"').exec(html), at = html.indexOf('id="' + id + '"');
     ok(m && m.slice(1).join() === want[id].join(), id + ': min, max and default', m && m.slice(1));
     ok(at > settingsAt && at < resetAt, id + ': inside #settings, one of the remembered controls');
-    const out = new RegExp('<span id="' + id.slice(4) + '-v" class="dim">([^<]*)</span>').exec(html);
-    ok(out && out[1] === want[id][2] + '%', id + ': its readout beside it shows the default', out && out[1]);
+    const out = new RegExp('<span id="' + id.slice(4) + '-v" class="dim val">([^<]*)</span>').exec(html);
+    ok(out && out[1] === want[id][2] + ' %', id + ': its readout beside it shows the default', out && out[1]);
   }
   ok(/Shot view target/.test(html.slice(settingsAt, resetAt)), 'the three under the heading Shot view target');
   const gb = {};
@@ -147,6 +148,88 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   el = fill(); ok(!gb.gearFillDefault(el, { 'track-opacity': '95' }, S.valid) && el.defaultValue === '20', 'a value outside the slider: the HTML\'s 20');
   const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
   ok(pb.indexOf('try { gearFillDefault') < pb.indexOf('var settingStore = BullbaSettings.bind'), 'the default is written before the store binds');
+  // the new defaults only where nothing is stored: a stored 55 / 40 is kept, an absent key opens at 30
+  const range = (id, def) => ({ id, type: 'range', tagName: 'INPUT', min: '0', max: '100', defaultValue: def, value: def, ran: 0, addEventListener() {}, oninput() { this.ran++; } });
+  const S2 = storeBox({ v: 6, values: { 'rng-sv-gear-bright': '55' } }), br = range('rng-sv-gear-bright', '30'), al = range('rng-sv-gear-alpha', '30');
+  S2.bind({ key: 'k', version: 6, read, controls: [br, al] }).restore();
+  ok(br.value === '55' && al.value === '30', 'a stored brightness 55 stays his; the opacity with nothing stored opens at the new 30', { br: br.value, al: al.value });
+  const S3 = storeBox({ v: 6, values: { 'rng-sv-gear-bright': '40', 'rng-sv-gear-alpha': '50' } }), b3 = range('rng-sv-gear-bright', '30'), a3 = range('rng-sv-gear-alpha', '30');
+  S3.bind({ key: 'k', version: 6, read, controls: [b3, a3] }).restore();
+  ok(b3.value === '40' && a3.value === '50', 'stored 40 / 50 (the old defaults, saved by 1.38) are kept as stored', { b: b3.value, a: a3.value });
+}
+// 28.11 after 1.38 (the user: the value beside a slider as in Bullba Hits): every read-out beside a replay slider is one
+// class (.val: a fixed width, tabular figures), a percent written with a space; tooltip points start with Hits' bullet
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
+  const outs = [...html.matchAll(/<span id="([a-z-]+-v)" class="([^"]*)">([^<]*)<\/span>/g)];
+  ok(outs.length >= 14 && outs.every((m) => m[2].split(' ').includes('val')), 'every read-out beside a slider takes .val', outs.map((m) => m[1] + ':' + m[2]));
+  ok(outs.filter((m) => /%/.test(m[3])).every((m) => / %$/.test(m[3])), 'a percent read-out written "12 %"', outs.map((m) => m[3]));
+  ok(/\.val \{[^}]*min-width:3\.5em[^}]*font-variant-numeric:tabular-nums/.test(html), '.val: Hits\' fixed width and tabular figures (style.css .hatch-row output)');
+  ok(!/\+ '%'/.test(pb) && /\+ ' %'/.test(pb), 'the handlers write " %"');
+  const titles = [...html.matchAll(/title="([^"]*)"/g)].map((m) => m[1]);
+  ok(!titles.some((t) => /&#10;- /.test(t)) && titles.some((t) => /&#10;• /.test(t)), 'tooltip points start with "•"', titles.filter((t) => /&#10;- /.test(t)));
+  ok(!/\\n- /.test(pb) && !/, '- '\)/.test(pb), 'and the tooltips playback.js writes', (pb.match(/.{30}\\n- .{20}/g) || []));
+  const layers = [...html.matchAll(/<label( title="[^"]*")?><input type="checkbox" id="ly-(terrain|objects|vehicles|tracers|water|mode)"/g)];
+  ok(layers.length === 6 && layers.every((m) => !m[1]), 'the plain layer toggles get no tooltip', layers.map((m) => m[2]));
+}
+// 28.11 after 1.38: Settings > style - Bullba Hits' colours of the controls (the root's class ui-hits) or this page's own;
+// default Hits, remembered with the other settings, applied at once by its handler (playback.js uiStyle)
+{
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const settingsAt = html.indexOf('<div id="settings"'), resetAt = html.indexOf('id="reset-settings"'), at = html.indexOf('<select id="ui-style"');
+  ok(at > settingsAt && at < resetAt, 'the style choice is inside #settings: one of the remembered controls');
+  ok(/<html [^>]*class="ui-hits"/.test(html), 'the page opens in the Hits style before the settings are read');
+  ok(/<select id="ui-style"[^>]*><option value="hits" selected>Hits<\/option><option value="replays">Replays<\/option><\/select>/.test(html), 'two choices, Hits by default');
+  ok(/title="Style&#10;Switches the colours of this viewer's controls between Bullba Hits' and its own\."/.test(html), 'its tooltip: title and one sentence');
+  ok(/data-ui-style="hits"/.test(html) && /data-ui-style="replays"/.test(html), 'its two buttons');
+  const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
+  ok(/html\.ui-hits \{ --accent:var\(--gold\); \}/.test(css), 'Hits style: --accent is Hits\' --gold (no second copy of the hex)');
+  ok(/:where\(\.ui-hits\) input\[type=checkbox\] \{ accent-color:var\(--gold\); \}/.test(css), 'Hits style: gold checkboxes');
+  ok(/:where\(\.ui-hits\) label \{ color:var\(--muted\); \}/.test(css), 'Hits style: muted labels');
+  ok(/:where\(\.ui-hits\) button \{[^}]*background:#172330;[^}]*border-color:#35475a;[^}]*border-radius:5px/.test(css), 'Hits style: Hits\' button colours and radius');
+  ok(!/:where\(\.ui-hits\)[^{]*\{[^}]*(padding|height)/.test(css), 'the Replays height and padding kept in both');
+  ok(/button \{ background:#262c33; color:var\(--text\); border:1px solid #3a434c; border-radius:4px;/.test(css) && /button\.on \{ background:#4a3e1c; border-color:var\(--accent\); color:#fff; \}/.test(css) &&
+     /--accent:#e0b44a;/.test(css) && !/^\s*input\[type=checkbox\]/m.test(css), 'the Replays style: the rules of today, untouched');
+  ok(/input\[type=range\] \{ accent-color:var\(--gold\); \}/.test(css) && !/ui-hits[^{]*range/.test(css), 'the sliders gold in both styles');
+  const sb = {};
+  vm.runInNewContext(cut('web/playback/playback.js', '  function uiStyle', '  // end uiStyle') + '\nthis.uiStyle = uiStyle;', sb);
+  const cls = () => { const set = new Set(['ui-hits']); return { has: (c) => set.has(c), toggle(c, on) { if (on) set.add(c); else set.delete(c); } }; };
+  const btn = (v) => { const a = { 'data-ui-style': v }; const c = new Set(); return { getAttribute: (n) => a[n], setAttribute(n, x) { a[n] = x; }, classList: { toggle(n, on) { if (on) c.add(n); else c.delete(n); }, has: (n) => c.has(n) }, a }; };
+  const root = { classList: cls() }, bs = [btn('hits'), btn('replays')];
+  // the real store restores a stored 'replays' and runs the select's handler (playback.js $('ui-style').onchange)
+  const S = storeBox({ v: 6, values: { 'ui-style': 'replays' } });
+  const sel = { id: 'ui-style', tagName: 'SELECT', type: 'select-one', options: [{ value: 'hits' }, { value: 'replays' }], value: 'hits', addEventListener() {},
+    querySelector: (q) => (q === 'option[selected]' ? { value: 'hits' } : null), onchange() { sb.uiStyle(root, bs, this.value); } };
+  S.bind({ key: 'k', version: 6, read, controls: [sel] }).restore();
+  ok(sel.value === 'replays' && !root.classList.has('ui-hits') && bs[1].a['aria-pressed'] === 'true' && bs[0].a['aria-pressed'] === 'false', 'a stored Replays: the class off, its button pressed', { v: sel.value });
+  sel.value = 'hits'; sel.onchange();
+  ok(root.classList.has('ui-hits') && bs[0].classList.has('on') && !bs[1].classList.has('on'), 'Hits: the class on at once, its button pressed');
+  const S4 = storeBox({ v: 6, values: {} }), sel4 = Object.assign({}, sel, { value: 'hits' }), root4 = { classList: cls() };
+  sel4.onchange = function () { sb.uiStyle(root4, bs, this.value); };
+  S4.bind({ key: 'k', version: 6, read, controls: [sel4] }).restore();
+  ok(sel4.value === 'hits' && root4.classList.has('ui-hits'), 'nothing stored: Hits');
+  ok(sb.uiStyle(root4, bs, 'junk') === 'hits', 'an unknown value reads as Hits');
+}
+// 28.11 after 1.38: Bullba Hits' Settings > Panel opacity, the replay viewer's twin: the same variable (--panel-a) and one
+// derivation for both pages (web/rows.css --panel-s = --panel-k x --panel-a); default 100 % = Hits' solid menu
+{
+  const index = fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8');
+  const rows = fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8');
+  const style = fs.readFileSync(path.join(__dirname, '..', 'web', 'style.css'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
+  const m = /<label title="Panel opacity&#10;[^"]*">Panel opacity<span class="hatch-row"><input type="range" id="panel-opacity" min="20" max="100" step="5" value="100"[^>]*><output id="panel-opacity-value">100 %<\/output><\/span><\/label>/.exec(index);
+  ok(m, 'Hits: Panel opacity, Hits\' slider row, default 100 %');
+  const box = index.indexOf('class="settings-content"') >= 0 ? index.indexOf('class="settings-content"') : index.indexOf('settings-grid');
+  ok(index.indexOf('id="panel-opacity"') > box && index.indexOf('id="panel-opacity"') < index.indexOf('id="reset-settings"'), 'inside Hits\' Settings box (remembered with the rest)');
+  ok(/:root\{--panel-s:calc\(var\(--panel-k,1\)\*var\(--panel-a,1\)\)\}/.test(rows), 'rows.css: the one derivation');
+  ok(/--panel:rgba\(21,33,46,var\(--panel-s\)\)/.test(style) && /\.settings-content\{[^}]*background:var\(--panel\)/.test(style) && !/--panel-a:/.test(style), 'Hits: the menu #15212e at --panel-s, no --panel-a of its own (1)');
+  ok(/--panel-a:\.55; --panel-k:\.86;/.test(html) && !/--panel-s:/.test(html.slice(html.indexOf('<style>'), html.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/var\(--panel-s\)/g, '')), 'Replays: .55 x .86 as before, --panel-s not defined twice');
+  const hb = {}, props = {}, label = { textContent: '' };
+  vm.runInNewContext(cut('web/app.js', '  function panelOpacity', '  // end panelOpacity') + '\nthis.panelOpacity = panelOpacity;',
+    Object.assign(hb, { document: { documentElement: { style: { setProperty(k, v) { props[k] = v; } } } }, $: (id) => (id === 'panel-opacity-value' ? label : null) }));
+  ok(hb.panelOpacity({ value: '100' }) === 1 && props['--panel-a'] === '1' && label.textContent === '100 %', 'Hits 100 %: --panel-a 1, read-out "100 %"', props);
+  ok(hb.panelOpacity({ value: '55' }) === 0.55 && props['--panel-a'] === '0.55' && label.textContent === '55 %', 'Hits 55 %: --panel-a .55', props);
 }
 // 28.11 (the user moved Settings > panel opacity: the menu, the team tiles and the shots panel read differently dark, the
 // shot rows not at all): one strength over the scene. Read from the CSS text: each element's background rule.
@@ -155,7 +238,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>')) + '\n' + fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8');
   const rule = (sel) => { const at = css.indexOf(sel + ' {') >= 0 ? css.indexOf(sel + ' {') : css.indexOf(sel + '{'); assert.ok(at >= 0, sel + ' has a rule'); return css.slice(at, css.indexOf('}', at)); };
   const bg = (sel) => (/background(?:-color)?:\s*([^;}]+)/.exec(rule(sel)) || [])[1];
-  ok(/--panel-s:calc\(\.86\*var\(--panel-a\)\)/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(css), 'one strength: --panel and --tile on --panel-s');
+  ok(/--panel-k:\.86;/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(css), 'one strength: --panel and --tile on --panel-s (rows.css: --panel-k x --panel-a)');
   for (const sel of ['.panel', '#meter', '#follow-note', '.sp-head', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
   for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--tile)', sel + ': the tiles\' background', bg(sel));
   ok(bg('.shots-panel') === 'transparent', 'the shots panel box itself: none (its rows are the layer)', bg('.shots-panel'));

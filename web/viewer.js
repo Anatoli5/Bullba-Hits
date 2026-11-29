@@ -1179,19 +1179,41 @@
      line's "+ N map objects" chip counts) drawn as signs on the incoming line: one plate per object, square to the line,
      outside the vehicle, in the order the shell met them (the first object passed farthest out, the last nearest the
      tank). Their places are a convention, never the real distance - the real objects stood tens of metres out (median
-     36-49 m, outputs/shot-objects-2026-11-28.md), and the scene has no map. A plate is the tint for objects on the path
-     (Viewer.PATH_LOOK, its one owner: the Replays shot view's playback.js pathGhosts reads it too) with a hole where the shell
-     went, so the hit point stays in sight from the shooter's view (the camera stands on that line), and a rim at
-     MARK_RIM so it reads edge-on too. Guesses, for the view only: MARK_CLEAR m past where the line leaves the vehicle's box,
-     MARK_GAP m apart (in view at the usual framing), MARK_SIZE m a side, a MARK_HOLE m hole.
+     36-49 m, outputs/shot-objects-2026-11-28.md), and the scene has no map. A sign is a plain solid square (user, 28.11
+     after 1.38: the plate with a hole and two rims drew too much), in the colour and at the opacity of Hits' Settings
+     (setPathLook; Viewer.PATH_SIGN below). Guesses, for the view only: MARK_CLEAR m past where the line leaves the vehicle's
+     box, MARK_GAP m apart (in view at the usual framing), MARK_SIZE m a side.
      Viewer.objectMarks(objects, line, box): objects - that list (one mark an entry); line - the drawn incoming line as
      [x, y, z] points from afar to the first contact (the full tracer's arc, else the stub); box - the vehicle's {min, max}
      or null. -> [{pos, dir (the line's travel there, unit), along (metres back from the contact along the line)}] in the
      order of passage; [] without objects or a line. Plain arrays: no WebGL. */
-  // THE LOOK OF A MAP OBJECT ON THE SHELL'S PATH (28.11.2026): its colour and opacity, for both pages - Hits' signs here and
-  // the Replays shot view's see-through objects (playback.js pathGhosts); viewer.js is loaded by both before their own code.
+  // THE LOOK OF A MAP OBJECT ON THE SHELL'S PATH IN THE REPLAYS SHOT VIEW (28.11.2026): the colour and opacity of its
+  // see-through objects (playback.js pathGhosts, its one reader since Hits' signs took their own look, 28.11 after 1.38);
+  // kept here because viewer.js is loaded by both pages before their own code.
   Viewer.PATH_LOOK={tint:0xffa640,opacity:.35};
-  var MARK_RIM=.8,MARK_CLEAR=1,MARK_GAP=1,MARK_SIZE=.8,MARK_HOLE=.3;
+  // THE LOOK OF HITS' SIGNS ON THE HIT LINE (28.11 after 1.38, user: "very light", 10-20 %): five colours, each the one the
+  // page already draws a named thing with - its owner read here, nothing retyped - and the opacity. Defaults: grey, 15 %;
+  // the page's Settings (#path-sign-colour, #path-sign-opacity) carry the same and hand the choice to setPathLook.
+  //   grey    - the screens' grey over the armour (screen-armor.js BullbaScreenArmor.SCREEN_GREY)
+  //   white   - the near-white Shot ring, the circle the server fired an own shot from (SHOT_RING_LOOK, its default look)
+  //   cyan    - the live aiming circle of the emulation (AIM_LIVE)
+  //   magenta - the recorded aiming circles (AIM_RING)
+  //   red     - armour not penetrated: the 0 % end of the Red - green chance palette (ballistics.js ArmorBallistics.color)
+  Viewer.PATH_SIGN={colour:'grey',opacity:.15,colours:['grey','white','cyan','magenta','red']};
+  function hexRgb(h){return [(h>>16&255)/255,(h>>8&255)/255,(h&255)/255];}
+  // a choice's colour as sRGB 0..1 [r, g, b]; an unknown choice takes the default's
+  Viewer.pathSignColour=function(name){
+    switch(name){
+      case 'white':return SHOT_RING_LOOK.color.slice();
+      case 'cyan':return hexRgb(AIM_LIVE.color);
+      case 'magenta':return hexRgb(AIM_RING);
+      case 'red':return window.ArmorBallistics.color({chance:0},'classic','chance').slice();
+      default:return window.BullbaScreenArmor.SCREEN_GREY.slice();}
+  };
+  // {colour, opacity} -> the look kept: a known colour (else the default), opacity 0..1 (else the default)
+  Viewer.pathSignLook=function(look){var l=look||{},D=Viewer.PATH_SIGN,o=Number(l.opacity);
+    return {colour:D.colours.indexOf(l.colour)>=0?l.colour:D.colour,opacity:isFinite(o)&&l.opacity!==null&&l.opacity!==''?Math.max(0,Math.min(1,o)):D.opacity};};
+  var MARK_CLEAR=1,MARK_GAP=1,MARK_SIZE=.8;
   Viewer.objectMarks=function(objects,line,box){
     var n=Array.isArray(objects)?objects.length:0;if(!n||!Array.isArray(line)||line.length<2)return [];
     function sub(a,b){return [a[0]-b[0],a[1]-b[1],a[2]-b[2]];}
@@ -1229,23 +1251,36 @@
     if(p&&n){var line=pts.path?pts.path.points:[p.pos.clone().addScaledVector(p.line,-ARROW_LENGTH),p.pos];
       marks=Viewer.objectMarks(objects,line.map(function(v){return v.toArray();}),this.bounds?{min:this.bounds.min.toArray(),max:this.bounds.max.toArray()}:null);}
     if(marks.length){
-      var T=THREE,o=MARK_SIZE/2,h=MARK_HOLE/2,shape=new T.Shape([new T.Vector2(-o,-o),new T.Vector2(o,-o),new T.Vector2(o,o),new T.Vector2(-o,o)]);
-      shape.holes.push(new T.Path([new T.Vector2(-h,-h),new T.Vector2(-h,h),new T.Vector2(h,h),new T.Vector2(h,-h)]));
-      var plate=new T.ShapeGeometry(shape),edge=[],fill=new T.MeshBasicMaterial({color:Viewer.PATH_LOOK.tint,transparent:true,opacity:Viewer.PATH_LOOK.opacity,depthWrite:false,side:T.DoubleSide}),
-        rim=new T.LineBasicMaterial({color:Viewer.PATH_LOOK.tint,transparent:true,opacity:MARK_RIM,depthWrite:false}),group=new T.Group(),up=new T.Vector3(0,1,0);
-      [o,h].forEach(function(r){var c=[[-r,-r],[r,-r],[r,r],[-r,r]];for(var k=0;k<4;k++){var a=c[k],b=c[(k+1)%4];edge.push(new T.Vector3(a[0],a[1],0),new T.Vector3(b[0],b[1],0));}});
-      var edges=new T.BufferGeometry().setFromPoints(edge);
+      // One plain square plate a sign, all sharing one geometry and one material (freed once each: above, and by clear()).
+      // The material lets the plates only tint what is behind them, by the chosen opacity and no more:
+      //   transparent, depthWrite off - a plate hides nothing drawn after it (the tracers, renderOrder 4; the hit's cross and
+      //     the rings are the page's own layer over the canvas), and the hull still hides a plate behind it (depthTest on);
+      //   stencil bit 2, first plate a pixel wins - the recorded view looks along the line through every plate, and N plates
+      //     blended over each other would darken the armour by 1-(1-a)^N; this way a pixel is tinted once (bit 1 stays the
+      //     fallback screens' own, mask 2 keeps the two apart);
+      //   one pass for both faces (forceSinglePass) - a double-sided transparent plate is otherwise drawn twice.
+      var T=THREE,look=this.pathLookShown(),plate=new T.PlaneGeometry(MARK_SIZE,MARK_SIZE),
+        fill=new T.MeshBasicMaterial({color:new T.Color().setRGB(look.rgb[0],look.rgb[1],look.rgb[2],T.SRGBColorSpace),transparent:true,opacity:look.opacity,
+          depthWrite:false,depthTest:true,side:T.DoubleSide,stencilWrite:true,stencilRef:2,stencilFuncMask:2,stencilWriteMask:2,
+          stencilFunc:T.NotEqualStencilFunc,stencilZPass:T.ReplaceStencilOp,stencilFail:T.KeepStencilOp,stencilZFail:T.KeepStencilOp}),
+        group=new T.Group(),up=new T.Vector3(0,1,0);
+      fill.forceSinglePass=true;fill.visible=look.opacity>0;
       marks.forEach(function(m,i){
         // square to the line, one side level with the vehicle's ground where the line is not vertical
         var z=new T.Vector3().fromArray(m.dir),x=new T.Vector3().crossVectors(up,z);if(x.lengthSq()<1e-8)x.set(1,0,0);x.normalize();
-        var y=new T.Vector3().crossVectors(z,x),sign=new T.Group();sign.position.fromArray(m.pos);sign.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z));
-        var face=new T.Mesh(plate,fill),frame=new T.LineSegments(edges,rim);face.renderOrder=frame.renderOrder=3;face.frustumCulled=frame.frustumCulled=false;
-        sign.add(face);sign.add(frame);sign.userData.pathObject={index:i,along:m.along};group.add(sign);});
-      // one plate, one rim and their two materials for all signs, freed once each (above, and by clear())
-      group.userData.pathObjects=marks.length;group.visible=this.recordedShown();this.root.add(group);this.pathMarks=group;
+        var y=new T.Vector3().crossVectors(z,x),face=new T.Mesh(plate,fill);face.position.fromArray(m.pos);face.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(x,y,z));
+        face.renderOrder=3;face.frustumCulled=false;face.userData.pathObject={index:i,along:m.along};group.add(face);});
+      group.userData.pathObjects=marks.length;group.userData.pathMaterial=fill;group.visible=this.recordedShown();this.root.add(group);this.pathMarks=group;
     }
     this.draw();
   };
+  // The signs' look from Hits' Settings ({colour: one of Viewer.PATH_SIGN.colours, opacity 0..1}): kept for the next signs
+  // and laid on the ones shown at once, nothing rebuilt.
+  Viewer.prototype.setPathLook=function(look){
+    this.pathLook=Viewer.pathSignLook(look);var m=this.pathMarks&&this.pathMarks.userData.pathMaterial;
+    if(m){var l=this.pathLookShown();m.color.setRGB(l.rgb[0],l.rgb[1],l.rgb[2],THREE.SRGBColorSpace);m.opacity=l.opacity;m.visible=l.opacity>0;this.draw();}
+  };
+  Viewer.prototype.pathLookShown=function(){var l=this.pathLook||Viewer.pathSignLook(null);return {colour:l.colour,opacity:l.opacity,rgb:Viewer.pathSignColour(l.colour)};};
   /* THE LEG AFTER A RICOCHET, DRAWN: ONE OWNER for every path that shows a shot - the recorded hit (drawTracers) and the
      analysed line (refreshPin: a pinned point, the vehicle mode's own shot, the shots of the aim emulation).
      User, 09.10: "when a ricochet is drawn, the second arrow, the dashed one that shows the bounce, is drawn only if the

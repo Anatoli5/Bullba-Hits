@@ -10,6 +10,10 @@
   // The coincidence tolerance of the peel and the bounced leg: ArmorBallistics.TIE, the CPU's own (one owner, review
   // 26.09 R3), written into both shaders as a GLSL float literal.
   var TIE_EPS='#define TIE_EPS '+root.ArmorBallistics.TIE.toExponential();
+  // The neutral grey a screen (spaced armour, tracks, wheels) is drawn with over the armour, sRGB 0..1 - its one owner: the
+  // composition shader below takes it as a GLSL literal, and Hits' signs of map objects on the hit line offer it as their
+  // grey (viewer.js Viewer.pathSignColour, 28.11.2026).
+  var SCREEN_GREY=[.45,.50,.55],SCREEN_TINT=SCREEN_GREY.map(function(c){return c.toFixed(2);}).join(',');
   /* Soft lighting (optional, off by default). It is a display feature and nothing else: a second, smoothed
      VISUAL normal per vertex record, used by one extra pass and by no part of the ballistics. The physical
      normal below stays exactly what it is - one flat vector per triangle, the plane of the face - because the
@@ -313,9 +317,9 @@ void main(){
  // neighbouring pixels carry different ids. Float target, no blending, so the integer survives intact.
  float idCode=4.0*frontCode;
  // Screens overlay as neutral grey: a probability-looking tint on top of the armour result misled readers.
- vec3 tint=vec3(.45,.50,.55);
+ vec3 tint=vec3(${SCREEN_TINT});
  // Screen with nothing behind it: nothing to penetrate, so a neutral translucent grey instead of a probability-looking tint.
- if(result<-1.5){outputColor=screen?vec4(.45,.50,.55,1.0-pow(1.0-uOpacity*.6,float(max(1,screens)))):vec4(.21,.27,.33,1.0);outputColor.a+=idCode;return;}
+ if(result<-1.5){outputColor=screen?vec4(${SCREEN_TINT},1.0-pow(1.0-uOpacity*.6,float(max(1,screens)))):vec4(.21,.27,.33,1.0);outputColor.a+=idCode;return;}
  vec3 color=result<0.0?vec3(.34,.42,.49):palette(result);
  // Any ricochet history - a plain ricochet, a second ricochet, a fly-past after the bounce - takes the ricochet colour.
  if(bounced)color=ricochetColor();${bounceMain}${lightApply}
@@ -934,5 +938,6 @@ void main(){
     // Soft lighting goes with the instance. The light mesh shares the peel geometry, already disposed above.
     if(this.lightTarget)this.lightTarget.dispose();if(this.lightMaterial)this.lightMaterial.dispose();if(this.neutral)this.neutral.dispose();
     this.lightTarget=null;this.lightMesh=null;this.lightScene=null;this.baseVisual=null;this.composedMaterial=null;this.composedLight=null;};
+  Surface.SCREEN_GREY=SCREEN_GREY;
   root.BullbaScreenArmor=Surface;
 }(window));

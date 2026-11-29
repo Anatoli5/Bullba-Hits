@@ -183,9 +183,10 @@
   // sliders in percent (playback.js shotTargetLook: lineBrightness, lineOpacity, trackOpacity): the grid lines of the outer
   // layers (running gear, screens, the gun's zero-damage parts: viewer.js setOuterOutline) and the fill of the running gear
   // and screens (setTrackOpacity, Hits' Screen opacity). No own look (null): the lines follow Hits' Grid, the fill Hits'
-  // stored Screen opacity (L), as before 28.11.
+  // stored Screen opacity (L), as before 28.11. The figures here only stand in for a missing one: the defaults are the
+  // sliders' own (playback.html; 30 % and 30 % since 28.11 after 1.38).
   function ownLook(v, own, L) {
-    if (own) v.setOuterOutline(num(own.lineBrightness, 40) / 100, num(own.lineOpacity, 50) / 100); else v.setOuterOutline(null);
+    if (own) v.setOuterOutline(num(own.lineBrightness, 30) / 100, num(own.lineOpacity, 30) / 100); else v.setOuterOutline(null);
     v.setTrackOpacity(num(own ? own.trackOpacity : L && L['track-opacity'], 20) / 100);
   }
   function wallNow() { return root.performance && root.performance.now ? root.performance.now() : Date.now(); }

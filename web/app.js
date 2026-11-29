@@ -8558,7 +8558,7 @@
     // is redone once the turn stops (user, 24.09: the Distance wheel stalled on the shell pipeline per notch).
     // The shot range (camera -> hit point) also moves while the camera orbits the vehicle or pans (24.09): any camera still on
     // its way (viewer.cameraGliding) is a glide here.
-    if(changed&&(controlTurning||viewer.cameraGliding())){window.clearTimeout(shellTimer);shellTimer=window.setTimeout(function(){shellTimer=0;updateShell();},150);}
+    if(changed&&(controlTurning()||viewer.cameraGliding())){window.clearTimeout(shellTimer);shellTimer=window.setTimeout(function(){shellTimer=0;updateShell();},150);}
     else if(changed){if(shellTimer){window.clearTimeout(shellTimer);shellTimer=0;}updateShell();}
     else if(totalEngine!==viewer.engine)shotStats();// The circle stands across the line from the camera to the aimed point, so a camera that moved needs it
     // redrawn; only the geometry is rebuilt here, the integral still waits for the cursor to rest.
@@ -8584,6 +8584,20 @@
   // Mouse smoothing (27.11): the drag's pointer mode, kept by the frame loop (web/frame.js) and read by the next drag.
   $('mouse-smoothing').onchange=function(){if(window.BullbaFrame)BullbaFrame.smoothing=this.value;};
   $('track-opacity').oninput=function(){if(viewer)viewer.setTrackOpacity(Number(this.value)/100);$('track-opacity-value').textContent=this.value+' %';};
+  // Settings > Panel opacity (28.11 after 1.38, the replay viewer's twin): --panel-a, the name and rule both pages share
+  // (web/rows.css --panel-s; style.css --panel, the Settings menu's background); 100 % = the solid menu as before
+  function panelOpacity(el){var a=Math.max(0.2,Math.min(1,Number(el.value)/100||1));document.documentElement.style.setProperty('--panel-a',String(a));
+    $('panel-opacity-value').textContent=Math.round(a*100)+' %';return a;}
+  // end panelOpacity
+  $('panel-opacity').oninput=function(){panelOpacity(this);};
+  // The look of the map objects' signs on the hit line (28.11 after 1.38): the colour - kept by the hidden #path-sign-colour,
+  // chosen by its swatches - and the opacity slider; both handed to the viewer together (viewer.js setPathLook).
+  (function(){var pick=$('path-sign-colour'),slider=$('path-sign-opacity'),out=$('path-sign-opacity-value'),swatches=[].slice.call(document.querySelectorAll('#path-sign-swatches [data-colour]'));
+    swatches.forEach(function(b){var c=ArmorViewer.pathSignColour(b.dataset.colour);b.style.background='rgb('+c.map(function(v){return Math.round(v*255);}).join(',')+')';
+      b.onclick=function(){if(pick.value===b.dataset.colour)return;pick.value=b.dataset.colour;pick.dispatchEvent(new Event('change'));};});   // its handler, and the Settings' one save
+    function apply(){out.textContent=slider.value+' %';swatches.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.colour===pick.value));});
+      if(viewer)viewer.setPathLook({colour:pick.value,opacity:Number(slider.value)/100});}
+    pick.onchange=apply;slider.oninput=apply;})();
   BullbaSettings.impact.bind($('impact-color'),function(v){
     if(viewer){viewer.setImpactOpacity(v.opacity/100);viewer.setImpactColor(v.color);}});
   $('camera-zoom-field').onchange=function(){if(viewer)viewer.setZoom(Number(this.value));};
@@ -10162,110 +10176,38 @@
   $('window-larger').onclick=function(){stepWindow(-1);};
   function restoreSettings(){settingStore.restore();}
   // True while the wheel is turning a slider or a number box (from its first notch until the turn's one 'change'); the camera
-  // callback reads it to put the shell off until the turn stops.
-  var controlTurning=false;
+  // callback reads it to put the shell off until the turn stops. The sliders' and boxes' turn: the pages' shared handler
+  // (web/slider-wheel.js, `turning`); the camera's boxes turned here: boxTurning.
+  var sliderWheel=null,boxTurning=false;
+  function controlTurning(){return boxTurning||!!(sliderWheel&&sliderWheel.turning());}
   // THE WHEEL OVER THE CAMERA'S CONTROLS (user, 26.09) - the tuning in one place. SLIDER_WHEEL: the share of the scene
   // wheel's step a notch over the slider is worth (the scene's: x1.22 of the distance a notch). Distance 0.5 - finer than
   // the scene, it complements it; Zoom 1 - the scene's Ctrl + wheel step, the only zoom wheel in the game's browser (it
-  // passes no Ctrl/Shift/Alt). CAMERA_BOX: the boxes' notch in the unit they show. WHEEL_UNITS: slider steps per notch.
+  // passes no Ctrl/Shift/Alt). CAMERA_BOX: the boxes' notch in the unit they show. Every other slider and box: one notch,
+  // one step of its own (web/slider-wheel.js, the handler both pages share; 28.11 the Height slider's 5 steps a notch went).
   var SLIDER_WHEEL={'camera-distance':.5,'camera-zoom':1};
   var CAMERA_BOX={'camera-distance-field':{unit:1,digits:0,value:function(){return viewer.shotRange();},set:function(v){viewer.setShotRange(v);}},
     'camera-zoom-field':{unit:.1,digits:1,value:function(){return viewer.camera.zoom;},set:function(v){viewer.setZoom(v);}}};
-  var WHEEL_UNITS={'pivot-height':5};
-  // A slider under the cursor takes the wheel and the arrows (user, 22.09): no click to focus it first, and
-  // the step is the slider's own, so 1 % stays 1 % whatever the mouse is set to. Capture phase and
-  // stopPropagation, or the same wheel would zoom the scene and the arrows would walk the camera.
-  (function(){
-    var hovered=null,rolled=0;
-    // A slider or a number box (user, 24.09: the box beside a slider takes the wheel the same way).
-    // An empty box (Pen., Cal., α waiting for a manual figure) keeps the page's wheel: a turn over it must not
-    // type a figure the user never asked for.
-    function under(target){for(var n=target;n;n=n.parentNode)if(n.type==='range'||n.type==='number')return n.disabled||n.readOnly||(n.type==='number'&&n.value==='')?null:n;return null;}
-    // `mult` is how many of the slider's own steps this one event is worth (the wheel's notches below); it is
-    // clamped here to a tenth of the slider's range, so one event never crosses the scale. The value stays on the slider's own grid - Zoom's step is smaller than a whole
-    // unit, and adding it up would drift off the grid.
-    function step(el,dir,mult){
-      var s=Math.abs(Number(el.step))||1,min=el.min===''?0:Number(el.min),max=el.max===''?100:Number(el.max);
-      var cap=Math.max(1,Math.floor((max-min)/10/s)),n=Math.max(1,Math.min(mult>0?mult:1,cap));
-      var was=Number(el.value),now=was+dir*s*n;
-      now=min+Math.round((Math.min(max,Math.max(min,now))-min)/s)*s;
-      now=Math.min(max,Math.max(min,Number(now.toFixed(6))));   // 7 × 0.1 is 0.7000000000000001 without this
-      if(!isFinite(now)||now===was)return;
-      el.value=String(now);
-      if(coalesce){pendInput(el);return;}
-      // The control's own handler draws the change; the shared 'input'/'change' listeners save it.
-      el.dispatchEvent(new Event('input',{bubbles:true}));
-      el.dispatchEvent(new Event('change',{bubbles:true}));
-    }
-    // The wheel moves the value at once but lets the control redraw once per frame (its 'input'), and says
-    // 'change' once the turn is over: notches that arrive faster than the page draws were each running the
-    // control's whole handler (Distance: the shell pipeline) and queued up - the stall and the slip the user
-    // felt (24.09). A key press keeps its immediate pair of events.
-    var coalesce=false,pendEl=null,doneEl=null,doneTimer=null,pendTask=window.BullbaFrame.task('input','flushInput',flushInput);
-    function pendInput(el){
-      if(pendEl&&pendEl!==el)flushInput();
-      pendEl=el;pendTask.want();
-      if(doneEl&&doneEl!==el)flushChange();
-      controlTurning=true;
-      doneEl=el;if(doneTimer!==null)window.clearTimeout(doneTimer);doneTimer=window.setTimeout(flushChange,250);
-    }
-    function flushInput(){pendTask.cancel();var el=pendEl;pendEl=null;if(el)el.dispatchEvent(new Event('input',{bubbles:true}));}
-    function flushChange(){if(doneTimer!==null){window.clearTimeout(doneTimer);doneTimer=null;}flushInput();controlTurning=false;var el=doneEl;doneEl=null;if(el)el.dispatchEvent(new Event('change',{bubbles:true}));}
-    // ONE NOTCH = ONE STEP of the control under the pointer (user, 24.09): the coarse move is the drag, the wheel is
-    // for catching the fine value - Distance 1 m in its box, one position of the slider, Zoom 0.1 in its box, and so
-    // on - so a number box turns itself by its own step instead of its slider. A fast turn still moves several steps
-    // (notches). The share-of-scale rule (NOTCH_SHARE, 24.09 morning) is gone with it.
-    // A few sliders are finer than their figure (26.09): the Height slider moves in centimetres, its box in 5 cm - a notch
-    // is the box's step. Every other slider's own step already is its figure's unit (1 %, 5 %, 1 px, 1°).
-    function wheelStep(el,dir,notches){
-      var box=CAMERA_BOX[el.id];
-      if(box){boxStep(box,el,dir,Math.max(1,notches||1));return;}
-      coalesce=true;try{step(el,dir,Math.max(1,notches||1)*(WHEEL_UNITS[el.id]||1));}finally{coalesce=false;}
-    }
-    // THE CAMERA'S NUMBER BOXES (26.09): a notch is one unit of the figure they show - Distance 1 m, Zoom 0.1 - to the next
-    // value on that grid (a figure between two goes to the next one first), set at once through the viewer's own setter
-    // (the one a typed figure goes through). The turn is a turn (controlTurning): the shell is redone once it stops.
-    var turnTimer=null;
-    function boxStep(box,el,dir,notches){
-      if(!viewer||!viewer.loadedData)return;
-      var min=Number(el.min),max=Number(el.max),u=box.unit,g=box.value()/u,now=(dir>0?Math.floor(g+1e-6):Math.ceil(g-1e-6))*u+dir*u*notches;
-      now=Number(Math.min(max,Math.max(min,now)).toFixed(box.digits));
-      controlTurning=true;window.clearTimeout(turnTimer);turnTimer=window.setTimeout(function(){turnTimer=null;if(!doneEl)controlTurning=false;},250);
-      el.value=String(now);box.set(now);
-    }
-    document.addEventListener('pointerover',function(e){hovered=under(e&&e.target);rolled=0;},true);
-    document.addEventListener('pointerout',function(e){if(hovered&&hovered===under(e&&e.target)){hovered=null;rolled=0;}},true);
-    document.addEventListener('wheel',function(e){
-      var el=under(e&&e.target)||(hovered&&hovered.isConnected!==false?hovered:null);
-      if(!el)return;
-      var d=e.deltaY||e.deltaX||0;
-      if(!d)return;
-      e.preventDefault();e.stopPropagation();
-      // The Distance and Zoom sliders turn the camera the scene's way (viewer.wheel: the same eased glide, the shell redone
-      // at its end), each with its own gain (SLIDER_WHEEL); the slider only shows where the camera is (onCamera).
-      var gain=SLIDER_WHEEL[el.id];
-      if(gain){rolled=0;if(viewer&&viewer.wheel)viewer.wheel(e,el.id==='camera-zoom',gain);return;}
-      // A mouse sends about 100 a notch (a fast spin folds several into one event); a trackpad sends small deltas
-      // that add up to a notch first.
-      if(e.deltaMode!==0){rolled=0;return wheelStep(el,d<0?1:-1,1);}
-      if(Math.abs(d)>=40){rolled=0;return wheelStep(el,d<0?1:-1,Math.round(Math.abs(d)/100)||1);}
-      rolled+=d;
-      if(Math.abs(rolled)<100)return;
-      wheelStep(el,rolled<0?1:-1,1);rolled=0;
-    },{capture:true,passive:false});
-    document.addEventListener('keydown',function(e){
-      var el=hovered;
-      if(!el||el.isConnected===false||document.activeElement===el)return;   // focused: the browser steps it itself
-      if(e.ctrlKey||e.metaKey||e.altKey)return;
-      var t=e.target;
-      if(t&&t!==el&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable))return;
-      var dir=e.key==='ArrowUp'||e.key==='ArrowRight'||e.key==='+'||e.key==='='?1:
-        e.key==='ArrowDown'||e.key==='ArrowLeft'||e.key==='-'||e.key==='_'?-1:0;
-      if(!dir)return;
-      e.preventDefault();e.stopPropagation();
-      step(el,dir);
-    },true);
-  }());
+  // THE CAMERA'S NUMBER BOXES (26.09): a notch is one unit of the figure they show - Distance 1 m, Zoom 0.1 - to the next
+  // value on that grid (a figure between two goes to the next one first), set at once through the viewer's own setter
+  // (the one a typed figure goes through). The turn is a turn (controlTurning): the shell is redone once it stops.
+  var turnTimer=null;
+  function boxStep(box,el,dir){
+    if(!viewer||!viewer.loadedData)return;
+    var min=Number(el.min),max=Number(el.max),u=box.unit,g=box.value()/u,now=(dir>0?Math.floor(g+1e-6):Math.ceil(g-1e-6))*u+dir*u;
+    now=Number(Math.min(max,Math.max(min,now)).toFixed(box.digits));
+    boxTurning=true;window.clearTimeout(turnTimer);turnTimer=window.setTimeout(function(){turnTimer=null;boxTurning=false;},250);
+    el.value=String(now);box.set(now);
+  }
+  // The Distance and Zoom sliders turn the camera the scene's way (viewer.wheel: the same eased glide, the shell redone at
+  // its end), each with its own gain (SLIDER_WHEEL); the slider only shows where the camera is (onCamera).
+  sliderWheel=window.BullbaSliderWheel.install(document,window,{frame:window.BullbaFrame,own:function(el,e,dir){
+    var gain=SLIDER_WHEEL[el.id];
+    if(gain){if(viewer&&viewer.wheel)viewer.wheel(e,el.id==='camera-zoom',gain);return true;}
+    var box=CAMERA_BOX[el.id];
+    if(box){boxStep(box,el,dir);return true;}
+    return false;
+  }});
   $('reset-settings').onclick=function(){settingStore.reset();BullbaSettings.impact.reset();};
   // The Target group is built before the settings are restored: restoring the Display setting already runs
   // updateShell(), which asks the group whether it belongs on screen.

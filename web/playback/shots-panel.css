@@ -5,8 +5,13 @@
 /* 28.11 (the user: rows more than half empty): as wide as the content needs, at most 300 px (longer names ellipsize as
    before); shots-panel.js fitWidth takes it once per vehicle shown and holds it. The list keeps its scrollbar's room
    always, so the width taken does not depend on whether it scrolls. */
-.shots-panel{position:fixed;z-index:5;width:max-content;max-width:300px;display:flex;flex-direction:column;background:transparent;border:1px solid #293544;border-radius:6px;
-  color:#e5edf5;font-size:12px;line-height:16px;box-shadow:0 4px 18px rgba(0,0,0,.45);box-sizing:border-box}
+/* 28.11 after 1.38 (the user: "the tiles got narrower but the panel stayed big - the backing of the menu and a shading
+   stick out beyond the tiles"; docs/DEFECTS.md): what is painted is exactly as wide as the rows. The box paints nothing
+   (its frame and shadow ran round the list's side padding, its scrollbar room and its full team-list height); the head
+   and the filter row wear the frame, and stand clear of the list's scrollbar room as the rows do (--sp-gutter, measured
+   by shots-panel.js gutterOf); the list has no side padding. Test: tests/test_shots_panel_width.cjs */
+.shots-panel{position:fixed;z-index:5;width:max-content;max-width:300px;display:flex;flex-direction:column;background:transparent;
+  color:#e5edf5;font-size:12px;line-height:16px;box-sizing:border-box}
 .shots-panel[hidden]{display:none}
 .shots-panel *{box-sizing:border-box}
 /* One type scale with the team rows (20.11, the user on 1.14: the rows still read larger than the team rows): ONE TEXT LINE
@@ -28,19 +33,19 @@
 .shots-panel .hit-time{font-size:11px;line-height:16px}
 /* 28.11 (one layer over the scene, playback.html --panel-s): the box has no background - its head (title, close, filters)
    wears the panels' --panel, its rows the tiles' --tile, the list area behind the rows nothing, as the team lists */
-.sp-head{display:flex;align-items:center;gap:6px;padding:5px 6px 5px 9px;border-bottom:1px solid #293544;background:var(--panel);border-radius:5px 5px 0 0}
+.sp-head{display:flex;align-items:center;gap:6px;padding:5px 6px 5px 9px;margin-right:var(--sp-gutter,0px);border:1px solid #293544;background:var(--panel);border-radius:6px 6px 0 0}
 .sp-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.5px;color:var(--muted)}
 .sp-close{flex:0 0 auto;min-height:0;padding:1px 6px;background:transparent;border:1px solid #35475a;border-radius:4px;color:var(--muted)}
 /* U1 (20.11): Bullba Hits' direction filter (style.css .filters, both its rules: a row of framed buttons, the pressed one
    filled) at the panel's type scale, and the rows' count beside it */
-.sp-tools{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 9px;background:var(--panel)}
+.sp-tools{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 9px;margin-right:var(--sp-gutter,0px);border:1px solid #293544;border-top:0;background:var(--panel);border-radius:0 0 6px 6px}
 .shots-panel .filters{display:flex;border:0;gap:4px;overflow:visible;flex:0 0 auto}
 .shots-panel .filters button{flex:1;min-width:30px;min-height:0;padding:1px 8px;background:transparent;border:1px solid #35475a;border-radius:4px;
   white-space:nowrap;font:inherit;font-size:12px;line-height:16px;color:inherit;cursor:pointer}
 .shots-panel .filters button:hover{background:#263749}
 .shots-panel .filters button[aria-pressed=true]{background:#354251;color:#fff;border-color:#8094a7}
 .sp-count{flex:1;min-width:0;text-align:right;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sp-list{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:6px 6px 0}
+.sp-list{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:6px 0 0}
 /* the rows: Hits' tile colour at the one strength (Hits' own page keeps rows.css .hit opaque); pressed and hover as before */
 .shots-panel .hit:not([aria-pressed=true]){background-color:var(--tile)}
 /* the outcome and time a small gap away from the vehicle's name (the row's gap 4 px + 6 px), no empty middle (fitWidth) */

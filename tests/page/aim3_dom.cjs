@@ -325,6 +325,7 @@ StubViewer.prototype.savedAimShown = function () { return (!!this.savedAim || !!
 StubViewer.prototype.shotProbability = function (shell) { return shell ? {chance: 42, reason: 'penetration', layers: [], nominal: 100, effective: 120, angle: 20} : null; };
 // 28.11 (BACKLOG 132): the map objects' signs on the hit line (viewer.js setPathObjects) - nothing to draw here
 StubViewer.prototype.setPathObjects = function () {};
+StubViewer.prototype.setPathLook = function () {};   // and their look from the Settings (28.11 after 1.38)
 // The page logs a verdict line per resolved point of the hit on screen. The stub has no engine, so it has
 // nothing to say - but it must say it with a list: since 22.09 a hit whose shell the record does not name
 // still gets an assumed one, so this path is reached for hits that used to have no shell at all.
@@ -450,6 +451,8 @@ global.BullbaTtx = window.BullbaTtx;
 // The pages' remembered settings (18.11.2026: moved out of app.js into web/settings-store.js, shared with the 3D replay
 // player), loaded before app.js as the page loads it.
 try { require(path + 'settings-store.js'); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
+// The wheel and the arrows over a slider: web/slider-wheel.js since 28.11.2026 (out of app.js, shared with the replay player).
+require(path + 'slider-wheel.js');
 global.BullbaSettings = window.BullbaSettings;
 // The vehicle tile and the hit row (19.11.2026, BACKLOG 109: moved out of app.js into web/hit-rows.js, shared with the 3D
 // replay viewer's shots panel), loaded before app.js as the page loads it.
@@ -676,7 +679,7 @@ impact.value = '90';
 impact.oninput.call(impact);
 
 // The wheel and the arrows on the slider under the cursor (user, 22.09): no click to focus it first, one
-// notch is one step of the slider's own, a trackpad's small deltas add up to one, and the scene must not
+// notch is one step of the slider's own (28.11: a notch is one event whatever its delta), and the scene must not
 // zoom or turn under the hand - so the page takes the event in the capture phase and stops it.
 function wheelAt(target, deltaY, mode) {
   const e = {target: target, deltaY: deltaY, deltaX: 0, deltaMode: mode || 0,
@@ -701,10 +704,9 @@ ok('a wheel notch over a slider moves it by one step of its own and is kept from
    '(' + impact.value + ')');
 wheelAt(impact, 100);
 ok('and the other way back', impact.value === '90', '(' + impact.value + ')');
-[-25, -25, -25].forEach(function (d) { wheelAt(impact, d); });
-ok('a trackpad glide under a notch does not move it yet', impact.value === '90', '(' + impact.value + ')');
-wheelAt(impact, -25);
-ok('and moves it one notch once the glide adds up to a notch', impact.value === '91', '(' + impact.value + ')');
+// 28.11: the game's browser forwards the wheel as an integer of its own, so a small delta is a notch like any other.
+wheelAt(impact, -20);
+ok('a notch of a small delta is one step too', impact.value === '91', '(' + impact.value + ')');
 const elsewhere = wheelAt(new Element('div'), -100);
 ok('a wheel away from any slider is left alone', !elsewhere.prevented && !elsewhere.stopped && impact.value === '91');
 // 24.09 (user: the wheel stalls and slips; the number box should take it too): a number box steps like a
@@ -764,7 +766,7 @@ ok('a pause changes nothing about the next notch', spin.value === '7', '(' + spi
 wheelAt(spin, 100);
 ok('the other direction is one notch back', spin.value === '6', '(' + spin.value + ')');
 wheelAt(spin, -300);
-ok('a fast spin folded into one event counts its notches', spin.value === '9', '(' + spin.value + ')');
+ok('a big delta in one event is still one notch, one step (28.11)', spin.value === '7', '(' + spin.value + ')');
 const tiny = new Element('input');
 tiny.type = 'range'; tiny.min = '0'; tiny.max = '20'; tiny.step = '1'; tiny.value = '0';
 for (let i = 0; i < 8; i++) wheelAt(tiny, -100);

@@ -1807,7 +1807,7 @@
       el.children[0].textContent = when; el.children[1].textContent = kind; el.children[2].textContent = name;
       el.title = name + '\n' + (ev[1] ? (ev[0] <= 0.01 ? 'Already broken when the replay starts (ruins by design, or broken before the recording).'
         : 'Found broken when this area came into the recorder\'s view; when it broke is not known.') : 'Broken at ' + fmt(ev[0] - tBattle) + ' battle time.') +
-        '\n- click: go to 2 s before it and look at it';
+        '\n• click: go to 2 s before it and look at it';
       el.onclick = function () {
         t = Math.max(0, ev[0] - 2);
         var p = destrAt(ev); if (!p) return;
@@ -2869,7 +2869,7 @@
   // the eye can follow a tracer passing low over a bump; the orbit's lowest pitch (rad, below the centre)
   var EYE_FLOOR = 0.3, PITCH_MIN = -1.2;
   // BACKLOG 133 (23.11, the user: his own camera looked less smooth than the scripted shot camera, its sensitivity fine):
-  // `cam` is the camera drawn; the user's input (drag, wheel, WASD/arrows, R/F) moves camGoal by exactly the amounts it
+  // `cam` is the camera drawn; the user's input (drag, wheel, WASD, R/F) moves camGoal by exactly the amounts it
   // moved `cam` before, and once a rendered frame `cam` eases toward camGoal (easeCam: k = 1 - exp(-dt / tau), the same
   // path at any frame rate). Every programmatic placement (start view, follow, shot view, a list's jump, the carried
   // state, the bench and test API) sets both at once through camSnap: a jump stays a jump. Settings' "smooth camera"
@@ -3031,18 +3031,24 @@
     camGoal.tx += right * cy - fwd * sy; camGoal.tz += right * sy + fwd * cy;
     if (heightAt) cam.tyGoal = heightAt(camGoal.tx, camGoal.tz) + cam.tyOff;
   }
-  // round 14: the arrows by e.key as well as e.code - the game's browser may hand an arrow with the code of its numpad
-  // twin (Numpad8 ...) and the key ArrowUp (unverified, outputs/game-browser-input-2026-11-19.md section 5); keyup clears
-  // the same two names, so no key sticks
-  function keyNames(e) { var n = [e.code]; if (/^Arrow(Up|Down|Left|Right)$/.test(e.key) && e.key !== e.code) n.push(e.key); return n; }
-  window.addEventListener('keydown', function (e) { keyNames(e).forEach(function (k) { keys[k] = true; }); if (e.code === 'Space') { togglePlay(); e.preventDefault(); } if (keyNames(e).some(function (k) { return k.indexOf('Arrow') === 0; }) && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target && e.target.tagName) || '')) e.preventDefault(); });
-  var NUMPAD_ARROW = { Numpad8: 'ArrowUp', Numpad2: 'ArrowDown', Numpad4: 'ArrowLeft', Numpad6: 'ArrowRight' };
-  window.addEventListener('keyup', function (e) { keyNames(e).forEach(function (k) { keys[k] = false; }); if (NUMPAD_ARROW[e.code]) keys[NUMPAD_ARROW[e.code]] = false; });
+  // The camera's keys (28.11, the user: the arrows are the focused control's - a slider steps one step a press, the browser's
+  // own behaviour - so they no longer move the camera; round 14's numpad twins of the arrows went with them): W/A/S/D move,
+  // R/F up and down, by e.code; Space plays. Nothing here prevents an arrow's default.
+  var CAMERA_KEYS = { KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, KeyR: 1, KeyF: 1 };
+  window.addEventListener('keydown', function (e) { if (CAMERA_KEYS[e.code]) keys[e.code] = true; if (e.code === 'Space') { togglePlay(); e.preventDefault(); } });
+  window.addEventListener('keyup', function (e) { if (CAMERA_KEYS[e.code]) keys[e.code] = false; });
   window.addEventListener('blur', function () { keys = {}; });
+  // end camera keys
+  // The wheel and the arrows over a slider: one step a notch or a press, the handler Bullba Hits has (web/slider-wheel.js).
+  // 28.11 after 1.38 (the user, for a fine moment): the time bar too - a notch is its step, 0.1 s of battle time, through its
+  // 'input' as a drag; the bar shows the clock t only now and then (the frame loop), so each step starts from t (wheelLive).
+  // The speed buttons (data-wheel="choice"): a notch clicks the next faster (wheel up) or slower one.
+  function wheelLive(el) { return el && el.id === 'slider' ? t : null; }
+  if (window.BullbaSliderWheel) BullbaSliderWheel.install(document, window, { frame: window.BullbaFrame, live: wheelLive });
   function keyMove(dt) {
     var s = panSpeed(camGoal.dist) * dt, any = false;
-    if (keys.KeyW || keys.ArrowUp) { move(0, s); any = true; } if (keys.KeyS || keys.ArrowDown) { move(0, -s); any = true; }
-    if (keys.KeyA || keys.ArrowLeft) { move(-s, 0); any = true; } if (keys.KeyD || keys.ArrowRight) { move(s, 0); any = true; }
+    if (keys.KeyW) { move(0, s); any = true; } if (keys.KeyS) { move(0, -s); any = true; }
+    if (keys.KeyA) { move(-s, 0); any = true; } if (keys.KeyD) { move(s, 0); any = true; }
     if (keys.KeyR || keys.KeyF) {
       camGoal.ty += (keys.KeyR ? 1 : -1) * s * 0.5; cam.tyGoal = null;
       if (heightAt && !follow) cam.tyOff = camGoal.ty - heightAt(camGoal.tx, camGoal.tz);
@@ -3176,7 +3182,7 @@
   var GEAR_LOOK = { 'rng-sv-gear-bright': 'lineBrightness', 'rng-sv-gear-alpha': 'lineOpacity', 'rng-sv-gear-fill': 'trackOpacity' };
   function shotTargetLook() { var out = {}; Object.keys(GEAR_LOOK).forEach(function (id) { out[GEAR_LOOK[id]] = $(id).value; }); return out; }
   Object.keys(GEAR_LOOK).forEach(function (id) {
-    $(id).oninput = function () { $(id.slice(4) + '-v').textContent = this.value + '%'; if (shotView) shotView.relook(); };
+    $(id).oninput = function () { $(id.slice(4) + '-v').textContent = this.value + ' %'; if (shotView) shotView.relook(); };
   });
   // The running gear opacity's default is the one the shot view drew until 28.11: Bullba Hits' stored Screen opacity where
   // this page can read Hits' store (shot-view.js hitsLook), else the HTML's 20 (Hits' own default). It is written as the
@@ -3213,8 +3219,23 @@
   $('rng-panel-a').oninput = function () {
     var a = Math.max(0.2, Math.min(1, +this.value || 1));
     document.documentElement.style.setProperty('--panel-a', String(a));
-    $('panel-a-v').textContent = Math.round(a * 100) + '%';
+    $('panel-a-v').textContent = Math.round(a * 100) + ' %';
   };
+  // 28.11 after 1.38 (the user: the best of the two viewers, a switch where it is taste): Settings > style - Bullba Hits'
+  // colours of the controls (the root's class ui-hits, playback.html's rules under it) or this page's own; the hidden
+  // #ui-style holds the choice (remembered with the other settings), its two buttons set it
+  function uiStyle(root, buttons, v) {
+    v = v === 'replays' ? 'replays' : 'hits';
+    root.classList.toggle('ui-hits', v === 'hits');
+    buttons.forEach(function (b) { var on = b.getAttribute('data-ui-style') === v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    return v;
+  }
+  // end uiStyle
+  var styleButtons = [].slice.call(document.querySelectorAll('[data-ui-style]'));
+  $('ui-style').onchange = function () { uiStyle(document.documentElement, styleButtons, this.value); };
+  styleButtons.forEach(function (b) {
+    b.onclick = function () { var v = $('ui-style'); v.value = b.getAttribute('data-ui-style'); v.dispatchEvent(new Event('change')); };
+  });
   $('sel-objects').onchange = function () { setObjectsMode(this.value); };
   $('sw-flash').onchange = function () { flashOn = this.checked; };
   $('settings-btn').onclick = function () { var s = $('settings'); s.hidden = !s.hidden; this.classList.toggle('on', !s.hidden); };
@@ -3419,7 +3440,7 @@
   // places: a shell whose path passes farther than OBJ_NEAR m from an object's box is no candidate for it (pathNear). The
   // shot view draws them see-through and tinted on the path (pathGhosts: the object's own visual model, intact, the way
   // Hits shows a spaced screen the shell passes - see-through so the line shows inside), with a dot where the path enters.
-  // Their colour and opacity are Hits' own signs of such objects (viewer.js Viewer.PATH_LOOK, the one owner).
+  // Their colour and opacity: viewer.js Viewer.PATH_LOOK, the one owner (Hits' signs of such objects have their own look since 28.11).
   var PATH_MARK = 0.12, pathGroup = null, pathMat = null, pathMarkMat = null, pathMarkGeo = null;
   // shot i's flight as points in the map's own axes (the game's, under `root`; `world`: the scene's, z mirrored) - the
   // recorded arc to its end (battle.js trajectory), else its start and end
@@ -4582,7 +4603,7 @@
       if (host.canSend()) replayTimer = setTimeout(replayPoll, Object.keys(replayAsked).length ? FALLBACK_MS : REPLAY_EVERY);
     });
   }
-  function replayPaint() { RL.paint(limitEls(), replayView, host.canSend(), '- '); keepPaint(); }
+  function replayPaint() { RL.paint(limitEls(), replayView, host.canSend(), '• '); keepPaint(); }
   // the open battle's star: what it can do, or why it cannot
   function keepPaint() {
     var b = $('keep-replay'), live = host.canSend(), n = RL.limit(replayView), k = BID ? replayKind(BID) : '', tip, kept, active = false;
@@ -4595,7 +4616,7 @@
     }
     b.textContent = kept ? '★' : '☆';
     b.classList.toggle('on', !!kept); b.setAttribute('aria-pressed', String(!!kept));
-    b.setAttribute('aria-disabled', String(!active)); b.title = RL.join(tip, '- ');b.setAttribute('aria-label',kept?'Return replay to replay limit':'Keep replay forever');
+    b.setAttribute('aria-disabled', String(!active)); b.title = RL.join(tip, '• ');b.setAttribute('aria-label',kept?'Return replay to replay limit':'Keep replay forever');
   }
   function toggleKeep(id) {
     id=typeof id==='string'?id:BID;
@@ -4683,8 +4704,8 @@
   function fullLook() {
     var on = fullOn(), b = $('fullscreen');
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
-    b.title = on ? 'Exit full screen\nBack to the window, with the same battle, time and camera.\n- Esc does the same'
-      : 'Full screen\nShows the replay over the whole screen, without the window\'s frame.\n- in the game the view opens again with the same battle, time and camera\n- this button or Esc returns to the window';
+    b.title = on ? 'Exit full screen\nBack to the window, with the same battle, time and camera.\n• Esc does the same'
+      : 'Full screen\nShows the replay over the whole screen, without the window\'s frame.\n• in the game the view opens again with the same battle, time and camera\n• this button or Esc returns to the window';
     $('close-view').hidden = !FULL_VIEW;
   }
   function toggleFull() {

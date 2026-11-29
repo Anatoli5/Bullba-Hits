@@ -93,4 +93,57 @@ checks += 10;
   assert.strictEqual(V.objectMarks(SS.onPath(ap, SC.passedObjects(old, t)).outer, arc, box).length, 0, 'no signs');
   checks += 5;
 }
+// THE SIGNS' LOOK (28.11 after 1.38, user: a plain square, "very light", its colour and opacity his to set): grey at 15 % by
+// default; each of the five colours is the one its named thing is drawn with, read from that thing's owner; the page's two
+// controls carry the same defaults and are kept and read back by the Settings' one store (settings-store.js).
+{
+  const win = {performance: {now: () => 0}, THREE: {}, ArmorBallistics: B}; win.window = win;
+  ['screen-armor.js', 'viewer.js'].forEach((f) => vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'web', f), 'utf8'), win, { filename: f }));
+  const W = win.ArmorViewer, src = fs.readFileSync(path.join(ROOT, 'web', 'viewer.js'), 'utf8');
+  const hex = (h) => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255];
+  const lit = (re) => { const m = re.exec(src); assert.ok(m, 'viewer.js: ' + re); return m[1]; };
+  assert.deepStrictEqual(Array.from(W.PATH_SIGN.colours), ['grey', 'white', 'cyan', 'magenta', 'red']);
+  assert.strictEqual(W.PATH_SIGN.colour, 'grey', 'the default colour: the screens\' grey');
+  assert.strictEqual(W.PATH_SIGN.opacity, .15, 'the default opacity: 15 %');
+  const same = (name, want, what) => assert.deepStrictEqual(Array.from(W.pathSignColour(name)), want, name + ' is ' + what);
+  same('grey', Array.from(win.BullbaScreenArmor.SCREEN_GREY), 'the screens\' grey (screen-armor.js SCREEN_GREY)');
+  assert.ok(/vec3 tint=vec3\(\$\{SCREEN_TINT\}\)/.test(fs.readFileSync(path.join(ROOT, 'web', 'screen-armor.js'), 'utf8')), 'the composition draws the screens with that grey');
+  same('white', JSON.parse(lit(/var SHOT_RING_LOOK=\{color:(\[[^\]]+\])/).replace(/(^|[,[])\./g, '$10.')), 'the Shot ring\'s default colour');
+  same('cyan', hex(Number(lit(/var AIM_LIVE=\{color:(0x[0-9a-f]{6})/))), 'the live aiming circle');
+  same('magenta', hex(Number(lit(/var AIM_RING=(0x[0-9a-f]{6})/))), 'the recorded aiming circles');
+  same('red', B.color({chance: 0}, 'classic', 'chance'), 'armour not penetrated, Red - green palette');
+  same('amber', Array.from(win.BullbaScreenArmor.SCREEN_GREY), 'an unknown choice: the default grey');
+  assert.deepStrictEqual(Object.assign({}, W.pathSignLook(null)), {colour: 'grey', opacity: .15});
+  assert.deepStrictEqual(Object.assign({}, W.pathSignLook({colour: 'red', opacity: 0})), {colour: 'red', opacity: 0}, '0 % is a choice, not "none"');
+  assert.deepStrictEqual(Object.assign({}, W.pathSignLook({colour: 'x', opacity: 7})), {colour: 'grey', opacity: 1});
+  checks += 14;
+  // the page's controls: inside the Settings box (kept by its store), the same choices and defaults
+  const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8'), box = html.slice(html.indexOf('class="settings-content"'), html.indexOf('class="settings-actions"'));
+  const sel = /<select id="path-sign-colour"[^>]*>(.*?)<\/select>/.exec(box), range = /<input type="range" id="path-sign-opacity" min="(\d+)" max="(\d+)" value="(\d+)"/.exec(box);
+  assert.ok(sel && range && !/id="path-sign-colour"[^>]*data-shared-setting/.test(box), 'both controls stand in the Settings box');
+  assert.deepStrictEqual([...sel[1].matchAll(/value="(\w+)"/g)].map((m) => m[1]), Array.from(W.PATH_SIGN.colours), 'one option a colour');
+  assert.strictEqual(/value="(\w+)" selected/.exec(sel[1])[1], W.PATH_SIGN.colour);
+  assert.deepStrictEqual(range.slice(1).map(Number), [0, 100, W.PATH_SIGN.opacity * 100], 'slider 0..100 %, at the default');
+  assert.deepStrictEqual([...box.matchAll(/class="sign-swatch" data-colour="(\w+)"/g)].map((m) => m[1]), Array.from(W.PATH_SIGN.colours), 'one swatch a colour');
+  checks += 5;
+  // the store keeps them and reads them back; a value that no longer fits falls back to the default
+  const mem = {}, swin = {localStorage: {getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; }},
+    addEventListener() {}, setTimeout: () => 1, clearTimeout() {}}; swin.window = swin; swin.document = {addEventListener() {}, hidden: false};
+  vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'web', 'settings-store.js'), 'utf8'), swin);
+  const control = (id, tag, type, value, options) => ({id, tagName: tag, type, value, defaultValue: value, min: type === 'range' ? '0' : '', max: type === 'range' ? '100' : '',
+    options: (options || []).map((v) => ({value: v})), querySelector: () => (options ? {value: value} : null), addEventListener() {}});
+  const pair = () => { const c = control('path-sign-colour', 'SELECT', 'select-one', 'grey', Array.from(W.PATH_SIGN.colours)), o = control('path-sign-opacity', 'INPUT', 'range', '15');
+    const seen = []; c.onchange = o.oninput = () => seen.push(W.pathSignLook({colour: c.value, opacity: Number(o.value) / 100})); return {c, o, seen}; };
+  const a = pair(), sa = swin.BullbaSettings.bind({key: 'k', version: 1, controls: [a.c, a.o]});
+  sa.restore();
+  assert.deepStrictEqual(Object.assign({}, a.seen[a.seen.length - 1]), {colour: 'grey', opacity: .15}, 'nothing stored: the defaults reach the viewer');
+  a.c.value = 'magenta'; a.o.value = '40'; sa.saveNow();
+  const b = pair(); swin.BullbaSettings.bind({key: 'k', version: 1, controls: [b.c, b.o]}).restore();
+  assert.deepStrictEqual([b.c.value, b.o.value], ['magenta', '40'], 'read back');
+  assert.deepStrictEqual(Object.assign({}, b.seen[b.seen.length - 1]), {colour: 'magenta', opacity: .4}, 'and handed on by the controls\' own handlers');
+  mem.k = JSON.stringify({v: 1, values: {'path-sign-colour': 'amber', 'path-sign-opacity': 140}});
+  const d = pair(); swin.BullbaSettings.bind({key: 'k', version: 1, controls: [d.c, d.o]}).restore();
+  assert.deepStrictEqual([d.c.value, d.o.value], ['grey', '15'], 'a stored value that no longer fits: the default');
+  checks += 4;
+}
 process.stdout.write('test_shot_objects_hits: ' + checks + ' checks OK (' + passed.length + ' passed objects, -' + loss + ' mm, "' + chip.text + '", ' + marks.length + ' signs at ' + back.map((x) => x.toFixed(1)).join(', ') + ' m)\n');

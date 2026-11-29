@@ -2,6 +2,22 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.39 (2026-11-28)
+
+- Hits: the signs of map objects on the hit line are now plain, very light squares (no hole, no rim), grey at 15% by default; Settings > Scene > Map objects on the hit line sets their colour (five swatches) and opacity.
+- Replays: the arrow keys no longer move the camera (W/A/S/D and R/F still do); a slider you clicked now steps one step per arrow press.
+- Replays: the mouse wheel over a slider moves it one step per notch, as in Hits; the page does not scroll and the view does not zoom under it.
+- Replays: the wheel over the time bar moves the battle 0.1 s per notch, to find an exact moment; over the playback speed buttons it picks the next faster (wheel up) or slower speed.
+- Replays: Settings > Shot view target - the running gear lines' brightness and opacity now default to 30 % and 30 % (a value you set stays).
+- Replays: the shots panel's header, filter row, frame and shadow are now exactly as wide as its rows; nothing sticks out beside or below them.
+- Hits: Settings > Scene > Panel opacity sets how solid the Settings menu's background is (100 % by default, the look so far), as Replays' panel opacity does.
+- Replays: the value beside each slider has a fixed width and even figures, as in Hits; percentages are written "30 %".
+- Replays: tooltip points start with "•", as in Hits.
+- Replays: Settings > style switches the colours of the controls between Hits' (default: Hits' gold, gold checkboxes, muted labels, Hits' button colours) and Replays' own; the sliders stay gold either way.
+- Replays: sliders are gold, as in Hits.
+- Hits: one wheel notch over a slider is now always exactly one step (a fast spin was counted as several steps, and Orbit centre height moved 5 cm a notch; now 1 cm).
+- Replays: a house whose walls break no longer leaves its roof standing in the air, and every part of a broken house module falls (some sheds kept parts standing); stored maps are built again once.
+
 ## 1.38 (2026-11-28)
 
 - **Replays: map objects on a shot's path.** A fence, post or other map object a shell flew through before hitting a vehicle is now tied to that shot: the shot view draws it see-through and tinted on the shell's path, with a dot where the path enters it, and the Hit line counts it - a "+ 2 map objects 50 mm" chip beside the armour. The loss is 25 mm per object, the value the game client's own file lists; it is not measured, and whether the server applies the same value is not confirmed (the chip's tooltip says so). An object broken while several shells of a burst were in flight over it is not given to any of them - the bar says how many such objects there were.

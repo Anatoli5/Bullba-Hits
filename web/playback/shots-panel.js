@@ -191,6 +191,9 @@
     var frame = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce(function (s, k) { return s + (parseFloat(ls[k]) || 0); }, 0);
     return FULL_TEAM * pitch + frame;
   }
+  // The room a list keeps for its scrollbar (shots-panel.css .sp-list scrollbar-gutter:stable: kept whether it scrolls or
+  // not), in px: 0 for an overlay scrollbar or a list not laid out (tests/test_shots_panel_width.cjs)
+  function gutterOf(list) { var g = (list.offsetWidth || 0) - (list.clientWidth || 0); return g > 0 ? g : 0; }
   // options: {battle, info(id) -> the tile's vehicle {name, level, class, role, nation, type} or null, player(id) -> the
   // nickname or '', side(id) -> 'ally' | 'enemy' (the vehicle's team as the replay's player sees it; a row takes its
   // shooter's) or null, clock(t) -> the row's time text, pick(row, jump) - jump: {t, camera} -; parent (document.body)}
@@ -278,8 +281,11 @@
     // 28.11 (the user: rows more than half empty at 300 px): the panel as wide as its content needs (shots-panel.css: width
     // max-content up to 300 px) - its widest row or its head - taken once per vehicle shown, over ALL its rows and the
     // longest count, then held: a filter press or a hover never changes the width while this list is on screen
+    // 28.11 after 1.38: the head and the filter row stand clear of the list's scrollbar room as the rows do (shots-panel.css
+    // --sp-gutter), written before the width is taken, so the width includes it once
     function fitWidth() {
       box.style.width = ''; render('all');
+      box.style.setProperty('--sp-gutter', gutterOf(list) + 'px');
       var w = box.getBoundingClientRect().width;
       if (w > 0) box.style.width = Math.ceil(w) + 'px';
     }
@@ -313,6 +319,6 @@
     return b;
   }
 
-  var api = { rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
+  var api = { rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, gutterOf: gutterOf, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);
