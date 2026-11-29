@@ -7,8 +7,8 @@
    always, so the width taken does not depend on whether it scrolls. */
 /* 28.11 after 1.38 (the user: "the tiles got narrower but the panel stayed big - the backing of the menu and a shading
    stick out beyond the tiles"; docs/DEFECTS.md): what is painted is exactly as wide as the rows. The box paints nothing
-   (its frame and shadow ran round the list's side padding, its scrollbar room and its full team-list height); the head
-   and the filter row wear the frame, and stand clear of the list's scrollbar room as the rows do (--sp-gutter, measured
+   (its frame and shadow ran round the list's side padding, its scrollbar room and its full team-list height); the filter
+   line wears the frame, and stand clear of the list's scrollbar room as the rows do (--sp-gutter, measured
    by shots-panel.js gutterOf); the list has no side padding. Test: tests/test_shots_panel_width.cjs */
 .shots-panel{position:fixed;z-index:5;width:max-content;max-width:300px;display:flex;flex-direction:column;background:transparent;
   color:#e5edf5;font-size:12px;line-height:16px;box-sizing:border-box}
@@ -31,46 +31,63 @@
 .shots-panel .hit-outcome{gap:0}
 .shots-panel .hit-damage,.shots-panel .hit-result,.shots-panel .outcome-dir{font-size:12px;line-height:16px}
 .shots-panel .hit-time{font-size:11px;line-height:16px}
-/* 28.11 (one layer over the scene, playback.html --panel-s): the box has no background - its head (title, close, filters)
-   wears the panels' --panel, its rows the tiles' --tile, the list area behind the rows nothing, as the team lists */
-.sp-head{display:flex;align-items:center;gap:6px;padding:5px 6px 5px 9px;margin-right:var(--sp-gutter,0px);border:1px solid #293544;background:var(--panel);border-radius:6px 6px 0 0}
-/* 29.11 (the user on 1.41: the panel as wide as its rows): the title takes the head's room but asks for none (width 0: no
-   share of the box's max-content), so a long name with its nickname ellipsizes at the rows' width; its tooltip has both */
-.sp-title{flex:1;width:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:.5px;color:var(--muted)}
-.sp-close{flex:0 0 auto;min-height:0;padding:1px 6px;background:transparent;border:1px solid #35475a;border-radius:4px;color:var(--muted)}
+/* 28.11 (one layer over the scene, playback.html --panel-s): the box has no background - its filter line wears the
+   panels' --panel, its rows the tiles' --tile, the list area behind the rows nothing, as the team lists */
 /* U1 (20.11): Bullba Hits' direction filter (style.css .filters, both its rules: a row of framed buttons, the pressed one
    filled) at the panel's type scale; 29.11 (the user on 1.41) without the rows' count beside it - it made the panel wider
-   than its rows (tests/test_shots_panel_width.cjs) */
-.sp-tools{display:flex;align-items:center;gap:8px;padding:5px 6px 5px 9px;margin-right:var(--sp-gutter,0px);border:1px solid #293544;border-top:0;background:var(--panel);border-radius:0 0 6px 6px}
+   than its rows (tests/test_shots_panel_width.cjs). 29.11 (the user on 1.42): the title line above it is gone (the team tile
+   the list stands beside names the vehicle and the player) - the close cross ends this line, pushed to its right end; the
+   line asks for little more than a row (the buttons' floor 26 px, the cross's padding 4 px), so it does not widen the panel */
+.sp-tools{display:flex;align-items:center;gap:4px;padding:5px 6px;margin-right:var(--sp-gutter,0px);border:1px solid #293544;background:var(--panel);border-radius:6px}
+.sp-close{flex:0 0 auto;margin-left:auto;min-height:0;padding:1px 4px;background:transparent;border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);color:var(--muted);font:inherit;font-size:12px;line-height:16px;cursor:pointer}
+.sp-close:hover{border-color:var(--ctl-frame-hover)}
 .shots-panel .filters{display:flex;border:0;gap:4px;overflow:visible;flex:0 0 auto}
-.shots-panel .filters button{flex:1;min-width:30px;min-height:0;padding:1px 8px;background:transparent;border:1px solid #35475a;border-radius:4px;
+/* 29.11 after 1.42 (the user: one look for every clickable thing - rows.css --ctl-*): the frame lighter on hover, pressed
+   in the one gold (it was grey-blue #354251) */
+.shots-panel .filters button{flex:1;min-width:26px;min-height:0;padding:1px 8px;background:transparent;border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);
   white-space:nowrap;font:inherit;font-size:12px;line-height:16px;color:inherit;cursor:pointer}
-.shots-panel .filters button:hover{background:#263749}
-.shots-panel .filters button[aria-pressed=true]{background:#354251;color:#fff;border-color:#8094a7}
+.shots-panel .filters button:hover{background:transparent;border-color:var(--ctl-frame-hover)}
+.shots-panel .filters button[aria-pressed=true]{background:var(--ctl-press);border-color:var(--gold)}
 .sp-list{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:6px 0 0}
 /* the rows: Hits' tile colour at the one strength (Hits' own page keeps rows.css .hit opaque); pressed and hover as before */
 .shots-panel .hit:not([aria-pressed=true]){background-color:var(--tile)}
-/* the outcome and time a small gap away from the vehicle's name (the row's gap 4 px + 6 px), no empty middle (fitWidth) */
-.shots-panel .hit-outcome{margin-left:6px}
+/* 29.11 after 1.42 (the user): a row holds no vehicle tile (shots-panel.js rowEl, hit-rows.js o.tile false) - the outcome
+   takes the row: the arrow at its left, the figure at its right, the time under the figure */
+.shots-panel .hit[data-tile=none] .hit-outcome{flex:1 1 auto;margin-left:0}
+/* 29.11 (the user on 1.42: in a shot row the flag lies under the vehicle and empty room follows the vehicle up to the
+   arrow). The empty room was the crits icon column (rows.css .hit-crits, 34 px on every row so Hits' flags stand in one
+   line): Replays decodes no crits (shots-panel.js rowEl crits: []), so the column is always empty here - an empty one
+   takes no room in this panel; Hits keeps it. The flag stays under the vehicle (the panel is as wide as its rows), dimmed
+   and greyed so it reads as a quiet backing under the vehicle's name and marks, not mixed with them; Hits' rows and the
+   battle list keep rows.css's flag */
+.shots-panel .hit-crits[data-n="0"]{display:none}
+.shots-panel .vehicle-tile::before{opacity:.14;filter:saturate(.45)}
 .sp-empty{margin:4px 2px 8px;color:var(--muted)}
 .sp-row{display:flex;align-items:stretch;gap:2px}
-.sp-row .hit{font:inherit;color:inherit;border-radius:3px;cursor:pointer;flex:1;min-width:0}
-.sp-row .hit:hover{background:#263749}
-.sp-row .hit[aria-pressed=true]:hover{background:#302d25}
+/* the one look (rows.css --ctl-*): the frame lighter on hover (its side stripe kept: three sides only), pressed gold over
+   the one gold fill (rows.css .hit[aria-pressed=true]), 'linked' - the rows of the chips lit now (shots-panel.js
+   markLinked) - the gold frame with no fill */
+.sp-row .hit{font:inherit;color:inherit;border-top-color:var(--ctl-frame);border-right-color:var(--ctl-frame);border-bottom-color:var(--ctl-frame);border-radius:var(--ctl-radius);cursor:pointer;flex:1;min-width:0}
+.sp-row .hit:hover{border-top-color:var(--ctl-frame-hover);border-right-color:var(--ctl-frame-hover);border-bottom-color:var(--ctl-frame-hover)}
+.sp-row .hit[data-linked]{border-top-color:var(--gold);border-right-color:var(--gold);border-bottom-color:var(--gold)}
+.sp-row .hit[aria-pressed=true]{border-color:var(--gold);background:var(--ctl-press)}
 /* the team lists in Hits' dark tone: the compact tile for the vehicle, the nickname beside it, the small 'shots' button */
 /* Z12 (23.11): panel backgrounds scale with Settings > panel opacity (playback.html --panel-a, 1 = this look) */
 /* Z17 (23.11): Hits' tile colour (style.css .vehicle-row, rows.css .hit: #172330) at the panel opacity */
 .tlist .veh-tile{background-color:var(--tile)}
 /* Z16 (23.11): the button is a small crosshair (the client's sight, drawn here), no word; its words are its tooltip */
-.sp-btn{position:relative;flex:0 0 18px;width:18px;min-height:0;padding:0;font-size:0;line-height:0;background:rgba(23,35,48,.85);border:1px solid #35475a;border-radius:3px;color:var(--muted);cursor:pointer}
+/* 29.11 after 1.42 (the user): the WHOLE button glows at the vehicle's shot and cools down over the shot chips' fade
+   (--heat 1..0, shots-panel.js light/heat, from the replay's clock): a gold fill under the icon (an inset shadow paints
+   over the background, under the icon) and a gold frame, each at --heat; the .25 s transition only smooths between the
+   page's refreshes (4 a second) - the value itself is the replay clock's, so a pause holds it */
+.sp-btn{position:relative;flex:0 0 18px;width:18px;min-height:0;padding:0;font-size:0;line-height:0;background:rgba(23,35,48,.85);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);color:var(--muted);cursor:pointer;
+  box-shadow:inset 0 0 0 9px rgba(234,195,110,calc(.55 * var(--heat, 0)));transition:box-shadow .25s linear}
 .sp-btn::before{content:"";position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;background:currentColor;
   -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3Cpath d='M6 0v3.2M6 8.8V12M0 6h3.2M8.8 6H12' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E") center/contain no-repeat;
   mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3Cpath d='M6 0v3.2M6 8.8V12M0 6h3.2M8.8 6H12' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E") center/contain no-repeat}
 /* Hits' pressable tile (style.css .swap-roles, .filter-pill): a frame always, gold and filled while pressed - here while
    this vehicle's panel is open; its own control beside the vehicle's tile (N10, 19.11) */
-.sp-btn:hover{background:#263749}
-/* 29.11 (the user on 1.41: he saw the tile change but not what): the button's two meanings apart - its FRAME gold and filled
-   while this vehicle's panel is open (.on / aria-pressed), its INNER ICON gold while this vehicle takes part in the shot of
-   the moment (.shot: the open shot's two vehicles, a shooter that fired just now; shots-panel.js light) */
-.sp-btn.on,.sp-btn[aria-pressed=true]{border-color:var(--gold);background:#302d25}
-.sp-btn.shot{color:var(--gold)}
+.sp-btn:hover{border-color:var(--ctl-frame-hover)}
+/* the button's two meanings apart: its FRAME gold over the one gold fill while this vehicle's panel is open (.on /
+   aria-pressed); the glow above while it fired just now */
+.sp-btn.on,.sp-btn[aria-pressed=true]{border-color:var(--gold);background:var(--ctl-press)}

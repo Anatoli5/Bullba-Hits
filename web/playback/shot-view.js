@@ -131,6 +131,8 @@
    21.11: o.contact(hit event index, t) -> {point, dir} (scene: the page's placed hit point and the server segment's direction
    at the hit's clock t) or null, o.seen(id, t) -> whether the replay has the vehicle in sight then (the stub, BACKLOG 119);
    row() -> the row on screen or null; heldHits() -> its hit events' indices (the contact dot, BACKLOG 121) or null.
+   29.11 after 1.42 (the user): o.hitsLink(row) -> the button that opens the row's shot in Bullba Hits (playback.js
+   hitsLink: only when Hits has that shot) or null - the shot's ONE way to Hits, in the control part's top line (hitsSlot).
    The top line also holds Look back (BACKLOG 120: the eye on the line turned to its source) and the gun's shell tiles
    (BACKLOG 122: Bullba Hits' shell switch; another shell's figures an estimate, said by a ⚠; 28.11, R23c: Hits' tile with
    the type's icon, web/hit-rows.js shellTile, icons from o.iconDir, default 'icons/'). 28.11 (R23b): the bar is two
@@ -576,8 +578,16 @@
       '• Click again: towards the target\n• Following a vehicle: the camera comes back to the shot\n• From the free camera: back onto the shot’s line first\n• The aim circles and the sight are not drawn while looking back';
     back.onclick = function () { lookBack(); };
     stubWarn.hidden = true; reconWarn.hidden = true; shown(shellWarn, false);
-    // (27.11-29.11 the open shot's link to Bullba Hits stood here, then under the page's top bar - jumpLink/dropJump; removed
-    // 29.11 after 1.41, the user: the link is on the shot's shooter's team tile, playback.js shotActions)
+    // THE OPEN SHOT'S WAY TO BULLBA HITS (27.11-29.11 here, then under the page's top bar, then on the shooter's team tile;
+    // 29.11 after 1.42, the user: ONE button, in this control part): o.hitsLink(row) fills it at open() - shown only when
+    // Hits has the shot (no button otherwise, the slot takes no room)
+    var hitsSlot = node('span', undefined, 'sv-hits'); hitsSlot.hidden = true;
+    function fillHits(row) {
+      hitsSlot.replaceChildren();
+      var a = row && o.hitsLink ? o.hitsLink(row) : null;
+      if (a) { a.classList.add('view-jump'); hitsSlot.appendChild(a); }
+      hitsSlot.hidden = !a;
+    }
     // 29.11 (the user on 1.40: the marks stood "at random places" - the title grew over the line's free room, so its marks
     // stood at the room's far end, by the shells): each mark beside what it warns about. The title's two (what is rebuilt,
     // where the shooter stood - both of the shot the title names) right after its text in one group, .sv-head, that takes
@@ -590,7 +600,7 @@
     // while CURSOR_RING is off (28.11, R23a: it stays hidden where playback.html has it)
     var aimLabel = CURSOR_RING && o.aimToggle ? o.aimToggle.closest('label') || o.aimToggle : null;
     if (aimLabel) { top.appendChild(aimLabel); aimLabel.hidden = false; }
-    top.appendChild(unpin); top.appendChild(back); top.appendChild(again); top.appendChild(leave);
+    top.appendChild(hitsSlot); top.appendChild(unpin); top.appendChild(back); top.appendChild(again); top.appendChild(leave);
     bar = panelParts(node, [top], [figs]).bar; bar.hidden = true;
     document.body.appendChild(bar);
     window.addEventListener('keydown', function (e) { if (e.key === 'Escape' && S.row) { close(); e.preventDefault(); } });
@@ -1167,7 +1177,7 @@
       close(true);
       enter();
       var h = shownHit(row), tok = ++S.token;
-      S.row = row; S.hitT = h ? h.t : null;
+      S.row = row; S.hitT = h ? h.t : null; fillHits(row);
       S.stop = h ? h.t : (row.shot ? row.shot.tEnd : row.t);
       S.start = Math.max(0, row.t - BEFORE);
       S.target = h ? h.target : row.target;
@@ -2017,7 +2027,7 @@
       S.followedFrom = null;
       S.mode = null; S.row = null; S.armed = false; S.held = null; S.haveA = false; S.data = null; S.rec = null; S.veiled = false; S.posed = false; S.match = null;
       shown(unpin, false); shown(cellA.tile, false); shown(cellB.tile, false);
-      if (!reopen) { bar.hidden = true; if (was) o.speed(null); exit(); }
+      if (!reopen) { bar.hidden = true; fillHits(null); if (was) o.speed(null); exit(); }
     }
     // THE SHOOTER AT THE SHOT (1.20): the clock playback.js poses vehicle `id` at, at the replay's clock t - the shooter's
     // own at the shot (the tracer's clock less its drawing delay, as the tracer's muzzle is taken: playback.js

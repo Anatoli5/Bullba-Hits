@@ -2,6 +2,22 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.43 (2026-11-29)
+
+- Replays: Settings > outside has a far relief switch (experimental, off by default): the game's own coarse terrain round the map, out to about 2.8 km and then on to the far hills at 16-21 km, drawn where the map's ground ends - low detail and one plain ground colour, fading into the sky's horizon colours toward its end (into black with the sky off). It costs two meshes of about 8 000 triangles together. The far hills' heights are read from the game's files in a way not yet confirmed, so their shape may be off. Each map is built again once after this update (the game copies its map files again, now with the far terrain); on the map's end setting the ground no longer drops in a thin wall at the map's east and north ends.
+- Replays: depth is fitted to the distance. The sky and the far relief are drawn in a depth range of their own, then the map in a range fitted to the map; from a raised camera the map's range starts farther out, so its depth is about 40 times finer at the far side of the map. Ground and shallow water seen from above should fight less in depth (a flicker where the water lies within centimetres of the ground).
+- Replays: where two of a map's water surfaces overlapped at the same level (Pilsen's rivers where they meet), they are now one surface - two overlapping surfaces flickered against each other.
+- Replays: the sky is off by default again; game and drawn stay as choices. A sky left at game only because it was the 1.42 default goes back to off once; a sky you chose as drawn or off stays.
+- Replays: the game's sky picture stands higher - its own horizon (where its sea and plains meet the sky) now lies at eye level, so its far land no longer sinks under the map. Settings > Sky (experimental): horizon height to raise or lower the picture, sky brightness (calmer by default, for the drawn sky too) and horizon haze, which covers the picture at and under the horizon in the colour the map's edge fades into.
+- Replays: in the shots list the vehicle's nation flag is dimmed to a quiet backing under the vehicle, and the empty space after the vehicle is gone - the result and the time follow it closely.
+- Replays: the shots list no longer has a title line with the vehicle and the player (the tile it opens beside already shows them); its close cross is at the end of the line with the direction filter.
+- Replays: the arrow and the two small icons on the vehicle tiles (1.42) are gone. Every tile now shows the vehicle's state with a small mark where the arrow was: on the minimap only (spotted, beyond the draw range), not spotted, or destroyed (a red cross); a vehicle drawn in the scene has none. Its tooltip says why.
+- Replays: each shot shows as a small chip beside the tiles, on the scene's side: at the shooter when it fires, at the vehicle hit when the shell lands - the direction arrow, then the damage or the result. A chip fades away over 4 s of the replay (it stays while paused and comes back when you go back in time); up to 4 stand side by side, the newest next to the tile. A click on a chip opens that shot in the shot view.
+- Replays: the shots button glows when its vehicle fires and cools down over the same 4 s; its gold frame still means its list is open.
+- Replays: shots list rows no longer show the other vehicle; pointing at a row frames that vehicle's tile in gold. The time shows tenths of a second. While the list is open, the rows whose chips stand beside the tile now are framed in gold.
+- Replays: the way to Bullba Hits for a shot is one button in the shot view's controls, shown when Bullba Hits has that shot.
+- Replays: one look for everything clickable - the battle tile, the battle list, the vehicle tiles, the shots button, the shots list rows and filter, the shell tiles and the chips: a frame that gets lighter under the pointer, one gold for pressed or open, a gold frame alone for a linked item, one corner radius. The vehicle tiles now react to the pointer, the filter buttons press in gold, the opened battle tile shows it is open.
+
 ## 1.42 (2026-11-29)
 
 - Hits and Replays: the opened battle list no longer scrolls sideways; every row fits inside the list, a long map name is shortened instead.

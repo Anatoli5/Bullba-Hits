@@ -111,7 +111,7 @@ function expected(b, id) {
       check(label + ': the panel shows one row per shot and per hit taken - ' + got.count + ' rows (' + want.shots + ' shots, ' + want.taken + ' hits taken, ' + want.untraced + ' hits with no tracer)',
         got.count === want.rows && got.shown === id, JSON.stringify({got: got, want: want}));
       check(label + ': beside its team list from its top, its own scroll; Hits\' row markup; no Bullba Hits link on a row (28.11: it stands under the top bar while a shot view is open)',
-        Math.abs(got.top) < 1 && got.beside > 0 && got.beside < 20 && got.scroll === 'auto' && got.markup === 'vehicle-tile hit-crits hit-outcome' &&
+        Math.abs(got.top) < 1 && got.beside > 0 && got.beside < 20 && got.scroll === 'auto' && got.markup === 'hit-crits hit-outcome' &&
         got.link === null, JSON.stringify(got));
       // the one number (20.11): the panel is as tall as a full team list of 15 rows, whatever its own list holds
       const full = 15 * lists.pitch;

@@ -111,15 +111,17 @@
   // o.side 'ally' | 'enemy' | 'unknown' (the replay viewer's shots panel, 20.11): the shooter's team as the player whose
   // battle it is sees it - rows.css colours the edge, arrow and figure by it. Hits sets none and keeps its colours by
   // direction, which in Hits are the same thing: its outgoing shots are the player's own, its incoming ones an enemy's.
-  // a shot's direction arrow (29.11: one glyph for the row's corner and the Replays team tile of the open shot's other
-  // vehicle): 'incoming' south-west, anything else north-east
+  // o.tile false (the Replays shots list, 29.11 after 1.42, the user: the team tile the list stands beside, and the one the
+  // row's hover lights, name the vehicles): no vehicle tile in the row - the outcome alone. Hits passes none: its tile stays.
+  // a shot's direction arrow (29.11: one glyph for the row's corner and the Replays shot chips beside the team tiles):
+  // 'incoming' south-west, anything else north-east
   function dirGlyph(view){return view==='incoming'?'↙':'↗';}
   function hitRow(hit,view,other,o){
     o=o||{};
     var hasDamage=hit.damage>0,b=node('button',undefined,'hit');b.setAttribute('aria-pressed',String(!!o.pressed));
     b.setAttribute('data-direction',view);b.setAttribute('data-result',hasDamage?'damage':'none');
     if(o.side)b.setAttribute('data-side',o.side);
-    b.appendChild(vehicleTile(other,true));
+    if(o.tile!==false)b.appendChild(vehicleTile(other,true));else b.setAttribute('data-tile','none');
     // Critical damage (22.09): the client's own icons of the damaged modules and injured crew, up to four, every
     // word in the icon's title. The column is on every row, empty when nothing is known about the crits (25.09).
     b.appendChild(iconColumn((o.crits||[]).slice(0,4)));

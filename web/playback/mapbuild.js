@@ -345,6 +345,10 @@
     var nx = Math.ceil((x1 + 1e-6 - x0) / CELL), nz = Math.ceil((z1 + 1e-6 - z0) / CELL), g = new Float64Array(nx * nz), nan = 0, mn = Infinity, mx = -Infinity;
     for (var j = 0; j < nz; j++) for (var i = 0; i < nx; i++) {
       var h = heightAt(T, x0 + i * CELL, z0 + j * CELL);
+      // 29.11 (BACKLOG 148): the last line of a box that ends where the chunks end (the extent 'chunks': +700 m) lies on
+      // the next chunk, which is not there - read just inside the last one (before: the map's lowest height, a 2 m
+      // wall down at the map's east and north ends)
+      if (h == null) h = heightAt(T, x0 + i * CELL - (i === nx - 1 ? 1e-3 : 0), z0 + j * CELL - (j === nz - 1 ? 1e-3 : 0));
       if (h == null) { g[j * nx + i] = NaN; nan++; } else { g[j * nx + i] = h; if (h < mn) mn = h; if (h > mx) mx = h; }
     }
     if (nan) for (var k = 0; k < g.length; k++) if (g[k] !== g[k]) g[k] = mn;
@@ -449,9 +453,32 @@
       var p = 8 + i * size, F = [0, 1, 2, 3, 4, 5].map(function (k) { return dv.getFloat32(p + 4 * k, true); });
       out.push({ x0: F[0], z0: F[2], x1: F[3], z1: F[5], y: F[1] });
     }
-    return out.map(function (w) { return { x0: Math.max(w.x0, box[0]), z0: Math.max(w.z0, box[1]), x1: Math.min(w.x1, box[2]), z1: Math.min(w.z1, box[3]), y: w.y }; })
-      .filter(function (w) { return w.x1 > w.x0 && w.z1 > w.z0; });
+    return waterPieces(out.map(function (w) { return { x0: Math.max(w.x0, box[0]), z0: Math.max(w.z0, box[1]), x1: Math.min(w.x1, box[2]), z1: Math.min(w.z1, box[3]), y: w.y }; })
+      .filter(function (w) { return w.x1 > w.x0 && w.z1 > w.z0; }));
   }
+  // 29.11 (BACKLOG 148, the user: the water flickers): rectangles at one level that overlap (Pilsen: 64 m^2 and 19 m^2 where
+  // its rivers meet, measured) were two coplanar transparent planes - they fight in depth whatever the depth range, the
+  // overlap flickering between one and two layers of water. Each keeps only what no earlier one at its level covers
+  // (up to four pieces); rectangles at other levels are left as they are.
+  function waterPieces(list) {
+    function cut(a, b) {   // a minus b, as rectangles
+      if (b.x0 >= a.x1 || b.x1 <= a.x0 || b.z0 >= a.z1 || b.z1 <= a.z0) return [a];
+      var out = [], mx0 = Math.max(a.x0, b.x0), mx1 = Math.min(a.x1, b.x1);
+      if (a.x0 < b.x0) out.push({ x0: a.x0, z0: a.z0, x1: b.x0, z1: a.z1, y: a.y });
+      if (b.x1 < a.x1) out.push({ x0: b.x1, z0: a.z0, x1: a.x1, z1: a.z1, y: a.y });
+      if (a.z0 < b.z0) out.push({ x0: mx0, z0: a.z0, x1: mx1, z1: b.z0, y: a.y });
+      if (b.z1 < a.z1) out.push({ x0: mx0, z0: b.z1, x1: mx1, z1: a.z1, y: a.y });
+      return out;
+    }
+    var res = [];
+    list.forEach(function (w, i) {
+      var pieces = [w];
+      for (var j = 0; j < i; j++) if (Math.abs(list[j].y - w.y) < 1e-3) pieces = [].concat.apply([], pieces.map(function (p) { return cut(p, list[j]); }));
+      res.push.apply(res, pieces);
+    });
+    return res;
+  }
+  MB.waterPieces = waterPieces;
   function sun(raw) {
     var env = MB.packedXml(raw.get('environments.xml'), 'environments.xml');
     var guid = env.findtext('activeEnvironment').trim().replace(/\./g, '-');
@@ -467,13 +494,16 @@
   // elevation, 0.821 of the picture a 90 degrees (measured: its vertices' uv); the dome turned by environment.xml's
   // SkyDome worldMatrixForward (world = x * row0 + z * row2: inferred - on Fjords the painted sun stands 4 degrees and on
   // Pilsen 19 degrees from the sun's azimuth, Prokhorovka's hazy picture does not decide). Its v at eye level 0.757; the
-  // pictures' own horizon lies at 0.71-0.735 (looked at on the three maps), so SKY_V0 0.72 puts the painted horizon at
-  // eye level - a GUESS (the shader's g_horizon / g_yBias, which may move it, are not decoded). The dome's y offset is
-  // not used (a dome round the camera has no place).
-  var SKY_V0 = 0.72, SKY_PER90 = 0.821;
-  MB.SKY = { v0: SKY_V0, per90: SKY_PER90, u0: 0.25 };
+  // pictures' own horizon row is drawn at eye level: sky.js HORIZON_V (0.743, measured on Fjords' picture; the one owner
+  // of that number - 29.11, BACKLOG 148: before, SKY_V0 0.72 here, a guess the page had already left). sky.js is loaded
+  // before this file (the page, the build worker, the node tests). The dome's y offset is not used (a dome round the
+  // camera has no place).
+  var SKY_PER90 = 0.821;
+  MB.SKY = { per90: SKY_PER90, u0: 0.25 };
   function skyOf(raw) {
     if (!raw.has('sky.dds')) return null;
+    if (!G.BullbaSky) throw new Error('mapbuild.js: sky.js is not loaded (BullbaSky.HORIZON_V, the horizon row of the panorama)');
+    var SKY_V0 = G.BullbaSky.HORIZON_V;
     var data = raw.get('sky.dds'); once('dds', 'sky.dds');
     var L = ddsLevels(data);
     if (L[0].four !== 'DXT1' || data.length < L[0].off + L[0].bw * L[0].bh * 8) return null;   // the forward panoramas are DXT1
@@ -497,6 +527,186 @@
       zen: band(25, 60), band: band(-1, 2), below: band(-27, -10), source: src ? src.path : 'sky.dds' };
   }
   MB.skyOf = skyOf;
+  // 29.11 (BACKLOG 148): THE FAR RELIEF - the game's outland cascades (the mod's outland/height_<n>.png: 16-bit grey
+  // height maps over their boxes: cascade 0 +-2.8 km, cascade 1 +-21 km / Pilsen +-16 km; docs/KNOWLEDGE.md «The
+  // outland») as coarse meshes round the map, each with a hole where the nearer ground is drawn: cascade 0 round the
+  // built box (60 m past the border or the chunks' end), cascade 1 (`far.ring`) round cascade 0's box - for the page's
+  // far relief switch (far-relief.js draws them, in the page's far pass).
+  // Reading (measured 29.11 against the map's own heights inside +-650 m): column 0 west, ROW 0 NORTH, texel centres from
+  // edge to edge of the box, the 16 bits linear over the box's height range (y0..y1) - Prokhorovka rms 1.5 m, Pilsen
+  // 0.4 m; Fjords 25 m (its cascade under the map differs from the map; the join below takes it up). Cascade 1 read the
+  // same way: docs/KNOWLEDGE.md §20 (its agreement with cascade 0 over cascade 0's box).
+  // A ring (ringOf): a tensor grid - over the inner box's range lines of P.step (the box's edges on lines), outside
+  // spacings growing by P.grow a line to P.stepMax, to the cascade's edge; a vertex takes the cascade's mean over its own
+  // cell. The hole leaves one strip of a line under the inner surface's rim, sunk below it (its lowest height within
+  // P.innerR, less P.innerDrop), so no slit opens between the two; the vertices on the inner box's edge take the inner
+  // surface's height along the edge within half a step (P.edgeIn inward: the map's lowest there; cascade 0's mean - its
+  // lowest over 400 m of hills would dent the seam by tens of metres) less P.edgeDrop; outside, the cascade's height plus
+  // the rim's difference (inner minus cascade at the nearest rim point) fading out over P.blend - on cascade 1 this takes
+  // up a seam of 75-120 m (cascade 1 read as cascade 0 lies that much lower at cascade 0's edge, measured 29.11: its
+  // reading is not confirmed, docs/KNOWLEDGE.md §20).
+  // Cascade 0 lies under the map's ground (FAR), cascade 1 under cascade 0 (FAR1). Spacings, depths and widths: GUESSES
+  // (reasoned, not looked at). Colour: the outland's tile texture table is unknown (docs/KNOWLEDGE.md), so a plain colour
+  // taken from the map's ground near the rim - global_am's 40 m mean at the nearest rim point, blending into the whole
+  // rim's mean over 1 200 m (so cascade 1, 2.2 km and more from the map, takes the mean) -, display (sRGB) bytes. A map
+  // without the file, a built box not inside the cascade or a PNG not 16-bit grey -> null (nothing drawn); cascade 1
+  // only beside a cascade 0 and round it.
+  var FAR = { step: 40, grow: 1.2, stepMax: 250, edgeIn: 4, edgeDrop: 0.5, innerR: 60, innerDrop: 3, blend: 600, colourR: 20, colourBlend: 1200 };
+  // cascade 1: 400 m lines over cascade 0's box (its outer lines are 250 m), growing 1.25 a line to 2 km; its strip under
+  // cascade 0 sunk 20 m below cascade 0's lowest within 400 m; the join fades over 3 km - GUESSES (reasoned: the far
+  // pass resolves well under 20 m at 2.8 km whatever its near plane - far-relief.js split -; the rest is ground seen
+  // from 2 km and more)
+  var FAR1 = { step: 400, grow: 1.25, stepMax: 2000, edgeIn: 30, edgeDrop: 2, innerR: 400, innerDrop: 20, blend: 3000 };
+  MB.FAR = FAR; MB.FAR1 = FAR1;
+  // the grid lines along one axis: the box [a0, a1] in equal steps of about P.step, then outward to [c0, c1]
+  function farAxis(a0, a1, c0, c1, P) {
+    P = P || FAR;
+    var n = Math.max(1, Math.round((a1 - a0) / P.step)), s = (a1 - a0) / n, mid = [], lo = [], hi = [], i, x, st;
+    for (i = 0; i <= n; i++) mid.push(a0 + i * s);
+    for (x = a0, st = P.step; x > c0; st = Math.min(P.stepMax, st * P.grow)) { x = x - st - c0 < 0.5 * st ? c0 : x - st; lo.push(x); }
+    for (x = a1, st = P.step; x < c1; st = Math.min(P.stepMax, st * P.grow)) { x = c1 - (x + st) < 0.5 * st ? c1 : x + st; hi.push(x); }
+    return { v: lo.reverse().concat(mid, hi), lo: lo.length, n: n };
+  }
+  MB.farAxis = farAxis;
+  function smooth(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+  function u16of(x) { if (typeof x === 'string') { var u = b64ToU8(x); return new Uint16Array(u.buffer); } return x; }
+  function u8of(x) { return typeof x === 'string' ? b64ToU8(x) : x; }
+  // a cascade's height map (the raw file `name`) -> { box, mean(x, z, rx, rz), low(xa, xb, za, zb), path, size } or null
+  async function heightField(raw, name) {
+    var man = raw.manifest, e = (man && man.files || []).filter(function (x) { return x.name === name; })[0];
+    if (!e || !raw.has(e.name) || !e.box || e.box.length !== 6) return null;
+    var cb = e.box, cx0 = cb[0], cy0 = cb[1], cz0 = cb[2], cx1 = cb[3], cy1 = cb[4], cz1 = cb[5];
+    var png = raw.get(e.name); once('png', e.name);
+    if (png[24] !== 16 || png[25] !== 0 || png[28] !== 0) return null;   // 16-bit grey, not interlaced
+    var I = pngIdat(png, 0), W = I.w, H = I.h, px = unfilter(await MB.inflate(I.z), W, H, 2, new Uint8Array(W * H * 2));
+    // a reduced grid (block means, <= 512 a side) as an integral image of heights in metres, and the block means
+    var f = Math.max(1, Math.round(W / 512)), RW = Math.floor(W / f), RH = Math.floor(H / f), IW = RW + 1, S = new Float64Array((RH + 1) * IW), R = new Float32Array(RW * RH);
+    var sc = (cy1 - cy0) / 65535 / (f * f), i, j;
+    for (j = 0; j < RH; j++) {
+      var row = 0;
+      for (i = 0; i < RW; i++) {
+        var sum = 0;
+        for (var bj = 0; bj < f; bj++) for (var bi = 0; bi < f; bi++) { var o = ((j * f + bj) * W + i * f + bi) * 2; sum += px[o] << 8 | px[o + 1]; }
+        var hm = cy0 + sum * sc; R[j * RW + i] = hm;
+        row += hm; S[(j + 1) * IW + i + 1] = S[j * IW + i + 1] + row;
+      }
+    }
+    // a reduced texel's centre: the mean of its f source texels, whose centres run from the box's west / north edge
+    var ux = (cx1 - cx0) / (W - 1) * f, uz = (cz1 - cz0) / (H - 1) * f, sh = (f - 1) / 2 / f;
+    function mean(x, z, rx, rz) {   // the cascade's mean height over [x - rx, x + rx] x [z - rz, z + rz], at least a texel
+      var fi = (x - cx0) / ux - sh, fj = (cz1 - z) / uz - sh;
+      var i0 = Math.max(0, Math.min(RW - 1, Math.round(fi - rx / ux))), i1 = Math.max(i0 + 1, Math.min(RW, Math.round(fi + rx / ux) + 1));
+      var j0 = Math.max(0, Math.min(RH - 1, Math.round(fj - rz / uz))), j1 = Math.max(j0 + 1, Math.min(RH, Math.round(fj + rz / uz) + 1));
+      return (S[j1 * IW + i1] - S[j0 * IW + i1] - S[j1 * IW + i0] + S[j0 * IW + i0]) / ((i1 - i0) * (j1 - j0));
+    }
+    function low(xa, xb, za, zb) {   // the lowest block mean whose centre lies in [xa, xb] x [za, zb] (at least the nearest)
+      var i0 = Math.max(0, Math.min(RW - 1, Math.ceil((xa - cx0) / ux - sh))), i1 = Math.max(i0, Math.min(RW - 1, Math.floor((xb - cx0) / ux - sh)));
+      var j0 = Math.max(0, Math.min(RH - 1, Math.ceil((cz1 - zb) / uz - sh))), j1 = Math.max(j0, Math.min(RH - 1, Math.floor((cz1 - za) / uz - sh))), m = Infinity;
+      for (var jj = j0; jj <= j1; jj++) for (var ii = i0; ii <= i1; ii++) { var v = R[jj * RW + ii]; if (v < m) m = v; }
+      return m;
+    }
+    return { box: cb.slice(), mean: mean, low: low, path: e.path, size: [W, H] };
+  }
+  MB.heightField = heightField;
+  // one ring of far relief: the cascade F round the inner surface { box: [x0, z0, x1, z1], low(xa, xb, za, zb), edge (the
+  // height its rim vertices start from; low when absent) } with the
+  // spacings and depths P -> positions (game axes), triangles, the hole (nothing of the ring inside it), its extent
+  // [x0, y0, z0, x1, y1, z1], each vertex's signed distance beyond the inner box, the rim's difference
+  function ringOf(F, inner, P) {
+    var cb = F.box, ib = inner.box, i, j, k;
+    var X = farAxis(ib[0], ib[2], cb[0], cb[3], P), Z = farAxis(ib[1], ib[3], cb[2], cb[5], P), nx = X.v.length, nz = Z.v.length;
+    // the hole: the cells inside the inner box shrunk by one line on each side
+    function inHole(i, j) { return i >= X.lo + 1 && i < X.lo + X.n - 1 && j >= Z.lo + 1 && j < Z.lo + Z.n - 1; }
+    var used = new Int32Array(nx * nz).fill(-1), n = 0, tris = [];
+    function use(q) { if (used[q] < 0) used[q] = n++; return used[q]; }
+    for (j = 0; j < nz - 1; j++) for (i = 0; i < nx - 1; i++) {
+      if (inHole(i, j)) continue;
+      var a = use(j * nx + i), b = use(j * nx + i + 1), c = use((j + 1) * nx + i), d4 = use((j + 1) * nx + i + 1);
+      // the diagonal alternates with the cell's parity, as the map's own tiles
+      if ((i ^ j) & 1) tris.push(a, c, b, b, c, d4); else tris.push(a, c, d4, a, d4, b);
+    }
+    function rimAt(x, z) {   // a point on the inner box's edge: the inner surface's lowest along the edge within half a step, P.edgeIn inward
+      var r = P.step / 2, xa = x - r, xb = x + r, za = z - r, zb = z + r;
+      if (x <= ib[0] + 1e-6) xb = ib[0] + P.edgeIn; if (x >= ib[2] - 1e-6) xa = ib[2] - P.edgeIn;
+      if (z <= ib[1] + 1e-6) zb = ib[1] + P.edgeIn; if (z >= ib[3] - 1e-6) za = ib[3] - P.edgeIn;
+      return (inner.edge || inner.low)(xa, xb, za, zb) - P.edgeDrop;
+    }
+    var pos = new Float32Array(n * 3), dist = new Float64Array(n), offs = [], ext = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (j = 0; j < nz; j++) for (i = 0; i < nx; i++) {
+      k = used[j * nx + i]; if (k < 0) continue;
+      var x = X.v[i], z = Z.v[j], d = Math.max(ib[0] - x, x - ib[2], ib[1] - z, z - ib[3]), h;
+      var rx = (X.v[Math.min(nx - 1, i + 1)] - X.v[Math.max(0, i - 1)]) / 4, rz = (Z.v[Math.min(nz - 1, j + 1)] - Z.v[Math.max(0, j - 1)]) / 4;
+      if (d < -1e-6) h = inner.low(x - P.innerR, x + P.innerR, z - P.innerR, z + P.innerR) - P.innerDrop;
+      else if (d <= 1e-6) { h = rimAt(x, z); offs.push(h - F.mean(x, z, rx, rz)); }
+      else {
+        var gx = Math.max(ib[0], Math.min(ib[2], x)), gz = Math.max(ib[1], Math.min(ib[3], z));
+        h = F.mean(x, z, rx, rz) + (rimAt(gx, gz) - F.mean(gx, gz, P.step / 2, P.step / 2)) * (1 - smooth(0, P.blend, d));
+      }
+      pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z; dist[k] = d;
+      ext[0] = Math.min(ext[0], x); ext[1] = Math.min(ext[1], h); ext[2] = Math.min(ext[2], z); ext[3] = Math.max(ext[3], x); ext[4] = Math.max(ext[4], h); ext[5] = Math.max(ext[5], z);
+    }
+    var abs = offs.map(Math.abs), r1 = function (v) { return Math.round(v * 10) / 10; };
+    return { pos: pos, idx: n < 65536 ? Uint16Array.from(tris) : Uint32Array.from(tris), verts: n, tris: tris.length / 3, grid: [nx, nz], dist: dist,
+      hole: [X.v[X.lo + 1], Z.v[Z.lo + 1], X.v[X.lo + X.n - 1], Z.v[Z.lo + Z.n - 1]], ext: ext,
+      // the inner rim against the cascade under it (the edge vertex's height minus the cascade's), over the edge vertices
+      rim: { n: abs.length, meanAbs: abs.length ? r1(abs.reduce(function (s, v) { return s + v; }, 0) / abs.length) : 0, maxAbs: abs.length ? r1(Math.max.apply(null, abs)) : 0 } };
+  }
+  async function farOf(raw, box, terrain, glob) {
+    var F0 = await heightField(raw, 'outland/height_0.png'); if (!F0) return null;
+    var cb = F0.box, k;
+    if (!(box[0] > cb[0] && box[1] > cb[2] && box[2] < cb[3] && box[3] < cb[5])) return null;
+    var th = u16of(terrain.heights), tnx = terrain.nx, tnz = terrain.nz;
+    function mapMinRect(xa, xb, za, zb) {   // the map's lowest height over [xa, xb] x [za, zb] (its 2 m grid)
+      var i0 = Math.max(0, Math.floor((xa - terrain.x0) / terrain.cell)), i1 = Math.min(tnx - 1, Math.ceil((xb - terrain.x0) / terrain.cell));
+      var j0 = Math.max(0, Math.floor((za - terrain.z0) / terrain.cell)), j1 = Math.min(tnz - 1, Math.ceil((zb - terrain.z0) / terrain.cell)), m = 65535;
+      for (var jj = j0; jj <= j1; jj++) for (var ii = i0; ii <= i1; ii++) { var v = th[jj * tnx + ii]; if (v < m) m = v; }
+      return terrain.hmin + m / 100;
+    }
+    // the map's ground colour near the rim: the smallest kept level of the global colour map (rows south first), decoded once
+    var GL = glob.bc1[glob.bc1.length - 1], gpx = glob.px * glob.w / GL.w, gimg = decodeColour(u8of(GL.bc1), { bw: GL.w >> 2, bh: GL.h >> 2, bs: 8, off: 0 });
+    function groundColour(x, z, r) {
+      var i0 = Math.max(0, Math.floor((x - r - glob.x0) / gpx)), i1 = Math.min(GL.w - 1, Math.floor((x + r - glob.x0) / gpx));
+      var j0 = Math.max(0, Math.floor((z - r - glob.z0) / gpx)), j1 = Math.min(GL.h - 1, Math.floor((z + r - glob.z0) / gpx)), s = [0, 0, 0], n = 0;
+      for (var jj = j0; jj <= j1; jj++) for (var ii = i0; ii <= i1; ii++) {
+        var o = (jj * gimg.W + ii) * 4, R = gimg.rgba[o], Gc = gimg.rgba[o + 1], B = gimg.rgba[o + 2];
+        if (R + Gc + B === 0) continue;   // a block outside the global map (left zero)
+        s[0] += R; s[1] += Gc; s[2] += B; n++;
+      }
+      return n ? [s[0] / n, s[1] / n, s[2] / n] : null;
+    }
+    var cr = FAR.colourR;
+    function rimColour(x, z) {   // global_am's mean round the nearest rim point (colourR inside the box)
+      var gx = Math.max(box[0], Math.min(box[2], x)), gz = Math.max(box[1], Math.min(box[3], z));
+      return groundColour(Math.max(box[0] + cr, Math.min(box[2] - cr, gx)), Math.max(box[1] + cr, Math.min(box[3] - cr, gz)), cr);
+    }
+    var r0 = ringOf(F0, { box: box, low: mapMinRect }, FAR), n = r0.verts, P = r0.pos, rimSum = [0, 0, 0], rimN = 0;
+    for (k = 0; k < n; k++) if (Math.abs(r0.dist[k]) <= 1e-6) { var rc = rimColour(P[k * 3], P[k * 3 + 2]); if (rc) { rimSum[0] += rc[0]; rimSum[1] += rc[1]; rimSum[2] += rc[2]; rimN++; } }
+    var mean = rimN ? rimSum.map(function (v) { return v / rimN; }) : null;
+    if (!mean) return null;   // no ground colour on the rim: nothing to colour the relief with
+    // a ring's display bytes: the nearest rim point's colour blending into the rim's mean by the distance from the map's box
+    function colours(r) {
+      var c = new Uint8Array(r.verts * 3), Q = r.pos;
+      for (var q = 0; q < r.verts; q++) {
+        var x = Q[q * 3], z = Q[q * 3 + 2], d = Math.max(0, box[0] - x, x - box[2], box[1] - z, z - box[3]), w = 1 - smooth(0, FAR.colourBlend, d);
+        var c3 = (w > 0 && rimColour(x, z)) || mean;
+        for (var ch = 0; ch < 3; ch++) c[q * 3 + ch] = Math.round(mean[ch] + (c3[ch] - mean[ch]) * w);
+      }
+      return c;
+    }
+    var far = { pos: P, col: colours(r0), idx: r0.idx, verts: n, tris: r0.tris, grid: r0.grid, hole: r0.hole, ext: r0.ext,
+      cascade: cb.slice(), box: box.slice(), source: F0.path, size: F0.size,
+      colour: 'plain: the map\'s ground near the rim (global_am), rim mean ' + mean.map(Math.round).join(' '), rim: r0.rim, ring: null };
+    // cascade 1 round cascade 0 (its hole under cascade 0's box), when the map has it and it holds cascade 0's box
+    var F1 = await heightField(raw, 'outland/height_1.png'), c1 = F1 && F1.box;
+    if (F1 && c1[0] < cb[0] && c1[2] < cb[2] && c1[3] > cb[3] && c1[5] > cb[5]) {
+      var r1 = ringOf(F1, { box: [cb[0], cb[2], cb[3], cb[5]], low: F0.low,
+        edge: function (xa, xb, za, zb) { return F0.mean((xa + xb) / 2, (za + zb) / 2, (xb - xa) / 2, (zb - za) / 2); } }, FAR1);
+      far.ring = { pos: r1.pos, col: colours(r1), idx: r1.idx, verts: r1.verts, tris: r1.tris, grid: r1.grid, hole: r1.hole, ext: r1.ext,
+        cascade: c1.slice(), box: [cb[0], cb[2], cb[3], cb[5]], source: F1.path, size: F1.size, rim: r1.rim };
+    }
+    return far;
+  }
+  MB.farOf = farOf;
   var GAMEPLAY_BIT = { ctf: 0, domination: 1, comp7: 2, assault2: 6, maps_training: 16 };
   function visibilityBit(raw, gameplay) {  // build.visibility_bit
     if (raw.has('space.settings')) {
@@ -691,6 +901,7 @@
       A = out.arena = { arena: arena, arenaBox: bb, box: box, terrain: terrain, glob: G.glob, water: water(raw, box), sun: sun(raw), modeHeights: modeHeights(root, T), version: MB.VERSION,
         extent: opts.extent === 'chunks' ? 'chunks' : 'border', sky: skyOf(raw) };
       times.waterSun = now() - t;
+      t = now(); A.far = await farOf(raw, box, terrain, G.glob); times.far = now() - t;   // 29.11 (BACKLOG 148): the far relief
     }
     var LG = lightGrid(box), reliefSum = have.relief;
     if (!reliefSum) { reliefSum = out.relief = relief(T, LG, times); }

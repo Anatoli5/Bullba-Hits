@@ -23,8 +23,10 @@ import array, bisect, io, json, math, os, re, shutil, struct, sys, time, zlib, b
 
 PART_BYTES = 8 << 20       # raw bytes per part script (~11 MB of base64 text)
 INDEX_VERSION = 3
-MANIFEST_VERSION = 5       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
+MANIFEST_VERSION = 6       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
 #                            5 (29.11, BACKLOG 148): sky.dds (the forward sky panorama) and the objects / plants to the chunks' end
+#                            6 (29.11, BACKLOG 148): outland/height_0.png and outland/height_1.png (the outland cascades'
+#                              height maps, their boxes; format 6 was never built, so cascade 1 joined it unbumped)
 HASH_STEP = 20000          # index entries hashed a step (Packages.build_steps)
 SORT_BITS = 6              # the table sorted in 2**SORT_BITS runs, a run a step (Packages.build_steps)
 # Arenas whose minimap is a rendered top view: the page balances the global colour map on it (the trial's
@@ -1233,6 +1235,34 @@ def chunk_box(names, sp):
     return (min(xs) * 100.0, min(zs) * 100.0, (max(xs) + 1) * 100.0, (max(zs) + 1) * 100.0)
 
 
+def outland_cascades(b2, st):
+    """The outland (far terrain round the map) of a BWT2 section: per cascade, nearest first, a dict of its box
+    (x0, y0, z0, x1, y1, z1 in metres; y the height range its 16-bit height map spans), the height, normal and tile map
+    paths (space.bin's string table) and its last float (90 / 900 m on Prokhorovka: a blend width between cascades -
+    a guess). BWT2 after its 128-byte settings: the LOD distances, a vector skipped, then the outland vector of 40-byte
+    elements 6f3If (work/map-recon/spacebin.py bwt2; measured on Prokhorovka, Fjords, Pilsen, NA 2.4, 29.11.2026).
+    [] where the section has none or ends early."""
+    try:
+        q = 4 + 32
+        q = vec(b2, q)[3]
+        q = vec(b2, q)[3]
+        if struct.unpack_from('<I', b2, q)[0] != 128:
+            return []
+        q = vec(b2, q + 4 + 128)[3]
+        q = vec(b2, q)[3]
+        size, n, at, end = vec(b2, q)
+        if size != 40 or end > len(b2):
+            return []
+    except struct.error:
+        return []
+    out = []
+    for i in range(n):
+        v = struct.unpack_from('<6f3If', b2, at + 40 * i)
+        out.append(dict(box=[round(x, 3) for x in v[:6]], height=st.get(v[6]), normal=st.get(v[7]), tile=st.get(v[8]),
+                        blend=round(v[9], 3)))
+    return out
+
+
 def sky_texture(b):
     """The diffuse texture a sky dome visual (skyDome/forward/skybox.visual_processed) names, or None."""
     for k, tex in visual_textures(b):
@@ -1330,6 +1360,19 @@ def collect(pk, arena, minimap, out, found):
         pkg, e = get(tex, False)
         if e:
             out('sky.dds', pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5]))
+    # 29.11 (BACKLOG 148, the far relief): the outland cascades' height maps (16-bit grey PNGs over their boxes: cascade
+    # 0 +-2.8 km, cascade 1 +-16..21 km on the maps read), copied whole as outland/height_<n>.png with the box; the normal
+    # and tile maps are not copied (the page shades by its own normals, the tiles' texture table is unknown). A map
+    # without an outland has none (the page draws nothing there); cascade 1 only beside a cascade 0
+    ol = outland_cascades(b2, st)
+    for k, c in enumerate(ol[:2]):
+        if not c['height']:
+            break
+        pkg, e = get(c['height'], False)
+        if not e:
+            break
+        out('outland/height_%d.png' % k, pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5], box=c['box'],
+                                                              blend=c['blend'], cascades=len(ol)))
     # the arena definition (bases, control point, spawns per gameplay)
     pkg, e = get('scripts/arena_defs/%s.xml' % arena)
     out('arena_defs.xml', pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5]))

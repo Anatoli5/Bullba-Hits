@@ -2,6 +2,12 @@
    unchanged (web/hit-rows.js builds the markup); loaded before style.css by Viewer.html and by playback.html. The four
    colour tokens the rows use live here; the rest of the palette stays in style.css. */
 :root{--muted:#96a9bd;--gold:#eac36e;--mint:#68d7be;--red:#fb8580}
+/* THE ONE LOOK OF A CLICKABLE THING (29.11 after 1.42, the user: every clickable thing of Bullba Replays alike): a frame at
+   rest, lighter on hover; pressed / open = a gold frame over ONE gold fill; "linked" (the thing that goes with what the
+   pointer is on, or with what is lit now) = the gold frame without the fill; one corner radius. The values live here, the
+   one file both pages load; Replays' rules that use them: playback.html "the one look", shots-panel.css, shot-view.css.
+   Bullba Hits' own rules keep their literal values (not restyled). */
+:root{--ctl-frame:#35475a;--ctl-frame-hover:#8094a7;--ctl-press:#302d25;--ctl-radius:4px}
 /* Panel opacity, one rule for both pages (28.11 after 1.38): --panel-a is the page's Settings slider (Bullba Hits: Panel
    opacity, 1 by default = its solid menus; Bullba Replays: panel opacity, .55), --panel-k the page's own full strength
    (Replays' panels were .86 solid, Hits' menus 1), --panel-s the strength each page's --panel (and Replays' --tile) wears */
@@ -87,12 +93,12 @@
 .hit[data-side=unknown]{border-left-color:#3a4a5c}
 .hit[data-side=ally][data-result=none]{border-left-color:rgba(104,215,190,.6)}
 .hit[data-side=enemy][data-result=none]{border-left-color:rgba(251,133,128,.6)}
-.hit[data-side=ally] .outcome-dir,.hit[data-side=ally] .hit-damage,.veh-shot[data-side=ally]{color:var(--mint)}
-.hit[data-side=enemy] .outcome-dir,.hit[data-side=enemy] .hit-damage,.veh-shot[data-side=enemy]{color:var(--red)}
-.hit[data-side=unknown] .outcome-dir,.hit[data-side=unknown] .hit-damage,.veh-shot[data-side=unknown]{color:var(--muted)}
+.hit[data-side=ally] .outcome-dir,.hit[data-side=ally] .hit-damage,.veh-chip[data-side=ally] .chip-dir,.veh-chip[data-side=ally] .chip-fig{color:var(--mint)}
+.hit[data-side=enemy] .outcome-dir,.hit[data-side=enemy] .hit-damage,.veh-chip[data-side=enemy] .chip-dir,.veh-chip[data-side=enemy] .chip-fig{color:var(--red)}
+.hit[data-side=unknown] .outcome-dir,.hit[data-side=unknown] .hit-damage,.veh-chip[data-side=unknown] .chip-dir,.veh-chip[data-side=unknown] .chip-fig{color:var(--muted)}
 .hit[data-side][aria-pressed=true]{border-left-color:var(--gold)}
-/* 29.11.2026: the Replays team tile of the open shot's other vehicle carries that shot row's arrow (.veh-shot, an
-   .outcome-dir) in the row's colour above - the same glyph and colour, so the tile reads as the row's vehicle. */
+/* 29.11 after 1.42: the Replays shot chip beside a team tile (playback.html .veh-chip) carries the row's arrow in the row's
+   colour above - the same glyph and colour, so a chip reads as its shot's row. */
 /* The replay viewer's team rows (playback.html .veh-tile with data-side, 20.11.2026): Bullba Hits' team stripe of its
    battle-scope vehicle rows (style.css .vehicle-row[data-side]: 3 px on the left, allies mint, enemies red, kept while the
    row is pressed - here while the camera follows it). On the left in the mirrored enemy list too: Hits has no mirrored
@@ -135,7 +141,7 @@
    A button of the tile's rank (the owner, of 1.37's: a tiny icon in a tall narrow frame): as tall as the tile (placeJump
    writes the height), a little wider than tall (7:6), the picture filling it to 3 px of the frame top and bottom at its own
    square aspect (contain, never stretched). (Its replay viewer twin under the top bar was removed 29.11 after
-   1.41: the shot's link to Hits is on its shooter's team tile, playback.html .veh-acts.) */
+   1.41; 29.11 after 1.42 the shot's link to Hits is one button in the shot view's control part, shot-view.js hitsSlot.) */
 #hits-replay-link.view-jump{position:absolute;right:100%;top:0;bottom:0;margin-right:12px;z-index:1;padding:3px;aspect-ratio:7/6}
 #hits-replay-link.view-jump .sp-open-icon.mod-icon{height:100%;width:auto;max-width:100%;object-fit:contain}
 .sp-open.mod-link.view-jump:hover{border-color:#f7dea0;background:#152129}

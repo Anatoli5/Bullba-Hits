@@ -1,8 +1,7 @@
 // Two wishes of the user on the Replays shot view (29.11), on the REAL code of web/playback/shot-view.js and
 // web/playback/playback.js:
-// (1) the open shot's OTHER vehicle (the target of an outgoing row, the shooter of an incoming one) is marked in the team
-//     lists - the row's own direction arrow on its tile (playback.js tileMarks, shots-panel.js marks/other); none with no shot
-//     open or when the replay names no such vehicle; the list scrolls to it only if it scrolls (showInList);
+// (1) the open shot's OTHER vehicle (the target of an outgoing row, the shooter of an incoming one): shots-panel.js other
+//     (its arrow on the team tile, 1.41, removed 29.11 after 1.42 - tests/test_team_marks.cjs);
 // (2) WHO DRIVES THE CAMERA: a click on a team tile during a shot view did nothing - the view's first person returned
 //     from placeCamera before the follow was looked at. Now a follow the user asks for takes the camera from the view
 //     (playback.js setFollow -> shot-view.js followed) and the view stays open; Look back and Replay episode take it back
@@ -118,60 +117,22 @@ ok('closing the view forgets the follow\'s hand-over; the scene click asks owns'
   assert.ok(/followed: followed, owns: owns/.test(SV));
 });
 
-// ---- (1) the other vehicle's mark ------------------------------------------------------------------------------------
+// ---- (1) the open shot's other vehicle --------------------------------------------------------------------------------
+// 29.11 after 1.42 (the user): the arrow on the other vehicle's tile is gone with all marks on the tiles (the shot chips
+// beside them and the hovered row's 'linked' tile instead: tests/test_team_marks.cjs); shots-panel.js other(row) still
+// names the row's other vehicle - the one the row's hover lights - as the shot view takes it
 const box = { document: { createElement: () => ({ setAttribute() {}, appendChild() {} }) } };
 box.window = box;
 vm.runInNewContext(read('hit-rows.js'), box);
 vm.runInNewContext(read('playback/shots-panel.js'), box);
-const R = box.BullbaRows, P = box.BullbaShotsPanel;
-// 29.11 after 1.41: the mark is one of the team tiles' marks (playback.js tileMarks over shots-panel.js marks; the playback
-// marks and the shots button's two meanings: tests/test_team_marks.cjs) - here the open shot's other vehicle, as in 1.41
-function marker(row, ids) {
-  const fxById = {}; (ids || [1, 2, 3]).forEach((id) => { fxById[id] = { role: id === 1 ? 'own' : id === 2 ? 'enemy' : 'ally' }; });
-  const shotView = row === undefined ? null : { active: () => !!row, row: () => row };
-  const m = new Function('shotView', 'fxById', 'battle', 't', 'BullbaShotsPanel', takeFunction(PB, 'sideOf') + '\n' + takeFunction(PB, 'tileMarks') + '\nreturn tileMarks();')(shotView, fxById, null, 0, P);
-  const id = Object.keys(m.by).filter((k) => m.by[k].arrow)[0];
-  return id == null ? null : { id: +id, key: m.by[id].of.key, glyph: R.dirGlyph(m.by[id].arrow), side: m.by[id].side, tip: m.by[id].tip };
-}
-const out = { view: 'outgoing', shooter: 1, target: 2, key: 's7', hits: [{ target: 2, damage: 300, points: [] }] };
-const inc = { view: 'incoming', shooter: 2, target: 1, key: 'h4', hits: [{ target: 1, damage: 0, points: [] }] };
-ok('an outgoing shot open: the target tile gets the arrow of the row in its colour (the team of the shooter)', () => {
-  const m = marker(out);
-  assert.deepStrictEqual([m.id, m.key, m.glyph, m.side], [2, 's7', R.dirGlyph('outgoing'), 'ally']);
-  assert.ok(/^Target of the open shot\n/.test(m.tip));
-});
-ok('an incoming hit open: the shooter tile, the incoming arrow, the enemy colour', () => {
-  const m = marker(inc);
-  assert.deepStrictEqual([m.id, m.glyph, m.side], [2, R.dirGlyph('incoming'), 'enemy']);
-  assert.ok(/^Shooter of the open shot\n/.test(m.tip));
-});
-ok('an outgoing row names the target of the hit the view shows (its damaging one), as the shot view does', () => {
+const P = box.BullbaShotsPanel;
+ok('other(row): an outgoing row names the target of the hit the view shows (its damaging one), an incoming one its shooter, none when the replay names none', () => {
   const two = { view: 'outgoing', shooter: 1, target: 2, key: 's8', hits: [{ target: 2, damage: 0, points: [] }, { target: 3, damage: 120, points: [] }] };
-  assert.strictEqual(marker(two).id, 3);
+  assert.strictEqual(P.other(two).id, 3);
   assert.strictEqual(P.other(two).id, P.shownHit(two).target);
-});
-ok('no arrow: no view open (and no battle), the view closed, a shooter the replay does not name, a shot that met nothing, a vehicle not in the lists', () => {
-  assert.strictEqual(marker(undefined), null);
-  assert.strictEqual(marker(null), null);
-  assert.strictEqual(marker({ view: 'incoming', shooter: null, target: 1, key: 'h5', hits: [{ target: 1, damage: 0, points: [] }] }), null);
-  assert.strictEqual(marker({ view: 'outgoing', shooter: 1, target: null, key: 's9', hits: [] }), null);
-  assert.strictEqual(marker(out, [1, 3]), null);
-});
-ok('the team list refreshes the mark from tileMarks and scrolls once a new open shot names the tile', () => {
-  const rl = takeFunction(PB, 'renderList');
-  assert.ok(/var mk = tileMarks\(\);/.test(rl) && /row\.shot\.hidden = mkKey == null;/.test(rl) && /if \(mk\.open\) showInList\(row\.el\.parentNode, row\.el\)/.test(rl));
-  assert.ok(/shotMk\.className = 'veh-shot outcome-dir';/.test(rl) && /shotMk\.hidden = true;/.test(rl));
-  assert.ok(/dirGlyph\(view\),'outcome-dir'/.test(read('hit-rows.js')), 'the corner arrow of the row and the mark: one glyph owner');
-  assert.ok(/\.veh-shot\[data-side=ally\]\{/.test(read('rows.css').replace(/\.hit\[data-side=ally\] \.outcome-dir,\.hit\[data-side=ally\] \.hit-damage,/, '')) &&
-    /\.hit\[data-side=enemy\] \.outcome-dir,\.hit\[data-side=enemy\] \.hit-damage,\.veh-shot\[data-side=enemy\]\{color:var\(--red\)\}/.test(read('rows.css')), 'the colours of the row, one rule');
-});
-ok('showInList: a list that does not scroll is left alone; one that scrolls shows the tile, no more than needed', () => {
-  const showInList = new Function(takeFunction(PB, 'showInList') + '\nreturn showInList;')();
-  const fixed = { scrollHeight: 200, clientHeight: 200, scrollTop: 0 };
-  showInList(fixed, { offsetTop: 180, offsetHeight: 30 }); assert.strictEqual(fixed.scrollTop, 0);
-  const list = { scrollHeight: 600, clientHeight: 200, scrollTop: 0 };
-  showInList(list, { offsetTop: 300, offsetHeight: 30 }); assert.strictEqual(list.scrollTop, 130, 'below: its bottom at the box\'s bottom');
-  showInList(list, { offsetTop: 150, offsetHeight: 30 }); assert.strictEqual(list.scrollTop, 130, 'in view: unmoved');
-  showInList(list, { offsetTop: 40, offsetHeight: 30 }); assert.strictEqual(list.scrollTop, 40, 'above: its top at the box\'s top');
+  assert.strictEqual(P.other({ view: 'incoming', shooter: 2, target: 1, key: 'h4', hits: [{ target: 1, damage: 0, points: [] }] }).id, 2);
+  assert.strictEqual(P.other({ view: 'incoming', shooter: null, target: 1, key: 'h5', hits: [] }), null);
+  assert.strictEqual(P.other({ view: 'outgoing', shooter: 1, target: null, key: 's9', hits: [] }), null);
+  assert.ok(!/function (tileMarks|showInList)\(/.test(PB), 'the 1.41 mark and its list scroll are gone');
 });
 console.log('shot camera hand-over and other-vehicle mark: ' + passed + ' passed');

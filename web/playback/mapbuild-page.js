@@ -9,7 +9,7 @@
         the mod leaves out the resources they cover; outside the game the files must be there. <rawRoot><arena>/
         manifest.js (a classic script the mod's map_raw.py writes: names, sizes, the source entries' zip CRCs, every
         resource with its part) gives the keys; a map stored under them is the result (and gets its 'built|' record);
-     3. else a classic blob worker loads mapbuild.js + mapbuild9.js (from o.builderBase), the part scripts of the arena's own
+     3. else a classic blob worker loads sky.js + mapbuild.js + mapbuild9.js (from o.builderBase), the part scripts of the arena's own
         inputs and, when the builder first needs one of its resources, that resource's part, with importScripts (file://
         works there; fetch / XHR and new Worker(file) are blocked in CEF 109); the worker builds what is missing, stores it,
         posts it back. A build that needed a resource held back (or a LOD the mod copied in part) asks the mod once more for
@@ -72,7 +72,7 @@
     self.onmessage = async function (e) {
       var d = e.data, T = {}, t = performance.now(), t0 = t;
       try {
-        importScripts(d.base + 'mapbuild.js', d.base + 'mapbuild9.js'); T.loadBuilder = performance.now() - t; t = performance.now();
+        importScripts(d.base + 'sky.js', d.base + 'mapbuild.js', d.base + 'mapbuild9.js');   // sky.js: the panorama's horizon row (29.11) T.loadBuilder = performance.now() - t; t = performance.now();
         var raw = new MapBuild.Raw(); raw.manifest = d.manifest;
         self.MapRaw = { put: function (n, s) { raw.put(n, s); }, manifest: function () {} };
         var loaded = {}, resMs = 0;
@@ -114,7 +114,8 @@
   }
   // the raw set's format the builder reads (map_raw.MANIFEST_VERSION): an older set on disk is the one the mod is copying
   // again - read meanwhile (the page's look while it waits), it would be built from the old files
-  var RAW_VERSION = 5;   // 4 (21.11): the map's scenarios (scenario.json); 5 (29.11, BACKLOG 148): sky.dds, objects to the chunks' end
+  var RAW_VERSION = 6;   // 4 (21.11): the map's scenarios (scenario.json); 5 (29.11, BACKLOG 148): sky.dds, objects to the chunks' end;
+  //                       6 (29.11, BACKLOG 148): outland/height_0.png (the far relief)
   var manifests = {};
   window.MapRaw = { manifest: function (m) { manifests[m.arena] = m; }, put: function () {} };
   function manifest(arena, rawRoot) {

@@ -7,6 +7,10 @@
 //  - the map builder on Fjords as the mod copies it now (local fixture, tests/far_backdrop_fixture.py; skipped when
 //    absent): the extent 'chunks' keeps the objects and trees between 560 and 700 m, the default does not; the two are
 //    stored under different keys; the game's sky decodes to 4096x1024; without sky.dds the page draws the drawn sky.
+//  - the far relief (29.11, the outland's near cascade, Settings > outside > far relief): the fog float's switch, the
+//    page's module (web/playback/far-relief.js), the switch in Settings, the builder's mesh on the three maps the mod
+//    copies (local fixtures: Fjords, and Prokhorovka / Pilsen when tests/far_backdrop_fixture.py made them) - its hole
+//    under the map, its rim below the map's ground, its size; a map without the file has none.
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
 const ROOT = path.join(__dirname, '..');
@@ -23,8 +27,8 @@ ok('sky choice: game falls to drawn without a panorama, the others stay', () => 
   assert.strictEqual(S.mode('game', SKY), 'game');
   assert.strictEqual(S.mode('drawn', SKY), 'drawn');
   assert.strictEqual(S.mode('off', SKY), 'off');
-  assert.strictEqual(S.mode('nonsense', SKY), 'game');
-  assert.strictEqual(S.DEFAULT, 'game');
+  assert.strictEqual(S.mode('nonsense', SKY), 'off');
+  assert.strictEqual(S.DEFAULT, 'off');
 });
 ok('sky colours: off black, drawn the gradient, game the panorama\'s own (drawn where one is missing)', () => {
   assert.deepStrictEqual(S.colours('off', SKY).band, S.BLACK);
@@ -47,17 +51,61 @@ ok('panorama mapping: eye level at v0, the dome\'s u (0.25 at atan2(z, x) = -180
   const R = Object.assign({}, SKY, { row0: [0, 1], row2: [-1, 0] });   // the dome's x axis to the north
   t = S.uv([0, 0, -1], R); assert.ok(near(t[0], 0.25), String(t));   // the dome's -x is world south
 });
+// 29.11 after 1.42 (the user: the painted mountains under the horizon line, the sky too bright, an empty band between the
+// map's edge and the picture): the measured horizon row at eye level, raised by the slider; the look and the brightness
+// in the fog's one free float
+ok('horizon: the picture\'s measured row (v 0.743) at eye level, the slider raises it in degrees, clamped to +-10', () => {
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  assert.strictEqual(S.HORIZON_V, 0.743);
+  assert.ok(near(S.eyeV(0, SKY), 0.743) && near(S.eyeV(undefined, SKY), 0.743) && near(S.eyeV('x', null), 0.743));
+  assert.ok(near(S.eyeV(9, SKY), 0.743 + 0.0821), 'raised 9 degrees: a row 9 degrees lower in the picture at eye level');
+  assert.ok(near(S.eyeV(-30, SKY), 0.743 - 10 / 90 * 0.821), 'clamped');
+  // the raised picture: its horizon row seen 9 degrees up
+  const v = S.eyeV(9, SKY), t = S.uv([Math.cos(9 * Math.PI / 180), Math.sin(9 * Math.PI / 180), 0], Object.assign({}, SKY, { v0: v }));
+  assert.ok(near(t[1], 0.743), String(t));
+});
+ok('the fog\'s free float carries the look and the brightness; out of range reads the default', () => {
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  [['off', 0], ['drawn', 1], ['game', 2]].forEach(([m, g]) => [0.3, 0.7, 1, 1.5].forEach(b => {
+    const u = S.unlook(S.look(m, b)); assert.ok(u[0] === g && near(u[1], b), m + ' ' + b + ': ' + u);
+  }));
+  assert.ok(near(S.unlook(S.look('game', 9))[1], 1.5) && near(S.unlook(S.look('game', 'x'))[1], S.BRIGHT.def));
+  assert.ok(/skyCol5d\( d, g \) \* \( h - 4\.0 \* g \)/.test(S.LOOK_GLSL), 'the shader decodes it the same way');
+});
+ok('the fog\'s float also carries the far relief\'s switch (16 on top), the look and the brightness unchanged by it', () => {
+  const near = (a, b) => Math.abs(a - b) < 1e-9;
+  [['off', 0], ['drawn', 1], ['game', 2]].forEach(([m, g]) => [0.3, 1.5].forEach(b => [false, true].forEach(far => {
+    const f = S.look(m, b, far), u = S.unlook(f);
+    assert.ok(u[0] === g && near(u[1], b) && u[2] === (far ? 1 : 0), m + ' ' + b + ' ' + far + ': ' + u);
+    assert.strictEqual(f >= 16, far, 'the fog chunk tells the switch by fogFar >= 16');
+  })));
+  assert.strictEqual(S.look('game', 0.7), S.look('game', 0.7, false), 'no switch given: off');
+  assert.ok(/float h = f >= 16\.0 \? f - 16\.0 : f;/.test(S.LOOK_GLSL));
+});
 
 // ---------------------------------------------------------------- the page's controls and the settings store
 const html = read('web/playback.html'), js = read('web/playback/playback.js');
+ok('Settings > Sky: horizon, brightness and haze sliders with sky.js\'s ranges and defaults, remembered by the store', () => {
+  const set = html.indexOf('id="settings"');
+  [['rng-sky-hor', S.RAISE, 'sky-hor-v'], ['rng-sky-bright', S.BRIGHT, 'sky-bright-v'], ['rng-sky-haze', S.HAZE, 'sky-haze-v']].forEach(([id, R, v]) => {
+    const m = new RegExp('<input type="range" id="' + id + '" min="([^"]+)" max="([^"]+)" step="[^"]+" value="([^"]+)"').exec(html);
+    assert.ok(m, id); assert.deepStrictEqual([+m[1], +m[2], +m[3]], [R.min, R.max, R.def], id);
+    assert.ok(html.indexOf('id="' + id + '"') > set && html.indexOf('id="' + v + '"') > 0, id + ' in Settings, its value beside it');
+    assert.ok(new RegExp("\\$\\('" + id + "'\\)\\.oninput").test(js), id + ' handled');
+    assert.ok(!/data-mod-setting|data-shared-setting/.test(new RegExp('<input type="range" id="' + id + '"[^>]*>').exec(html)[0]), id + ' remembered');
+  });
+  assert.ok(/fogColor : skyLook\( normalize\( vHazeW \), fogFar \)/.test(js), 'the haze and the rim fade go into the sky\'s look at its brightness');
+  assert.ok(/gl_FragColor = vec4\( sc \* uSkyB, 1\.0 \)/.test(js), 'the sphere at the same brightness');
+  assert.ok(/scene\.fog\.far = BullbaSky\.look\(skyMode, bright, farOn\)/.test(js));
+});
 function options(id) {
   const m = new RegExp('<select id="' + id + '"[^>]*>([\\s\\S]*?)</select>').exec(html); assert.ok(m, id);
   return [...m[1].matchAll(/<option value="([^"]*)"( selected)?>/g)].map(x => ({ value: x[1], selected: !!x[2] }));
 }
-ok('top line: the sky is a choice off / drawn / game, game by default; the old switch is gone', () => {
+ok('top line: the sky is a choice off / drawn / game, off by default (the user on 1.42); the old switch is gone', () => {
   const o = options('sel-sky');
   assert.deepStrictEqual(o.map(x => x.value), ['off', 'drawn', 'game']);
-  assert.deepStrictEqual(o.filter(x => x.selected).map(x => x.value), ['game']);
+  assert.deepStrictEqual(o.filter(x => x.selected).map(x => x.value), ['off']);
   const top = html.indexOf('<div id="topline"'), sky = html.indexOf('id="sel-sky"'), set = html.indexOf('id="settings"');
   assert.ok(top > 0 && sky > top && (set < 0 || set > sky || set < top), 'in the top line');
   assert.ok(!/id="sw-sky"/.test(html) && !/\$\('sw-sky'\)/.test(js), 'no sky checkbox left');
@@ -71,6 +119,98 @@ ok('Settings: the outside extent beside the outside look, 60 m by default', () =
   const a = html.indexOf('id="sel-outside"'), b = html.indexOf('id="sel-extent"'), lab = html.lastIndexOf('<label', a);
   assert.ok(b > a && html.indexOf('</label>', lab) > b, 'in the outside label');
   assert.ok(/extent: settingStore\.peek\(\$\('sel-extent'\)\) === 'chunks'/.test(js), 'the map asked for with the stored extent');
+});
+ok('Settings: the far relief switch beside the outside choices, off by default, remembered, its tooltip marked experimental', () => {
+  const m = /<label title="([^"]*)"><input type="checkbox" id="sw-far"( checked)?> far relief<\/label>/.exec(html);
+  assert.ok(m, 'the switch'); assert.ok(!m[2], 'off by default');
+  assert.ok(/^Far relief \(experimental\)&#10;[^&]+\.&#10;• /.test(m[1]), 'title, one sentence, then points: ' + m[1].slice(0, 80));
+  const set = html.indexOf('id="settings"'), out = html.indexOf('id="sel-extent"'), sw = html.indexOf('id="sw-far"');
+  assert.ok(set > 0 && sw > out && sw - out < 1500, 'in Settings, after the outside extent');
+  assert.ok(/\$\('sw-far'\)\.onchange = function \(\) \{ setFar\(this\.checked\); \}/.test(js), 'handled');
+  assert.ok(html.indexOf('playback/far-relief.js') > 0 && html.indexOf('playback/far-relief.js') < html.indexOf('playback/playback.js'), 'far-relief.js before playback.js');
+  assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far\);/.test(js), 'built after the ground');
+  assert.ok(/far: A\.far \|\| null/.test(js), 'the arena record\'s far relief reaches the map data');
+  assert.ok(/fogFar >= 16\.0 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
+});
+ok('far-relief.js: usable records, the fade to the cascade\'s nearest edge, linear colours, the mesh hidden and shadowless', () => {
+  vm.runInThisContext(read('web/playback/far-relief.js'), { filename: 'far-relief.js' });
+  const FR = globalThis.BullbaFarRelief, far = { pos: new Float32Array(9), col: new Uint8Array([255, 0, 128, 0, 0, 0, 0, 0, 0]), idx: new Uint16Array([0, 1, 2]), verts: 3, tris: 1,
+    cascade: [-2800, -15, -2800, 2800, 400, 2800] };
+  assert.ok(FR.usable(far) && !FR.usable(null) && !FR.usable({ verts: 0 }));
+  assert.deepStrictEqual(FR.fade(60, far, [-500, -500, 500, 500]), [575, 2300]);
+  assert.deepStrictEqual(FR.fade(800, far, [-500, -500, 500, 500]), [800, 2300], 'never before the built margin');
+  assert.deepStrictEqual(FR.fade(60, far, [-500, -500, 300, 500]), [575, 2300], 'the nearest edge');
+  const c = FR.colours(far.col); assert.ok(Math.abs(c[0] - 1) < 1e-6 && c[1] === 0 && Math.abs(c[2] - Math.pow(128 / 255, 2.2)) < 1e-6);
+  class Attr { constructor(a, n) { this.array = a; this.itemSize = n; } }
+  const T = { BufferAttribute: Attr, BufferGeometry: class { constructor() { this.attributes = {}; } setAttribute(n, a) { this.attributes[n] = a; } setIndex(a) { this.index = a; } computeVertexNormals() { this.normals = true; } computeBoundingSphere() {} },
+    MeshLambertMaterial: class { constructor(o) { Object.assign(this, o); } }, Mesh: class { constructor(g, m) { this.geometry = g; this.material = m; } } };
+  const u = { value: 1 }, mesh = FR.mesh(T, far, u);
+  assert.ok(mesh.visible === false && mesh.castShadow === false && mesh.receiveShadow === false && mesh.geometry.normals);
+  assert.ok(mesh.material.vertexColors && mesh.material.polygonOffset);
+  const sh = { uniforms: {}, fragmentShader: 'a\n#include <color_fragment>\nb' }; mesh.material.onBeforeCompile(sh);
+  assert.strictEqual(sh.uniforms.uOutside, u, 'the ground\'s own outside uniform');
+  assert.ok(/uOutside > 0\.5/.test(sh.fragmentShader) && /uniform float uOutside;/.test(sh.fragmentShader));
+  // the far ring (cascade 1): the fade then completes at ITS nearest edge
+  const ring = Object.assign({}, far, { ring: Object.assign({}, far, { cascade: [-21000, -20, -21000, 21000, 1100, 21000] }) });
+  assert.ok(FR.ringUsable(ring) && !FR.ringUsable(far));
+  assert.deepStrictEqual(FR.fade(60, ring, [-500, -500, 500, 500]), [5125, 20500]);
+  assert.strictEqual(FR.mesh(T, ring.ring, u, 'far ring').name, 'far ring');
+});
+// 29.11 (BACKLOG 148, the user: what lies 21 km away must not share the depth of what lies 3 m away): the far scenery in a
+// pass of its own, the map's pass fitted to the map
+ok('depth by distance: the step of a 24-bit depth buffer is set by the near plane, hardly by the far one', () => {
+  const FR = globalThis.BullbaFarRelief, near = (a, b, e) => Math.abs(a - b) < e;
+  assert.ok(near(FR.depthStep(1000, 0.25, 4000), 1e6 / (0.25 * 16777216) * (3999.75 / 4000), 1e-12));
+  const a = FR.depthStep(1600, 0.25, 4000), b = FR.depthStep(1600, 0.25, 1800);
+  assert.ok(a > 0.6 && a < 0.62 && (a - b) / a < 1e-4, a + ' / ' + b);   // the far plane 4 000 -> 1 800 m: under 0.01 %
+  assert.ok(near(FR.depthStep(1600, 10, 1800) * 40, a, 0.01), 'the near plane 0.25 -> 10 m: 40 times finer');
+  assert.ok(FR.depthStep(21000, 0.25, 30000) > 100, 'one range for both: a step of over 100 m at 21 km');
+});
+ok('depth by distance: the passes\' planes from the camera, the map and the far layers', () => {
+  const FR = globalThis.BullbaFarRelief, k = Math.sqrt(1 + 0.52 ** 2 + 0.92 ** 2);
+  const map = [-560, -11, -560, 560, 154, 560], c0 = { ext: [-2800, -27, -2800, 2800, 206, 2800], hole: [-520, -520, 520, 520], on: true },
+    c1 = { ext: [-21000, -35, -21000, 21000, 1100, 21000], hole: [-2400, -2400, 2400, 2400], on: true };
+  // a camera low on the map, sky off, relief off: one pass, near at the ground's 0.25 m, far to the map's far corner + 200 m
+  let s = FR.split({ p: [0, 5, 0], k, map, clear: 0, sky: false, fogEnd: 2600, skyR: 3000 }, [Object.assign({}, c0, { on: false }), Object.assign({}, c1, { on: false })]);
+  assert.strictEqual(s.far, null); assert.strictEqual(s.main[0], 0.25);
+  assert.ok(Math.abs(s.main[1] - (Math.hypot(560, 149, 560) + 200)) < 1e-6, String(s.main));
+  // the relief on and the sky on, the camera over the map: both layers in the far pass, the map's far plane unchanged
+  s = FR.split({ p: [0, 5, 0], k, map, clear: 0, sky: true, fogEnd: null, skyR: 3000 }, [c0, c1]);
+  assert.deepStrictEqual(s.inFar, [true, true]); assert.deepStrictEqual(s.shown, [true, true]);
+  assert.ok(Math.abs(s.main[1] - (Math.hypot(560, 149, 560) + 200)) < 1e-6);
+  assert.ok(Math.abs(s.far[0] - 520 / k) < 1e-6 && s.far[1] > Math.hypot(21000, 1095, 21000), String(s.far));
+  assert.ok(FR.depthStep(21000, s.far[0], s.far[1]) < 0.2, 'the far ring resolved to under 20 cm at 21 km');
+  assert.ok(s.skyR / k >= s.far[0] && s.skyR <= s.far[1], 'the sky sphere inside the far planes');
+  // the camera beyond cascade 0's hole (over the map's rim): cascade 0 drawn in the map's pass, its far plane grown to it
+  s = FR.split({ p: [540, 30, 0], k, map, clear: 0, sky: true, fogEnd: null, skyR: 3000 }, [c0, c1]);
+  assert.deepStrictEqual(s.inFar, [false, true]); assert.ok(s.main[1] > Math.hypot(3340, 57, 2800), String(s.main));
+  // a camera high above the map: the map's near plane rises with its clearance, to 10 m at most
+  s = FR.split({ p: [0, 700, 0], k, map, clear: 100, sky: true, fogEnd: null, skyR: 3000 }, [c0, c1]);
+  assert.strictEqual(s.main[0], FR.NEAR_CAP);
+  s = FR.split({ p: [0, 164, 0], k, map, clear: 6, sky: false, fogEnd: null, skyR: 3000 }, [c0, c1]);
+  assert.ok(Math.abs(s.main[0] - 10 / k) < 1e-9, 'the box\'s 10 m beat the 6 m clearance: ' + s.main[0]);
+  // the linear fog to black: a layer wholly beyond its end is not drawn (nothing but black to draw)
+  s = FR.split({ p: [0, 5, 0], k, map, clear: 0, sky: false, fogEnd: 2000, skyR: 3000 }, [c0, c1]);
+  assert.deepStrictEqual(s.shown, [true, false]);
+  // the sky alone: a far pass for the sphere only
+  s = FR.split({ p: [0, 5, 0], k, map, clear: 0, sky: true, fogEnd: null, skyR: 3000 }, [Object.assign({}, c0, { on: false })]);
+  assert.ok(s.far && s.skyR === 3000 && s.far[1] >= 3000);
+});
+ok('depth by distance: the clearance grid takes the highest ground within 120 m less 100 m, at most 100 m', () => {
+  const FR = globalThis.BullbaFarRelief, t = { x0: -100, z0: -100, cell: 2, nx: 101, nz: 101, hmin: 0 }, h = new Uint16Array(101 * 101);
+  h[50 * 101 + 50] = 5000;   // 50 m at the centre
+  const g = FR.topGrid(t, h);
+  assert.strictEqual(g.c, 50); assert.strictEqual(Math.max.apply(null, Array.from(g.top)), 50);
+  assert.strictEqual(FR.clearance(g, [0, 400, 0]), 100); assert.strictEqual(FR.clearance(g, [0, 180, 0]), 30); assert.strictEqual(FR.clearance(g, [0, 120, 0]), 0);
+  assert.strictEqual(FR.clearance(g, [5000, 10, 5000]), 100, 'off the map: nothing of it within reach');
+});
+ok('the page draws the far pass first, then the map with the depth cleared; the sky in the far pass', () => {
+  assert.ok(/farScene\.add\(skyMesh\)/.test(js) && !/\bscene\.add\(skyMesh\)/.test(js), 'the sky sphere in the far scene');
+  const d = js.slice(js.indexOf('function drawView()'), js.indexOf('function drawView()') + 2500);
+  assert.ok(d.indexOf('renderer.render(farScene, farCam)') > 0 && d.indexOf('renderer.autoClearColor = false') > d.indexOf('renderer.render(farScene, farCam)') &&
+    d.indexOf('renderer.render(scene, camera)', d.indexOf('renderer.autoClearColor = false')) > 0, 'far pass, then the map without clearing the colour');
+  assert.ok(/fitDepth\(\); if \(shotView\) shotView\.paint\(t, now\); cutUpdate\(\); drawView\(\);/.test(js), 'the frame draws the view');
+  assert.strictEqual((js.match(/renderer\.render\(scene, camera\)/g) || []).length, 2, 'only drawView draws the scene by the camera');
 });
 ok('the settings store keeps, restores and resets both choices; a stored sky switch is not read', () => {
   const ls = {}, win = { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } },
@@ -90,16 +230,16 @@ ok('the settings store keeps, restores and resets both choices; a stored sky swi
   let p = mk();
   assert.strictEqual(p.st.peek(p.ext), 'chunks', 'peek before restore (the map is asked for with it)');
   p.st.restore();
-  assert.strictEqual(p.sky.value, 'game', 'a stored sky switch is not read: the new default holds');
+  assert.strictEqual(p.sky.value, 'off', 'a stored sky switch is not read: the new default holds');
   assert.strictEqual(p.ext.value, 'chunks'); assert.deepStrictEqual(p.ext.ran, ['chunks'], 'the handler runs once with it');
   p.sky.value = 'drawn'; p.st.saveNow();
   p = mk(); p.st.restore();
   assert.strictEqual(p.sky.value, 'drawn'); assert.strictEqual(p.ext.value, 'chunks');
   p.st.reset();
-  assert.strictEqual(p.sky.value, 'game'); assert.strictEqual(p.ext.value, 'border'); assert.ok(!('k' in ls), 'reset clears the box');
+  assert.strictEqual(p.sky.value, 'off'); assert.strictEqual(p.ext.value, 'border'); assert.ok(!('k' in ls), 'reset clears the box');
   ls.k = JSON.stringify({ v: 7, values: { 'sel-sky': 'blue', 'sel-extent': 'far' } });
   p = mk(); p.st.restore();
-  assert.strictEqual(p.sky.value, 'game'); assert.strictEqual(p.ext.value, 'border');
+  assert.strictEqual(p.sky.value, 'off'); assert.strictEqual(p.ext.value, 'border');
 });
 
 // ---------------------------------------------------------------- the map builder on Fjords
@@ -107,11 +247,11 @@ const FIX = path.join(ROOT, 'tests', 'fixtures-local', 'far-backdrop-2026-11-29'
 if (!fs.existsSync(path.join(FIX, 'manifest.js'))) { console.log('SKIP the builder checks: the Fjords copy is not on this machine (tests/far_backdrop_fixture.py makes it)'); console.log('# ' + passed + ' passed'); process.exit(0); }
 ['mapbuild.js', 'mapbuild9.js'].forEach(f => vm.runInThisContext(read('web/playback/' + f), { filename: f }));
 const MB = globalThis.MapBuild;
-function loadRaw() {
-  const raw = new MB.Raw();
+function loadRaw(dir) {
+  const raw = new MB.Raw(), D = dir || FIX;
   const ctx = { MapRaw: { put: (n, s) => raw.put(n, s), manifest: m => { raw.manifest = m; } } }; vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(FIX, 'manifest.js'), 'utf8'), ctx);
-  raw.manifest.parts.forEach(p => vm.runInContext(fs.readFileSync(path.join(FIX, p), 'utf8'), ctx));
+  vm.runInContext(fs.readFileSync(path.join(D, 'manifest.js'), 'utf8'), ctx);
+  raw.manifest.parts.forEach(p => vm.runInContext(fs.readFileSync(path.join(D, p), 'utf8'), ctx));
   raw.loadRes = e => { throw new Error('not in the parts: ' + e.path); };
   return raw;
 }
@@ -127,7 +267,11 @@ function strip(map, lo, hi) {
 (async () => {
   const man = loadRaw().manifest;
   ok('the raw set is the mod\'s new format and lists the sky panorama', () => {
-    assert.strictEqual(man.version, 5);
+    assert.strictEqual(man.version, 6);
+    const o = man.files.find(x => x.name === 'outland/height_0.png'); assert.ok(o, 'the outland\'s near cascade listed');
+    assert.deepStrictEqual(Array.from(o.box), [-2800, -215, -2800, 2800, 400, 2800]); assert.ok(/outland\/height_map_cascade_0\.png$/.test(o.path));
+    const o1 = man.files.find(x => x.name === 'outland/height_1.png'); assert.ok(o1, 'the outland\'s far cascade listed (29.11, still format 6)');
+    assert.deepStrictEqual(Array.from(o1.box), [-21000, -200, -21000, 21000, 1100, 21000]); assert.ok(/outland\/height_map_cascade_1\.png$/.test(o1.path));
     const f = man.files.find(x => x.name === 'sky.dds'); assert.ok(f, 'sky.dds listed');
     assert.ok(/skyboxes\/.*forward\.dds$/i.test(f.path), f.path);
   });
@@ -143,6 +287,12 @@ function strip(map, lo, hi) {
     assert.deepStrictEqual(wide.arena.box, [-700, -700, 700, 700]); assert.strictEqual(wide.arena.extent, 'chunks');
     assert.ok(sw.vis > 50 && sw.trees > 100, JSON.stringify(sw));
     assert.ok(wide.arena.terrain.nx > def.arena.terrain.nx);
+    // 29.11: its east and north lines (+700 m, on the next chunk, which is not there) read inside the last chunk - not the
+    // map's lowest height (a 2 m wall down at those ends before)
+    const t = wide.arena.terrain; let low = 0;
+    for (let j = 0; j < t.nz; j++) if (t.heights[j * t.nx + t.nx - 1] === 0) low++;
+    for (let i = 0; i < t.nx; i++) if (t.heights[(t.nz - 1) * t.nx + i] === 0) low++;
+    assert.ok(low < 3, 'samples at the lowest height on the +700 m lines: ' + low);
   });
   ok('the two maps are stored apart: the default keeps its keys, the wide one carries ~chunks', () => {
     const a = MB.keys(man, 'ctf'), b = MB.keys(man, 'ctf', 'chunks');
@@ -157,12 +307,131 @@ function strip(map, lo, hi) {
     [s.zen, s.band, s.below].forEach(c => assert.ok(c && c.every(v => v >= 0 && v <= 1), String(c)));
     assert.ok(s.zen[2] > s.below[2], 'the sky above brighter than the ground below');
     assert.strictEqual(S.mode('game', s), 'game');
+    assert.strictEqual(s.v0, S.HORIZON_V, 'the colour bands sampled at sky.js\'s horizon row (one owner)');
   });
-  const raw = loadRaw(); delete raw.b64['sky.dds']; delete raw.bytes['sky.dds'];
+  // the far relief: the hole under the map's own ground, its rim below that ground, its size
+  function farChecks(name, A, raw) {
+    const F = A.far, b = A.box, P = F.pos, I = F.idx, t = A.terrain;
+    assert.ok(F, name + ': arena.far');
+    assert.ok(F.verts > 1000 && F.verts < 4000 && F.tris > 4000 && F.tris < 7000, name + ' ' + F.verts + ' / ' + F.tris);
+    assert.strictEqual(I.length, F.tris * 3); assert.ok(I instanceof Uint16Array);
+    const hMap = (x, z) => { const i = Math.round((x - t.x0) / t.cell), j = Math.round((z - t.z0) / t.cell); return t.hmin + t.heights[Math.min(t.nz - 1, j) * t.nx + Math.min(t.nx - 1, i)] / 100; };
+    const s = MB.FAR.step, inner = [b[0] + s * 0.99, b[1] + s * 0.99, b[2] - s * 0.99, b[3] - s * 0.99];
+    let edge = 0, strip = 0, lo = Infinity, hi = -Infinity;
+    for (let k = 0; k < I.length; k += 3) {
+      const cx = (P[3 * I[k]] + P[3 * I[k + 1]] + P[3 * I[k + 2]]) / 3, cz = (P[3 * I[k] + 2] + P[3 * I[k + 1] + 2] + P[3 * I[k + 2] + 2]) / 3;
+      assert.ok(!(cx > inner[0] && cx < inner[2] && cz > inner[1] && cz < inner[3]), name + ': a triangle in the hole at ' + cx + ',' + cz);
+    }
+    for (let k = 0; k < F.verts; k++) {
+      const x = P[3 * k], y = P[3 * k + 1], z = P[3 * k + 2], d = Math.max(b[0] - x, x - b[2], b[1] - z, z - b[3]);
+      lo = Math.min(lo, x, z); hi = Math.max(hi, x, z);
+      if (d > 1e-3) continue;
+      assert.ok(y <= hMap(x, z) - 0.49, name + ': rim vertex above the map at ' + x + ',' + z + ': ' + y + ' / ' + hMap(x, z));
+      if (d > -1e-3) edge++; else strip++;
+    }
+    assert.ok(edge > 100 && strip > 80, name + ' edge ' + edge + ' strip ' + strip);
+    assert.deepStrictEqual([lo, hi], [F.cascade[0], F.cascade[3]], name + ': to the cascade\'s edge');
+    assert.ok(F.col.length === F.verts * 3 && /^plain: the map's ground near the rim/.test(F.colour), F.colour);
+    return { verts: F.verts, tris: F.tris, rim: F.rim };
+  }
+  // the far ring (cascade 1, 29.11): a hole under cascade 0's box, its strip under cascade 0 sunk below cascade 0's mesh,
+  // its size, to its own cascade's edge
+  function ringChecks(name, A) {
+    const F = A.far, R = F.ring, P = R.pos, I = R.idx, c = R.cascade, b = R.box, h = R.hole;
+    assert.ok(R && R.verts > 1000 && R.verts < 2000 && R.tris > 2000 && R.tris < 3500, name + ' ring ' + (R && R.verts) + ' / ' + (R && R.tris));
+    assert.strictEqual(I.length, R.tris * 3); assert.ok(I instanceof Uint16Array && R.col.length === R.verts * 3);
+    assert.deepStrictEqual(b, [F.cascade[0], F.cascade[2], F.cascade[3], F.cascade[5]], name + ': round cascade 0\'s box');
+    assert.ok(h[0] > b[0] && h[2] < b[2] && h[1] > b[1] && h[3] < b[3], name + ': its hole inside cascade 0\'s box');
+    for (let k = 0; k < I.length; k += 3) {
+      const cx = (P[3 * I[k]] + P[3 * I[k + 1]] + P[3 * I[k + 2]]) / 3, cz = (P[3 * I[k] + 2] + P[3 * I[k + 1] + 2] + P[3 * I[k + 2] + 2]) / 3;
+      assert.ok(!(cx > h[0] && cx < h[2] && cz > h[1] && cz < h[3]), name + ': a ring triangle in its hole at ' + cx + ',' + cz);
+    }
+    let lo = Infinity, hi = -Infinity, strip = 0;
+    for (let k = 0; k < R.verts; k++) {
+      const x = P[3 * k], y = P[3 * k + 1], z = P[3 * k + 2];
+      lo = Math.min(lo, x, z); hi = Math.max(hi, x, z);
+      if (!(x > b[0] + 1 && x < b[2] - 1 && z > b[1] + 1 && z < b[3] - 1)) continue;
+      // under cascade 0: every cascade 0 vertex within 200 m at least 19 m above it
+      strip++;
+      for (let q = 0; q < F.verts; q++) {
+        const dx = F.pos[3 * q] - x, dz = F.pos[3 * q + 2] - z;
+        if (dx * dx + dz * dz < 4e4) assert.ok(F.pos[3 * q + 1] >= y + 19, name + ': ring strip vertex not under cascade 0 at ' + x + ',' + z);
+      }
+    }
+    assert.ok(strip >= 40, name + ' strip ' + strip);
+    assert.deepStrictEqual([lo, hi], [c[0], c[3]], name + ': to the far cascade\'s edge');
+    assert.ok(R.ext[0] === c[0] && R.ext[3] === c[3] && R.ext[4] > R.ext[1], name + ' extent ' + R.ext);
+    return { verts: R.verts, tris: R.tris, rim: R.rim };
+  }
+  ok('the far relief on Fjords: both extents, a hole under the map\'s ground, the rim below it, ~2 900 vertices', () => {
+    const a = farChecks('Fjords 60 m', def.arena), b = farChecks('Fjords map\'s end', wide.arena);
+    assert.deepStrictEqual(wide.arena.far.box, [-700, -700, 700, 700]); assert.deepStrictEqual(def.arena.far.box, [-560, -560, 560, 560]);
+    console.log('# far relief Fjords: 60 m ' + JSON.stringify(a) + ', map\'s end ' + JSON.stringify(b));
+  });
+  ok('the far ring on Fjords: round cascade 0, its strip under it, ~1 600 vertices; the same at the map\'s end', () => {
+    const a = ringChecks('Fjords 60 m', def.arena), b = ringChecks('Fjords map\'s end', wide.arena);
+    assert.deepStrictEqual(a, b, 'the ring does not depend on the map\'s extent');
+    console.log('# far ring Fjords: ' + JSON.stringify(a));
+  });
+  ok('water: rectangles at one level cut apart where they overlap, others kept; Fjords\' two levels untouched', () => {
+    const W = MB.waterPieces([{ x0: 0, z0: 0, x1: 10, z1: 10, y: 1 }, { x0: 5, z0: 5, x1: 20, z1: 8, y: 1 }, { x0: 0, z0: 0, x1: 30, z1: 30, y: 2 }]);
+    const area = W.filter(w => w.y === 1).reduce((s, w) => s + (w.x1 - w.x0) * (w.z1 - w.z0), 0);
+    assert.strictEqual(area, 100 + 15 * 3 - 5 * 3, 'the union of the two');
+    for (let i = 0; i < W.length; i++) for (let j = i + 1; j < W.length; j++) {
+      const p = W[i], q = W[j]; if (p.y !== q.y) continue;
+      assert.ok(Math.min(p.x1, q.x1) <= Math.max(p.x0, q.x0) || Math.min(p.z1, q.z1) <= Math.max(p.z0, q.z0), 'overlap ' + JSON.stringify([p, q]));
+    }
+    assert.deepStrictEqual(W[W.length - 1], { x0: 0, z0: 0, x1: 30, z1: 30, y: 2 });
+    assert.strictEqual(def.arena.water.length, 2, 'Fjords: the lake over the sea, two levels, both kept');
+  });
+  {
+    const raw1 = loadRaw(); delete raw1.b64['outland/height_1.png']; delete raw1.bytes['outland/height_1.png'];
+    const one = await MB.build(raw1, { gameplay: 'ctf', minimapFit: false, cache: null });
+    ok('a map without the far cascade\'s file: the near relief alone, no ring', () => {
+      assert.ok(one.arena.far && one.arena.far.verts === def.arena.far.verts); assert.strictEqual(one.arena.far.ring, null);
+    });
+  }
+  const raw = loadRaw(); delete raw.b64['sky.dds']; delete raw.bytes['sky.dds']; delete raw.b64['outland/height_0.png']; delete raw.bytes['outland/height_0.png'];
   const none = await MB.build(raw, { gameplay: 'ctf', minimapFit: false, cache: null });
   ok('a map without the panorama: no sky in the arena, the game choice draws the drawn sky', () => {
     assert.strictEqual(none.arena.sky, null);
     assert.strictEqual(S.mode('game', none.arena.sky), 'drawn');
   });
+  ok('a map without the outland file: no far relief (nothing drawn, nothing invented)', () => {
+    assert.strictEqual(none.arena.far, null);
+  });
+  ok('the grid lines: the box\'s edges on lines, about 40 m inside, growing outward to 250 m, ending on the cascade\'s edge', () => {
+    [[-560, 560], [-700, 700], [-512.5, 487.5]].forEach(([a0, a1]) => {
+      const X = MB.farAxis(a0, a1, -2800, 2800), v = X.v;
+      assert.strictEqual(v[0], -2800); assert.strictEqual(v[v.length - 1], 2800);
+      assert.strictEqual(v[X.lo], a0); assert.ok(Math.abs(v[X.lo + X.n] - a1) < 1e-9);
+      for (let i = 1; i < v.length; i++) assert.ok(v[i] - v[i - 1] > 19 && v[i] - v[i - 1] < 376, a0 + ': ' + v[i - 1] + ' -> ' + v[i]);
+      assert.ok(Math.abs((a1 - a0) / X.n - 40) < 20);
+    });
+  });
+  // the two other maps of the far backdrop's figures, when their copies are here (tests/far_backdrop_fixture.py)
+  for (const [arena, title] of [['05_prohorovka', 'Prokhorovka'], ['114_czech', 'Pilsen']]) {
+    const dir = path.join(FIX, '..', arena);
+    if (!fs.existsSync(path.join(dir, 'manifest.js'))) { console.log('SKIP the far relief on ' + title + ': no copy'); continue; }
+    const r = await MB.build(loadRaw(dir), { gameplay: 'ctf', minimapFit: false, cache: null });
+    ok('the far relief on ' + title + ': a hole under the map, the rim below its ground, the cascade read as on the map', () => {
+      const f = farChecks(title, r.arena);
+      // where the cascade under the map matches the map (Prokhorovka 1.5 m, Pilsen 0.4 m rms inside +-650 m, measured),
+      // the rim's difference is the 25 m minimum and the 0.5 m drop only
+      assert.ok(f.rim.meanAbs < 6, title + ' ' + JSON.stringify(f.rim));
+      console.log('# far relief ' + title + ': ' + JSON.stringify(f) + '; build ' + Math.round(r.times.far) + ' ms of ' + Math.round(r.times.total));
+    });
+    ok('the far ring on ' + title + ': round cascade 0, its strip under it', () => {
+      console.log('# far ring ' + title + ': ' + JSON.stringify(ringChecks(title, r.arena)));
+    });
+    if (arena === '114_czech') ok('water on Pilsen: its rivers\' overlapping rectangles at one level cut apart (6 -> 7 pieces)', () => {
+      const W = r.arena.water;
+      assert.strictEqual(W.length, 7);
+      for (let i = 0; i < W.length; i++) for (let j = i + 1; j < W.length; j++) {
+        const p = W[i], q = W[j]; if (Math.abs(p.y - q.y) >= 1e-3) continue;
+        assert.ok(Math.min(p.x1, q.x1) <= Math.max(p.x0, q.x0) || Math.min(p.z1, q.z1) <= Math.max(p.z0, q.z0), 'overlap ' + i + ' ' + j);
+      }
+    });
+  }
   console.log('# ' + passed + ' passed');
 })().catch(e => { console.error('not ok - ' + (e && e.stack || e)); process.exit(1); });

@@ -98,6 +98,16 @@
   .replay-head { display:flex; flex-direction:column; min-width:0; flex:0 1 auto; }
   .replay-sub { font-size:11px; line-height:14px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .replay-sub:empty { display:none; }
+  /* 29.11 after 1.42 (the user: one look for every clickable thing, rows.css --ctl-*): Replays' battle tile and battle list
+     rows over viewer.css's rules (Hits' own look stays as it is there): the frame, lighter on hover, the one radius; the
+     open tile and the chosen row pressed - the gold frame over the one gold fill (the open tile had no look of its own) */
+  #replay-pick.heading-tile { border-color:var(--ctl-frame); border-radius:var(--ctl-radius); }
+  #replay-pick.heading-tile:hover { border-color:var(--ctl-frame-hover); background:rgba(23,35,48,.15); }
+  #replay-pick.heading-tile[aria-expanded=true] { border-color:var(--gold); background:var(--ctl-press); }
+  #replay-menu .battle-option:not([data-result]), #replay-home .battle-option:not([data-result]) { border-left-color:var(--ctl-frame); }
+  #replay-menu .battle-option:hover, #replay-home .battle-option:hover { background:var(--tile); border-top-color:var(--ctl-frame-hover); border-right-color:var(--ctl-frame-hover); border-bottom-color:var(--ctl-frame-hover); }
+  #replay-menu .battle-option[aria-selected=true], #replay-home .battle-option[aria-selected=true] { border-top-color:var(--gold); border-right-color:var(--gold); border-bottom-color:var(--gold); background:var(--ctl-press); }
+  #replay-menu .battle-option[aria-selected=true]:not([data-result]), #replay-home .battle-option[aria-selected=true]:not([data-result]) { border-left-color:var(--gold); }
   #keep-replay.on { color:var(--gold); }
   #fullscreen svg { vertical-align:middle; }
   #settings { margin-top:4px; max-height:calc(100vh - 110px); overflow:auto; }
@@ -126,8 +136,13 @@
      the player under it); the mirrored enemy list puts the tier at its right edge. Hits' tile colour (#172330) at the panel
      opacity, Hits' pressed colour (#302d25) while followed (Z17) */
   .veh { display:flex; align-items:stretch; gap:2px; margin-bottom:1px; }
-  .veh-tile { position:relative; flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:4px; padding:1px 4px; cursor:pointer; border:1px solid #293849; border-radius:3px; overflow:hidden; }
-  .veh.follow .veh-tile { border-color:var(--gold); background-color:#302d25; }
+  /* 29.11 after 1.42 (the user: one look for every clickable thing, rows.css --ctl-*): the frame lighter on hover (the
+     side stripe kept: three sides), followed = pressed (the gold frame over the one gold fill), 'linked' - the vehicle of
+     the shots list's row under the pointer - the gold frame with no fill */
+  .veh-tile { position:relative; flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:4px; padding:1px 4px; cursor:pointer; border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius); overflow:hidden; }
+  .veh-tile:hover { border-top-color:var(--ctl-frame-hover); border-right-color:var(--ctl-frame-hover); border-bottom-color:var(--ctl-frame-hover); }
+  .veh.linked .veh-tile { border-top-color:var(--gold); border-right-color:var(--gold); border-bottom-color:var(--gold); }
+  .veh.follow .veh-tile { border-top-color:var(--gold); border-right-color:var(--gold); border-bottom-color:var(--gold); background-color:var(--ctl-press); }
   .veh .fill { position:absolute; top:0; bottom:0; left:0; width:100%; background:rgba(106,168,81,.32); pointer-events:none; }
   .tlist.enemy .veh .fill { left:auto; right:0; background:rgba(192,86,74,.34); }
   .veh.own .fill { background:rgba(208,170,82,.36); }
@@ -137,23 +152,38 @@
   .tlist.enemy .veh .nm .vt-line { flex-direction:row-reverse; }
   .tlist.enemy .veh .nm .vt-tier { text-align:right; }
   .tlist.enemy .veh .nm .vt-player { padding-left:0; padding-right:39px; text-align:right; }
-  /* Z15 (23.11): a row with no position at this moment - greyed, with a small grey triangle whose words say why */
-  .veh-shot { position:relative; flex:0 0 auto; align-self:center; text-shadow:0 1px 1px #000; }   /* 29.11: the open shot's other vehicle (playback.js shotMark; colour rows.css) */
-  /* 29.11 after 1.41 (the user): the shot's two actions on its shooter's tile (playback.js shotActions: play it, open it in
-     Bullba Hits) - an overlay at the tile's inner edge over the player line, the arrow's room kept beside it, so nothing
-     in the tile moves when they come; on the tile's colour, the icons' dark squares blend into it (rows.css .mod-link) */
-  .veh-acts { position:absolute; right:16px; bottom:1px; z-index:1; display:flex; gap:3px; padding:0 2px; border-radius:3px; background:#172330; }
-  .veh-acts[hidden] { display:none; }
-  .tlist.enemy .veh-acts { right:auto; left:16px; }
-  .veh-acts .sp-open-icon.mod-icon { width:16px; height:16px; }
-  .veh-out { position:relative; flex:0 0 auto; align-self:flex-end; width:0; height:0; margin:0 0 3px; border-left:4px solid transparent; border-right:4px solid transparent; border-bottom:7px solid #8a949e; cursor:help; }
-  .veh-out::after { content:""; position:absolute; left:-8px; top:-10px; width:16px; height:16px; }
-  .veh:not(.out) .veh-out { display:none; }
+  /* THE TILE'S STATE MARK (29.11 after 1.42, the user; playback.js tileState/STATE_ICON): in the place the shot arrow had,
+     at the tile's inner edge, its room kept always (nothing in the tile moves when it comes); a small drawing, its words in
+     its tooltip (outWhy): on the minimap only (spotted beyond the draw range), not spotted (no place), destroyed (a red
+     cross); a vehicle drawn in the world has none. The grey look (.out) and the dead look (.dead) come from the same state */
+  .veh-state { position:relative; flex:0 0 12px; width:12px; height:12px; align-self:center; color:#8a949e; cursor:help; }
+  .veh-state svg { display:block; width:12px; height:12px; filter:drop-shadow(0 1px 1px #000); }
+  .veh-state[data-state=minimap] { color:#9fb4c8; }
+  .veh-state[data-state=dead] { color:var(--red); }
+  .veh-state::after { content:""; position:absolute; left:-3px; top:-3px; width:18px; height:18px; }
+  .veh-state:not([data-state]), .veh-state[data-state=world] { cursor:inherit; pointer-events:none; }
   .veh.out .veh-tile { background-color:rgba(12,14,16,calc(.417*var(--panel-s))); }
   .veh.out .nm, .veh.out .vt-player { color:var(--dim); }
   .veh.dead .veh-tile { background-color:rgba(12,14,16,calc(.347*var(--panel-s))); }
   .veh.dead .nm, .veh.dead .vt-player { color:var(--dim); }
-  .veh.follow.out .veh-tile, .veh.follow.dead .veh-tile { background-color:#302d25; }
+  .veh.follow.out .veh-tile, .veh.follow.dead .veh-tile { background-color:var(--ctl-press); }
+  /* THE SHOT CHIPS (29.11 after 1.42, the user; playback.js paintChips, the model shots-panel.js chips): a strip beside each
+     team list on the scene's side (.tchips - a box of its own: the list scrolls and clips), one slot per row at its row's
+     height (placeChips), the chips in a row in it, the newest nearest the tile; nothing of the strip but the chips takes the
+     pointer (the scene under it stays draggable). A chip: the direction arrow and the damage or result in the shot's
+     colours (rows.css .veh-chip[data-side]), the one look of a clickable thing; its opacity is its fade (from the replay's
+     clock; the .25 s transition only smooths between the page's refreshes). The open shots list (z-index 5) stands over
+     its side's strip. */
+  .tchips { position:absolute; z-index:2; width:200px; overflow:hidden; pointer-events:none; }
+  .chip-row { position:absolute; left:0; right:0; display:flex; align-items:center; gap:2px; }
+  .tchips.enemy .chip-row { flex-direction:row-reverse; }
+  .veh-chip { pointer-events:auto; display:flex; align-items:baseline; gap:2px; min-height:0; height:18px; padding:0 4px; font:inherit; font-size:11px; line-height:16px;
+    font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--text); background:var(--tile); border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius);
+    text-shadow:0 1px 1px #000; cursor:pointer; transition:opacity .25s linear; }
+  .veh-chip:hover { background:var(--tile); border-color:var(--ctl-frame-hover); }
+  .veh-chip .chip-dir { font-size:12px; }
+  .veh-chip .chip-fig { font-weight:600; }
+  .veh-chip .chip-fig.none { font-weight:400; opacity:.8; }
   .dim { color:var(--dim); }
   /* Z11 (23.11): the bottom-right column over the time bar - the cost readout (Settings > cost readout) above the destruction
      list (Settings > destruction list), both off by default; one column, so the two never overlap; the shot bar's width
@@ -168,7 +198,7 @@
   #msg { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); font-size:13px; }
   /* 23.11: Replays' rows carry the format column (viewer.css .battle-option-formats) - five columns, Hits keeps four;
      with no battle open, the battles as rich tiles in the middle of the window (playback.js noBattle, battleRow) */
-  #replay-menu .battle-option, #replay-home .battle-option { grid-template-columns:minmax(0,1fr) auto auto auto auto; }
+  #replay-menu .battle-option, #replay-home .battle-option { grid-template-columns:minmax(0,1fr) auto auto auto auto; border-top-color:var(--ctl-frame); border-right-color:var(--ctl-frame); border-bottom-color:var(--ctl-frame); border-radius:var(--ctl-radius); }   /* the one look's frame and radius: see "the one look" above */
   #replay-home { position:absolute; left:50%; top:96px; transform:translateX(-50%); z-index:5; width:min(820px, calc(100% - 32px)); max-height:calc(100% - 128px); overflow:auto; display:flex; flex-direction:column; gap:3px; padding:12px; box-sizing:border-box; border-radius:8px; background:var(--panel); }
   #replay-home[hidden] { display:none; }
   #follow-note { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:3px 10px; border-radius:4px; background:var(--panel); color:#f0d890; font-size:12px; pointer-events:none; z-index:5; }
@@ -217,9 +247,9 @@
     </span>
     <span class="tl-sep" aria-hidden="true"></span>
     <span class="tl-group tl-view">
-    <button id="settings-btn" title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, replays, panels: cost readout, panel opacity, style.">Settings &#9662;</button>
+    <button id="settings-btn" title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, sky, replays, panels: cost readout, panel opacity, style.">Settings &#9662;</button>
     <!-- 29.11 (BACKLOG 148): the sky switch became a choice, the same place; game (default) = the map's own panorama -->
-    <label title="Sky&#10;Chooses what is drawn round the map: the game's sky, a drawn sky or none.&#10;• game (default): the map's own sky picture from the game's standard graphics, its far surroundings painted in; a map without one shows the drawn sky&#10;• drawn: light overhead, a dull grey haze at the horizon, grey below it&#10;• off: black all round - the map hangs in the dark&#10;• with a sky the scenery beyond the drawn ground fades into its horizon colour">sky <select id="sel-sky"><option value="off">off</option><option value="drawn">drawn</option><option value="game" selected>game</option></select></label>
+    <label title="Sky&#10;Chooses what is drawn round the map: the game's sky, a drawn sky or none.&#10;• off (default): black all round - the map hangs in the dark&#10;• game: the map's own sky picture from the game's standard graphics, its far surroundings painted in; a map without one shows the drawn sky&#10;• drawn: light overhead, a dull grey haze at the horizon, grey below it&#10;• with a sky the scenery beyond the drawn ground fades into its horizon colour&#10;• Settings &gt; Sky: the picture's horizon height, the sky's brightness and the horizon haze">sky <select id="sel-sky"><option value="off" selected>off</option><option value="drawn">drawn</option><option value="game">game</option></select></label>
     <!-- 27.11 (the user): the foliage slider moved here from the settings, the same control (id, stored value, handler) -->
     <label title="Foliage&#10;Sets how much of the tree crowns and the bushes is drawn, to see vehicles inside them.&#10;• 1 (default): drawn whole; 0.75: a quarter of their pixels left out; 0: not drawn (far trees, flat pictures, go whole)&#10;• trunks and shadows stay as they are&#10;• the shot view draws at most 0.5 while it is open; the slider shows the value in force, and moving it there sets it">Foliage <input type="range" id="rng-foliage" min="0" max="1" step="0.05" value="1" style="width:56px"></label> <span id="foliage-v" class="dim val">1.00</span>
     <!-- 28.11 after 1.39 (the user): team tint moved here from Settings > vehicle, the same control (id, stored value, handler) -->
@@ -254,8 +284,14 @@
     <input type="range" id="rng-halo-all" min="0" max="2" step="0.01" value="1.5" style="width:70px;vertical-align:middle" title="Halo strength&#10;The overall strength of the whole halo: scales its colour, shade and gradient together (0 to 2).&#10;• balance it against the light slider; the sliders to the right set the mix inside the halo"> <span id="halo-all-v" class="dim val">1.50</span> <label title="Halo colour&#10;How strong the vehicle's colour on the ground is (0 to 2).">colour <input type="range" id="rng-halo" min="0" max="2" step="0.01" value="1" style="width:60px;vertical-align:middle"></label> <span id="halo-v" class="dim val">1.00</span> <label title="Halo shade&#10;How dark the ground gets right at the hull.&#10;• 0: no shade, 1: as before">shade <input type="range" id="rng-halo-shade" min="0" max="2" step="0.05" value="1.5" style="width:60px;vertical-align:middle"></label> <span id="halo-shade-v" class="dim val">1.50</span> <label title="Halo shade reach&#10;How far from the hull the shade spreads, in metres.&#10;• small: a tight shade hugging the hull and tracks&#10;• large: a wide soft patch">reach <input type="range" id="rng-halo-reach" min="0.1" max="2.5" step="0.05" value="1.5" style="width:60px;vertical-align:middle"></label> <span id="halo-reach-v" class="dim val">1.50</span> <label title="Halo gradient&#10;How much the halo differs in brightness between the sunlit and the far side.&#10;• 0: the same brightness all round&#10;• higher: lighter toward the sun, darker on the far side">gradient <input type="range" id="rng-halo-grad" min="0" max="2" step="0.05" value="0" style="width:60px;vertical-align:middle"></label> <span id="halo-grad-v" class="dim val">0.00</span></span>
     <label title="Haze&#10;Lets far ground and objects fade into the horizon haze, with the map's own fog values.&#10;• light at playing distances and from above, thicker over a kilometre&#10;• with the sky off they fade into black&#10;• off: the map stays clear"><input type="checkbox" id="sw-haze" checked> haze</label>
     <label title="Outside the border&#10;Scenery beyond the playable box (vehicles cannot go there).">outside <select id="sel-outside"><option value="1">dimmed</option><option value="0">as is</option><option value="2">hidden</option></select> <select id="sel-extent" title="How far beyond the border&#10;Sets how far the ground, objects and trees are drawn past the playable border; past it they fade into the sky's horizon colour.&#10;• 60 m (default): as before&#10;• map's end: to the end of the map's own terrain (200 m on most maps) - more objects and trees to draw; the cost readout shows the difference&#10;• a change opens the map again (built once the first time)"><option value="border" selected>60 m</option><option value="chunks">map's end</option></select></label>
+    <label title="Far relief (experimental)&#10;Draws the game's own coarse terrain round the map, out to about 2.8 km and then on to the far hills at 16-21 km, where the map's ground ends.&#10;• off (default): nothing beyond the map's edge, as before&#10;• it fades into the sky's horizon colours toward its end; with the sky off, into black (the far hills then not drawn)&#10;• low detail and one plain ground colour: distant ground, cheap to draw (two meshes, about 8 000 triangles), drawn in a depth range of its own so it does not cost the map's sharpness&#10;• the far hills' heights are read from the game's files in a way not yet confirmed: their shape may be off&#10;• a map whose files have no far terrain shows nothing"><input type="checkbox" id="sw-far"> far relief</label>
     <label title="Crowns&#10;• game LOD everywhere (default): the plant's lowest 3D level of detail from its .srt at any distance&#10;• game LOD, flat far: the same within 160 m, beyond it a flat picture of the same plant (lighter)&#10;• simple: a low hull of the same geometry (cheaper)">crowns <select id="sel-crowns"><option value="lod">game LOD, flat far</option><option value="lodall" selected>game LOD everywhere</option><option value="hull">simple</option></select></label>
   </div>
+  <!-- 29.11 after 1.42 (the user: the game's sky stood too low and too bright, an empty band between the map and it):
+       the sky's look, EXPERIMENTAL, tuned by eye in the game; playback.js applySky, the ranges and defaults web/playback/sky.js -->
+  <div style="margin-top:2px"><b>Sky</b> <label title="Horizon height&#10;Raises or lowers the game's sky picture, in degrees.&#10;• 0 (default): the picture's own horizon (where its sea and plains meet the sky) at eye level, the level the map's ground runs out to&#10;• +: the picture higher, its far land rises above the map; -: lower&#10;• the game sky only; experimental">horizon <input type="range" id="rng-sky-hor" min="-10" max="10" step="0.5" value="0" style="width:70px;vertical-align:middle"></label> <span id="sky-hor-v" class="dim val">0.0°</span>
+    <label title="Sky brightness&#10;Sets how bright the sky is drawn (0.3 to 1.5).&#10;• 0.70 (default): calmer than the picture as it is; 1: as it is&#10;• the game sky and the drawn sky; the haze and the map's faded edge dim with it&#10;• experimental">brightness <input type="range" id="rng-sky-bright" min="0.3" max="1.5" step="0.05" value="0.7" style="width:70px;vertical-align:middle"></label> <span id="sky-bright-v" class="dim val">0.70</span>
+    <label title="Horizon haze&#10;Covers the game's sky picture at and under the horizon with haze, between the map's edge and the picture.&#10;• 0: the picture clear; 1: hidden in haze at the horizon and down toward the map&#10;• 0.60 (default); higher also reaches further down under the horizon&#10;• the haze has the colour the map's edge fades into, so the edge and the picture meet without a seam at 1&#10;• the game sky only; experimental">haze <input type="range" id="rng-sky-haze" min="0" max="1" step="0.05" value="0.6" style="width:70px;vertical-align:middle"></label> <span id="sky-haze-v" class="dim val">0.60</span></div>
   <div style="margin-top:2px"><label title="Warn on special modes&#10;Shows a warning when a battle of a special mode opens: Frontline, Steel Hunter, Grand Battle, events.&#10;• the viewer draws the map's standard picture; such a mode may not look like it&#10;• the warning's &quot;Don't show again&quot; turns this off&#10;• the ⚠ in the battle list stays either way"><input type="checkbox" id="sw-special-warn" checked> warn on special modes</label></div>
   <!-- Replays (BACKLOG 107, 20.11 NOTEBOOK S3): the replay limit, the MOD's own mode (data/replays.js shows it; the same as
        Bullba Hits' Settings > Replay limit); not one of this page's remembered settings (data-mod-setting). Its tooltip:
@@ -331,6 +367,7 @@
 <script src="playback/mapbuild9.js"></script>
 <script src="playback/mapbuild-page.js"></script>
 <script src="playback/sky.js"></script>
+<script src="playback/far-relief.js"></script>
 <script src="playback/battle.js"></script>
 <script src="playback/battle-page.js"></script>
 <script src="vendor/three-mesh-bvh.umd.js"></script>

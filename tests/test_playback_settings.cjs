@@ -28,6 +28,14 @@ r = read({ v: 6, values: { 'mouse-smoothing': '33', 'rng-vbright': '0.8' } });
 ok(r['mouse-smoothing'] === '33' && r['rng-vbright'] === '0.8', 'a box of version 6 keeps both as stored', r);
 r = read({ v: 3, values: { 'sw-sky': true, 'rng-light': '0.5', 'rng-panel-a': '1', 'sw-smooth-cam': false } });
 ok(!('sw-sky' in r) && !('rng-light' in r) && !('rng-panel-a' in r) && r['mouse-smoothing'] === 'off', 'the earlier migrations still run', r);
+// version 8 (29.11, the user on 1.42): a stored sky 'game' of version 7 (1.42's default, written with every control) is
+// dropped once - the new default off holds; a stored 'drawn' / 'off' was chosen and stays; a box of version 8 keeps 'game'
+r = read({ v: 7, values: { 'sel-sky': 'game', 'sel-extent': 'chunks' } });
+ok(!('sel-sky' in r) && r['sel-extent'] === 'chunks', 'version 7: a stored sky game dropped, the rest kept', r);
+r = read({ v: 7, values: { 'sel-sky': 'drawn' } });
+ok(r['sel-sky'] === 'drawn', 'version 7: a stored sky drawn kept', r);
+r = read({ v: 8, values: { 'sel-sky': 'game' } });
+ok(r['sel-sky'] === 'game', 'version 8: a stored sky game kept', r);
 ok(read(null) === null && read({ v: 5 }) === null, 'no box, no values');
 const stored = { v: 5, values: { 'sw-smooth-cam': false } }; read(stored);
 ok(stored.values['sw-smooth-cam'] === false, 'the parsed box itself is not changed');
@@ -272,7 +280,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const rule = (sel) => { const at = css.indexOf(sel + ' {') >= 0 ? css.indexOf(sel + ' {') : css.indexOf(sel + '{'); assert.ok(at >= 0, sel + ' has a rule'); return css.slice(at, css.indexOf('}', at)); };
   const bg = (sel) => (/background(?:-color)?:\s*([^;}]+)/.exec(rule(sel)) || [])[1];
   ok(/--panel-k:\.86;/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(css), 'one strength: --panel and --tile on --panel-s (rows.css: --panel-k x --panel-a)');
-  for (const sel of ['.panel', '#meter', '#follow-note', '.sp-head', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
+  for (const sel of ['.panel', '#meter', '#follow-note', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
   for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--tile)', sel + ': the tiles\' background', bg(sel));
   ok(bg('.shots-panel') === 'transparent', 'the shots panel box itself: none (its rows are the layer)', bg('.shots-panel'));
   ok(/--panel-s/.test(bg('.veh.out .veh-tile')) && /--panel-s/.test(bg('.veh.dead .veh-tile')), 'out of sight and dead tiles relative to the one strength');
@@ -324,7 +332,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const fb = { dEvents: [[5, 0, 3, 7, 1], [6, 0, 3, 7, 1], [9, 0, 0, 2, 4, 0], [9, 0, 0, 2, 4, 1], [12, 0, 1, 3, 0, 1], [12, 0, 1, 4, 0, 1]] };
   vm.runInNewContext('var dRows = [];' + cut('web/playback/playback.js', '  function buildDestrPulses', '  function flashBox') + '\nthis.run = function () { buildDestrPulses(); return dRows; };', fb);
   ok(fb.run().map((r) => r.ev[0]).join() === '5,9,9,12', 'one pulse per change: a repeat dropped, two house modules two, one map event one', fb.run().map((r) => r.ev));
-  ok(/title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, replays, panels: cost readout, panel opacity, style\."/.test(html), 'the Settings button says what Settings holds now');
+  ok(/title="Settings&#10;Opens or closes the settings: hits, shadows, grain, light, water, vehicle colour, halo, haze, crowns, sky, replays, panels: cost readout, panel opacity, style\."/.test(html), 'the Settings button says what Settings holds now (29.11 after 1.42: sky)');
   const r2 = read({ v: 7, values: { 'sw-destr': true, 'sel-vcolor': 'khaki' } });
   ok(!('sw-destr' in r2) && r2['sel-vcolor'] === 'khaki', 'the destruction switch dropped on read; the colour left to the store\'s option check', r2);
   // 29.11 (the user on 1.41): the client delay switch removed - a stored "off" must not turn the delay off: dropped on read

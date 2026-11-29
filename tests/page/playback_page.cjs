@@ -257,10 +257,10 @@ const reported = (host) => (host || []).filter((c) => c.action === 'playbackRepo
       // toward a pale colour - a black probe beyond the playable border, looked at above, along and below the horizon
       // through the page's own fog, stays black (it was the pale sky / horizon grey: the rim fade and the haze took the
       // sky's colours by direction whatever the sky switch said); with it on the sky above and the grey below
-      // 29.11 (BACKLOG 148): the switch is a choice off / drawn / game (game by default); 'on' here is the drawn sky
+      // 29.11 (BACKLOG 148): the switch is a choice off / drawn / game (off by default again after the user on 1.42); 'on' here is the drawn sky
       const setSky = (on) => page.evaluate("(() => { const s = document.getElementById('sel-sky'); s.value = " + (on ? "'drawn'" : "'off'") + "; s.dispatchEvent(new Event('change')); return MapBench.fogProbe(); })()");
-      const skyDefault = await page.evaluate("(() => { const s = document.getElementById('sel-sky'); return s ? {checked: s.value === 'game', top: !!s.closest('#topline'), grey: !!document.getElementById('sw-grey')} : null; })()");
-      check('the sky choice in the top line, game by default (29.11); the grey switch gone', skyDefault && skyDefault.checked && skyDefault.top && !skyDefault.grey, JSON.stringify(skyDefault));
+      const skyDefault = await page.evaluate("(() => { const s = document.getElementById('sel-sky'); return s ? {checked: s.value === 'off', top: !!s.closest('#topline'), grey: !!document.getElementById('sw-grey')} : null; })()");
+      check('the sky choice in the top line, off by default (the user on 1.42); the grey switch gone', skyDefault && skyDefault.checked && skyDefault.top && !skyDefault.grey, JSON.stringify(skyDefault));
       const dark = await setSky(false), lit = await setSky(true);
       await setSky(false);
       const black = (c) => c && Math.max(c[0], c[1], c[2]) < 0.05;

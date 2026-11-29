@@ -145,7 +145,8 @@ ok('one owner: Hits\' gun panel builds its tiles and icons through the same hit-
   assert.ok(/href="rows\.css"/.test(PAGE) && /href="web\/rows\.css"/.test(read('index.html')));
   assert.ok(PAGE.indexOf('src="hit-rows.js"') >= 0 && PAGE.indexOf('src="hit-rows.js"') < PAGE.indexOf('src="playback/shot-view.js"'));
   const pressed = rule(SV_CSS, '.sv-shells .aim-shell[aria-pressed=true]');
-  assert.ok(pressed && /var\(--accent/.test(pressed['border-color']), 'pressed in the page\'s accent, as its pressed buttons');
+  // 29.11 after 1.42 (the user: one look for every clickable thing): the one gold frame over the one gold fill (rows.css)
+  assert.ok(pressed && pressed['border-color'] === 'var(--gold)' && pressed.background === 'var(--ctl-press)', 'pressed in the one gold of every clickable thing');
 });
 
 // ---- (a) the virtual circle -----------------------------------------------------------------------------------------

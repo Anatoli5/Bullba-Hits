@@ -55,17 +55,20 @@ ok('a live move reaches the open model through the same ownLook', () => {
 
 // ---- (c) ------------------------------------------------------------------------------------------------------------
 // 29.11 after 1.41 (the user): the jump to Bullba Hits under the top bar is removed - its backing matched nothing and the
-// battle menu drew over it; the open shot's link is on its shooter's team tile (playback.js shotActions,
-// tests/test_team_marks.cjs). Nothing of it is left in the shot view.
-ok('the shot view carries no link to Bullba Hits any more (jumpLink, dropJump, its options gone)', () => {
+// battle menu drew over it. 29.11 after 1.42 (the user): the open shot's ONE way to Hits is a button in the view's control
+// part (shot-view.js hitsSlot, o.hitsLink; tests/test_team_marks.cjs), not the old jump.
+ok('the shot view carries no jump under the top bar (jumpLink, dropJump, its options gone); its one Hits button in the control part', () => {
   assert.ok(!/function jumpLink|function dropJump|o\.jumpRow|o\.jumpTile|o\.hits\(/.test(src));
   assert.ok(!/dropJump\(\);/.test(takeFunction(src, 'close')));
+  assert.ok(/o\.hitsLink\(row\)/.test(src) && /top\.appendChild\(hitsSlot\)/.test(src));
 });
 
 // ---- (C2) -----------------------------------------------------------------------------------------------------------
-ok('a shot with no hit: "No hit" on the row, "Shot: no hit" heading its tooltip, "no hit" in the shot view\'s title', () => {
+// 29.11 after 1.42 (the user): the row holds no vehicle tile, so no "No hit" name on it - its figure is the result's "not
+// known" glyph (hit-rows.js resultIcon for a shot with no hit), its tooltip says it
+ok('a shot with no hit: "Shot: no hit" heading the row\'s tooltip, "no hit" in the shot view\'s title', () => {
   const panel = fs.readFileSync(path.join(WEB, 'playback', 'shots-panel.js'), 'utf8');
-  assert.ok(/name: row\.view === 'outgoing' \? 'No hit' :/.test(takeFunction(panel, 'rowEl')));
+  assert.ok(/R\.hitRow\(shown, row\.view, null, \{ tile: false,/.test(takeFunction(panel, 'rowEl')));
   assert.ok(/'Shot: no hit\\n/.test(takeFunction(panel, 'words')));
   assert.ok(/S\.target == null \? 'no hit' :/.test(src));
 });
