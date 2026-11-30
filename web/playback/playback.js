@@ -123,7 +123,9 @@
     uSkyB: { value: BullbaSky.BRIGHT.def },
     // 29.11 after 1.44 (EXPERIMENTAL): the fog on the sphere by the view's elevation (sky.js skyFog) - its density and
     // its rate (skyK); the game picture's share against the drawn sky
-    uFogD: { value: 0 }, uFogK: { value: 1 }, uSkyMix: { value: BullbaSky.MIX.def } };
+    uFogD: { value: 0 }, uFogK: { value: 1 }, uSkyMix: { value: BullbaSky.MIX.def },
+    // 30.11 after 1.45: the drawn sky's grey band by the "on the sky" slider (sky.js bandEdges)
+    uBand: { value: new T.Vector2(0.03, 0.45) } };
   // the sliders of Settings > Surroundings; a value out of range or unreadable reads as the default
   function skySlider(id, R) { var x = +$(id).value; return isFinite(x) ? Math.max(R.min, Math.min(R.max, x)) : R.def; }
   // the panorama as a texture: its DXT1 blocks uploaded as they are where S3TC exists (2 MiB for 4096x1024), else
@@ -159,7 +161,10 @@
       ' if ( g < 0.5 ) return ' + v3(SKY_COL.black) + ';',
       ' if ( g > 1.5 ) return e >= 0.0 ? mix( ' + v3(GC.band) + ', ' + v3(GC.zen) + ', pow( smoothstep( 0.03, 0.45, e ), 0.8 ) ) : mix( ' + v3(GC.band) + ', ' + v3(GC.below) + ', smoothstep( 0.0, 0.10, - e ) );',
       // above: the grey band (to ~2 deg) lightening into the sky by ~27 deg; below: the band darkening into the grey by ~6 deg down
-      ' return e >= 0.0 ? mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.zen) + ', pow( smoothstep( 0.03, 0.45, e ), 0.8 ) ) : mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.below) + ', smoothstep( 0.0, 0.10, - e ) ); }'].join('\n');
+      // 30.11 after 1.45: the band's edges uBand by the "on the sky" slider (sky.js bandEdges; 0.03 / 0.45 at its starting
+      // 12) - the sky sphere's uniform; the fog chunk's own colour behind a point takes the starting band (a const below:
+      // no room in its two floats)
+      ' return e >= 0.0 ? mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.zen) + ', pow( smoothstep( uBand.x, uBand.y, e ), 0.8 ) ) : mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.below) + ', smoothstep( 0.0, 0.10, - e ) ); }'].join('\n');
     // 29.11 after 1.44 (the user: from a camera beyond the border the whole map was in fog, the relief round the camera
     // not - the cause: sky.js, "the fog"): every material's fog chunk, in the page's own mode (fogNear < 0, its settings
     // in fogNear / fogFar: BullbaSky.fogNear / fogFar, decoded by surNear / surFar), in this order: the map's own haze
@@ -172,12 +177,12 @@
     var tg = mapData.terrain, th = tg && tg.heights ? u16(tg.heights) : null, hs = 0;
     if (th) for (var q = 0; q < th.length; q++) hs += th[q];
     FOG_CFG = { ar: ar, y0: th && th.length ? tg.hmin + hs / th.length / 100 : 0, E: E };   // y0: the map's mean ground height
-    C.fog_pars_fragment += ['', '#ifdef USE_FOG', 'varying vec3 vHazeW;', SKY_FN, BullbaSky.LOOK_GLSL, BullbaSky.FOG_GLSL(FOG_CFG),
+    C.fog_pars_fragment += ['', '#ifdef USE_FOG', 'varying vec3 vHazeW;', 'const vec2 uBand = vec2( ' + BullbaSky.bandEdges(BullbaSky.FOG_SKY.def).map(num).join(', ') + ' );', SKY_FN, BullbaSky.LOOK_GLSL, BullbaSky.FOG_GLSL(FOG_CFG),
       'vec3 surApply( vec3 col, float n, float f ) {',
-      ' float hz, fr, de, fb, sb, mx, st, gr, fh, g; surNear( n - 1.0, hz, fr, de, fb, sb, mx ); surFar( f, st, gr, fh, g );',
+      ' float hz, rc, fr, de, fb, sb, mx, st, gr, fh, hk, g; surNear( n - 1.0, hz, rc, fr, de, fb, sb, mx ); surFar( f, st, gr, fh, hk, g );',
       ' vec3 c = vec3( cameraPosition.x, cameraPosition.y, - cameraPosition.z ), w = vec3( vHazeW.x, vHazeW.y, - vHazeW.z ), p = c + w;',  // game axes (the root mirrors z)
       ' vec3 behind = lookCol( normalize( w ), g, mx, sb );',
-      ' if ( hz > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w ) ) );',
+      ' if ( hz > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w, rc, hk ) ) );',   // 30.11 after 1.45: its reach and strength
       ' if ( de > 0.0 ) { vec2 a = fogAt( p, de, st, gr, fh ); col = mix( col, mix( lookHor( g, mx, fb ), lookHor( g, mx, sb ), a.y ), a.x ); }',
       ' float dOut = fogOut( p.xz );',
       ' return mix( col, behind, fr > 0.5 ? smoothstep( ' + num(farFade[0]) + ', ' + num(farFade[1]) + ', dOut ) : smoothstep( ' + num(fade[0]) + ', ' + num(fade[1]) + ', dOut ) ); }',
@@ -201,7 +206,7 @@
     sm.onBeforeCompile = function (sh) {
       Object.assign(sh.uniforms, skyU);
       sh.vertexShader = 'varying vec3 vSkyD;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vSkyD = position;');
-      sh.fragmentShader = 'varying vec3 vSkyD;\nuniform vec3 uHor, uZen, uLow, uSunD, uGHor, uGLow;\nuniform sampler2D uSkyTex;\nuniform float uSkyGame, uSkyB, uFogD, uFogK, uSkyMix;\n' + SKY_FN + '\n' + BullbaSky.GLSL + '\n' +
+      sh.fragmentShader = 'varying vec3 vSkyD;\nuniform vec3 uHor, uZen, uLow, uSunD, uGHor, uGLow;\nuniform sampler2D uSkyTex;\nuniform float uSkyGame, uSkyB, uFogD, uFogK, uSkyMix;\nuniform vec2 uBand;\n' + SKY_FN + '\n' + BullbaSky.GLSL + '\n' +
         BullbaSky.LOOK_GLSL + '\n' + BullbaSky.FOG_GLSL(FOG_CFG) + '\n' + sh.fragmentShader.replace('#include <colorspace_fragment>', [
         '#include <colorspace_fragment>',
         ' vec3 sd = normalize( vSkyD ); float e = sd.y; vec3 sc;',  // drawn only while the sky is on
@@ -246,21 +251,32 @@
     $('sel-sky').classList.toggle('sky-fallback', skyChoice === 'game' && natural !== 'game');
     var raise = skySlider('rng-sky-hor', BullbaSky.RAISE), bright = skySlider('rng-sky-bright', BullbaSky.BRIGHT), mix = skySlider('rng-sky-mix', BullbaSky.MIX);
     var F = { dens: skySlider('rng-fog', BullbaSky.FOG), start: skySlider('rng-fog-start', BullbaSky.FOG_START), grad: skySlider('rng-fog-grad', BullbaSky.FOG_GRAD),
-      height: skySlider('rng-fog-height', BullbaSky.FOG_HEIGHT) }, fogB = skySlider('rng-fog-bright', BullbaSky.FOGB);
-    $('sky-hor-v').textContent = (raise > 0 ? '+' : '') + raise.toFixed(1) + '°'; $('sky-bright-v').textContent = bright.toFixed(2); $('sky-mix-v').textContent = mix.toFixed(2);
-    $('fog-v').textContent = F.dens.toFixed(2); $('fog-bright-v').textContent = fogB.toFixed(2);
-    $('fog-start-v').textContent = F.start.toFixed(0) + ' m'; $('fog-grad-v').textContent = F.grad.toFixed(0) + ' m'; $('fog-height-v').textContent = F.height.toFixed(0) + ' m';
+      height: skySlider('rng-fog-height', BullbaSky.FOG_HEIGHT), sky: skySlider('rng-fog-sky', BullbaSky.FOG_SKY) }, fogB = skySlider('rng-fog-bright', BullbaSky.FOGB);
+    // 30.11 after 1.45: the map's haze reach (map only / everywhere) and strength (Settings > Map, under haze)
+    var reach = $('sel-haze-reach').value === 'all', hazeK = skySlider('rng-haze-k', BullbaSky.HAZE_K);
+    skyReadouts();
     var dens = sur ? F.dens : 0;
-    skyU.uSkyB.value = bright; skyU.uSkyMix.value = mix; skyU.uFogD.value = dens; skyU.uFogK.value = BullbaSky.skyK(F);
+    // 30.11 after 1.45: the sky's haze height by its own slider (sky.js skyK), never by the ground sliders
+    skyU.uSkyB.value = bright; skyU.uSkyMix.value = mix; skyU.uFogD.value = dens; skyU.uFogK.value = BullbaSky.skyK(F.sky); skyU.uBand.value.fromArray(BullbaSky.bandEdges(F.sky));
     if (skyTexture) skyU.uSkyV.value.x = BullbaSky.eyeV(raise, mapData.sky);
     scene.background = skyOn ? null : new T.Color().setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);  // round 12: no sky = black, the pale fill is gone
     scene.fog.color.setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);   // the linear fog's; the own mode takes its colours from the look
     if (skyOn || hazeOn || dens > 0) {
-      scene.fog.near = BullbaSky.fogNear({ haze: hazeOn, far: farOn, dens: dens, fogB: fogB, skyB: bright, mix: mix });
-      scene.fog.far = BullbaSky.fogFar({ start: F.start, grad: F.grad, height: F.height, look: skyMode });
+      scene.fog.near = BullbaSky.fogNear({ haze: hazeOn, reach: reach, far: farOn, dens: dens, fogB: fogB, skyB: bright, mix: mix });
+      scene.fog.far = BullbaSky.fogFar({ start: F.start, grad: F.grad, height: F.height, hazeK: hazeK, look: skyMode });
     } else { scene.fog.near = 700; scene.fog.far = 2600; }
   }
-  function setHaze(on) { hazeOn = !!on; $('sw-haze').checked = hazeOn; applySky(); }
+  // the read-outs beside the sliders of Settings > Surroundings and the haze strength (also before the map is built:
+  // the HTML holds no value of theirs, SKY_SLIDERS)
+  function skyReadouts() {
+    var v = function (id) { return skySlider(id, BullbaSky[SKY_SLIDERS[id]]); }, raise = v('rng-sky-hor');
+    $('sky-hor-v').textContent = (raise > 0 ? '+' : '') + raise.toFixed(1) + '°'; $('sky-bright-v').textContent = v('rng-sky-bright').toFixed(2); $('sky-mix-v').textContent = v('rng-sky-mix').toFixed(2);
+    $('fog-v').textContent = v('rng-fog').toFixed(2); $('fog-bright-v').textContent = v('rng-fog-bright').toFixed(2);
+    $('fog-start-v').textContent = v('rng-fog-start').toFixed(0) + ' m'; $('fog-grad-v').textContent = v('rng-fog-grad').toFixed(0) + ' m'; $('fog-height-v').textContent = v('rng-fog-height').toFixed(0) + ' m';
+    $('fog-sky-v').textContent = v('rng-fog-sky').toFixed(0) + '°'; $('haze-k-v').textContent = v('rng-haze-k').toFixed(1);
+  }
+  // 30.11 after 1.45: the haze's reach and strength follow the haze switch (sub rows, off while it is off)
+  function setHaze(on) { hazeOn = !!on; $('sw-haze').checked = hazeOn; $('sel-haze-reach').disabled = $('rng-haze-k').disabled = !hazeOn; applySky(); }
   // 29.11: the choice (off / drawn / game, since 29.11 after 1.44 in Settings > Surroundings); a game choice on a map
   // without a panorama stays the choice and draws the gradient (the select's class sky-fallback, its tooltip says so)
   function setSky(choice) {
@@ -3226,12 +3242,34 @@
   // (was 20), 78 m/s at 50 m (was 50), 810 m/s at 2500 m (was 2500)
   var PAN = { floor: 12, ref: 150, pow: 0.6 };
   function panSpeed(d) { return PAN.ref * Math.pow(Math.max(d, PAN.floor) / PAN.ref, PAN.pow); }
+  // 29.11 after 1.45 (the user: the camera flew off the map and he could not find the way back): the focus point - the
+  // point the orbit turns round and looks at - stays on the drawn ground, the built box (mapData.box: the playable box
+  // plus mapbuild.js MARGIN, or to the chunks' end with Settings' extent 'chunks'; game x / z, [x0, z0, x1, z1]). Each
+  // axis is held on its own, so at an edge only the outward part of a pan is taken away and the part along it goes on: no
+  // wall, no bounce. The eye stays free (orbit and zoom may carry it beyond). The focus height over the ground (tyOff,
+  // R/F) is held in FOCUS_HEIGHT m - a guess: 0 = no lower than the ground, 500 m = still looking down on the map from up
+  // to 2500 m away. One owner, holdFocus: every pan through move(), and once a frame (keyMove) what came from elsewhere -
+  // a carried or stored view, a list's camera, the shot view's hand-over - is brought in by the camera's own easing.
+  // Following a vehicle is left alone (a vehicle is inside the playable box).
+  var FOCUS_HEIGHT = { min: 0, max: 500 };
+  function focusInside(b, x, z) { return [Math.max(b[0], Math.min(b[2], x)), Math.max(b[1], Math.min(b[3], z))]; }
+  function holdFocus() {
+    if (follow || !mapData) return false;
+    var b = mapData.box || mapData.arena; if (!b) return false;
+    var p = focusInside(b, camGoal.tx, camGoal.tz), off = Math.max(FOCUS_HEIGHT.min, Math.min(FOCUS_HEIGHT.max, cam.tyOff));
+    if (p[0] === camGoal.tx && p[1] === camGoal.tz && off === cam.tyOff) return false;
+    camGoal.tx = p[0]; camGoal.tz = p[1]; cam.tyOff = off;
+    if (heightAt) cam.tyGoal = heightAt(camGoal.tx, camGoal.tz) + cam.tyOff;  // the height glides there (glideTarget)
+    return true;
+  }
   function move(right, fwd) { // in the screen's ground plane, game coordinates (z north = scene -z)
     if (shotView) shotView.panned();  // the shot view: a pan or a move key frees the orbit's centre from the target
     var sy = Math.sin(camGoal.yaw), cy = Math.cos(camGoal.yaw);
     camGoal.tx += right * cy - fwd * sy; camGoal.tz += right * sy + fwd * cy;
+    holdFocus();
     if (heightAt) cam.tyGoal = heightAt(camGoal.tx, camGoal.tz) + cam.tyOff;
   }
+  // end move (tests/test_camera_focus.cjs reads from FOCUS_HEIGHT up to here)
   // The camera's keys (28.11, the user: the arrows are the focused control's - a slider steps one step a press, the browser's
   // own behaviour - so they no longer move the camera; round 14's numpad twins of the arrows went with them): W/A/S/D move,
   // R/F up and down, by e.code; Space plays. Nothing here prevents an arrow's default.
@@ -3252,9 +3290,13 @@
     if (keys.KeyA) { move(-s, 0); any = true; } if (keys.KeyD) { move(s, 0); any = true; }
     if (keys.KeyR || keys.KeyF) {
       camGoal.ty += (keys.KeyR ? 1 : -1) * s * 0.5; cam.tyGoal = null;
-      if (heightAt && !follow) cam.tyOff = camGoal.ty - heightAt(camGoal.tx, camGoal.tz);
+      if (heightAt && !follow) {
+        var g0 = heightAt(camGoal.tx, camGoal.tz);
+        camGoal.ty = Math.max(g0 + FOCUS_HEIGHT.min, Math.min(g0 + FOCUS_HEIGHT.max, camGoal.ty)); cam.tyOff = camGoal.ty - g0;
+      }
     }
     if (any) setFollow(null);
+    holdFocus();  // what came from elsewhere (a stored view, a list's camera, a hand-over) brought onto the drawn ground
     glideTarget(dt);
     easeCam(cam, camGoal, dt, smoothCam());
   }
@@ -3433,8 +3475,66 @@
   // 29.11 after 1.44 (EXPERIMENTAL): the top line's surroundings switch; Settings > Surroundings - the sky's horizon
   // height, brightness and picture share, the fog's density, start, gradient, height and brightness (applySky reads them)
   $('sw-surround').onchange = function () { if (skyMesh) applySky(); };
-  $('rng-sky-hor').oninput = $('rng-sky-bright').oninput = $('rng-sky-mix').oninput = function () { if (skyMesh) applySky(); };
-  $('rng-fog').oninput = $('rng-fog-start').oninput = $('rng-fog-grad').oninput = $('rng-fog-height').oninput = $('rng-fog-bright').oninput = function () { if (skyMesh) applySky(); };
+  $('rng-sky-hor').oninput = $('rng-sky-bright').oninput = $('rng-sky-mix').oninput = function () { if (skyMesh) applySky(); else skyReadouts(); };
+  $('rng-fog').oninput = $('rng-fog-start').oninput = $('rng-fog-grad').oninput = $('rng-fog-height').oninput = $('rng-fog-bright').oninput = function () { if (skyMesh) applySky(); else skyReadouts(); };
+  // 30.11 after 1.45: the fog's haze height on the sky (Surroundings); the map's haze reach and strength (Map, under haze)
+  $('rng-fog-sky').oninput = $('rng-haze-k').oninput = function () { if (skyMesh) applySky(); else skyReadouts(); };
+  $('sel-haze-reach').onchange = function () { if (skyMesh) applySky(); };
+  // 30.11 after 1.45: the sliders' ranges, steps and starting values are sky.js's (one owner), written into the controls
+  // here, before the settings store binds - its default and Reset are the control's defaultValue, its check min..max
+  var SKY_SLIDERS = { 'rng-sky-hor': 'RAISE', 'rng-sky-bright': 'BRIGHT', 'rng-sky-mix': 'MIX', 'rng-fog': 'FOG', 'rng-fog-start': 'FOG_START',
+    'rng-fog-grad': 'FOG_GRAD', 'rng-fog-height': 'FOG_HEIGHT', 'rng-fog-sky': 'FOG_SKY', 'rng-fog-bright': 'FOGB', 'rng-haze-k': 'HAZE_K' };
+  function skySliders(get) {
+    Object.keys(SKY_SLIDERS).forEach(function (id) {
+      var el = get(id), R = BullbaSky[SKY_SLIDERS[id]];
+      el.min = String(R.min); el.max = String(R.max); el.step = String(R.step); el.defaultValue = String(R.def); el.value = String(R.def);
+    });
+  }
+  skySliders($); skyReadouts();
+  // surroundSets (tests/test_surround_sets.cjs runs it from here to the "end surroundSets" line)
+  // 30.11 after 1.45 (the user re-clicked these after every toggle of the surroundings switch: with it on he likes the
+  // map to its terrain's end and the outside as is, with it off the 60 m rim and the outside dimmed): five Map settings
+  // kept twice, once for the switch off and once on. A change by the player goes into the set of the state the switch is
+  // in (surroundKeep: the controls' change events - a restore, a reset or a toggle fires none); a toggle by the player
+  // applies the other set through each control's own handler (surroundToggle), the extent last and once - it may open
+  // the map again (its handler). The sets are kept in the settings box beside its values (`sets`, settingStore extra).
+  // On the first run after the update (no sets stored) the state the switch is in takes the stored values and the other
+  // its starting ones (surroundOpen) - no look changes by itself.
+  var SURROUND_SET = ['sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside', 'sel-extent'];   // the order a toggle applies them
+  var SURROUND_ON = { 'sel-outside': '0', 'sel-extent': 'chunks' };   // the switch on: as is, the map's end; the rest as off
+  var surroundSets = null;
+  function surroundState() { return $('sw-surround').checked ? 'on' : 'off'; }
+  // the starting set of a state: the HTML's defaults (sky.js's for the slider), the switch on with its own two
+  function surroundStart(state) {
+    var o = {}; SURROUND_SET.forEach(function (id) { o[id] = state === 'on' && id in SURROUND_ON ? SURROUND_ON[id] : BullbaSettings.byDefault($(id)); });
+    return o;
+  }
+  // at restore: the switch's stored state takes the stored values (the box's controls are always that state's set);
+  // the other state its stored set, or its starting values where none is stored or one no longer fits its control
+  function surroundOpen(store) {
+    var cur = store.peek($('sw-surround')) ? 'on' : 'off', other = cur === 'on' ? 'off' : 'on', kept = store.field('sets'), start = surroundStart(other), sets = {};
+    sets[cur] = {}; sets[other] = {};
+    SURROUND_SET.forEach(function (id) {
+      var v = kept && typeof kept === 'object' && kept[other] ? kept[other][id] : undefined;
+      sets[cur][id] = store.peek($(id));
+      sets[other][id] = v !== undefined && BullbaSettings.valid($(id), v) ? v : start[id];
+    });
+    return sets;
+  }
+  function surroundKeep() { if (surroundSets) surroundSets[surroundState()][this.id] = BullbaSettings.value(this); }
+  function surroundSame(el, v) { return el.type === 'range' ? +BullbaSettings.value(el) === +v : BullbaSettings.value(el) === v; }
+  function surroundToggle() {
+    var set = surroundSets && surroundSets[surroundState()];
+    if (!set) return;
+    var moved = SURROUND_SET.filter(function (id) { return !surroundSame($(id), set[id]); });
+    if (!moved.length) return;
+    moved.forEach(function (id) { BullbaSettings.set($(id), set[id]); });
+    try { settingStore.saveNow(); } catch (e) {}   // all written before the extent's handler may open the map again
+    moved.forEach(function (id) { BullbaSettings.run($(id)); });
+  }
+  // end surroundSets
+  SURROUND_SET.forEach(function (id) { var el = $(id); el.addEventListener('change', surroundKeep); if (el.type === 'range') el.addEventListener('input', surroundKeep); });
+  $('sw-surround').addEventListener('change', surroundToggle);
   // 29.11 (BACKLOG 148): how far the map is drawn beyond the border - a map of its own (mapbuild-page.js keeps both),
   // so a change opens the page again where it stands (viewState), building that map once if it is not stored yet;
   // a restore of the value the map was opened with does nothing
@@ -5306,6 +5406,10 @@
   // extinction per metre on a log scale; now the fog's strength at full) - a stored value is dropped once, the new
   // default holds. The horizon haze slider `rng-sky-haze` is gone (the fog's elevation rule on the sky covers it) - its
   // stored value is dropped at any version, below
+  // version 10 (30.11 after 1.45, the user): his tuned fog is the sliders' starting values (sky.js) - a stored value
+  // equal to the old starting value (sky.js OLD_DEFAULTS) cannot be told from the default every save wrote: it is dropped
+  // once and the new starting value holds; a value the player moved is kept. The Map settings' two sets (surroundSets)
+  // live in the box's `sets`, beside its values: a box without them is the first run (surroundOpen)
   // settingsRead (tests/test_playback_settings.cjs reads it from here to the "end settingsRead" line)
   function settingsRead(box) {
     var v = box && box.values && typeof box.values === 'object' ? box.values : null;
@@ -5324,6 +5428,10 @@
       v = Object.assign({}, v); delete v['rng-fog'];
       if (!Object.prototype.hasOwnProperty.call(v, 'sw-surround')) v['sw-surround'] = v['sel-sky'] === 'drawn' || v['sel-sky'] === 'game';
     }
+    if (v && !(box.v >= 10)) {
+      v = Object.assign({}, v);
+      Object.keys(BullbaSky.OLD_DEFAULTS).forEach(function (k) { if (v[k] != null && v[k] !== '' && +v[k] === BullbaSky.OLD_DEFAULTS[k]) delete v[k]; });
+    }
     // 29.11 (the user on 1.40), any version: the controls taken off the page - the layer switches (a layer is always drawn),
     // the marker opacity (the markers are drawn whole) and the destruction list's switch - and (29.11, the user on 1.41) the
     // client delay switch (the delay is always on; a stored "off" must not turn it off) are dropped from what was stored, so no stored value of theirs
@@ -5333,8 +5441,9 @@
     return v;
   }
   // end settingsRead
-  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 9,
+  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 10,
     read: settingsRead,
+    extra: function () { return surroundSets ? { sets: surroundSets } : {}; },
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
     // (29.11 after 1.44: the sky choice is inside #settings now; the top line's surroundings switch named instead)
     controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-surround, #rng-foliage, #rng-tint, #sw-flash, #speed-value, #sv-aim-circle')),
@@ -5444,12 +5553,13 @@
     requestAnimationFrame(frame);
     return Promise.all(plantTexLoads).then(function () {
       buildImpostors(mapData.trees.kinds);
+      surroundSets = surroundOpen(settingStore);  // 30.11 after 1.45: the Map settings' two sets, before restore applies the stored ones
       settingStore.restore();  // runs every control's handler, the crowns' setCrowns among them
       // 21.11, once: a remembered foliage of exactly 0.8 is the shot view's forced value saved by the defect above, not a choice
       // (a drawn share since 28.11 after 1.39: that 0.8 see-through reads 0.2 here, the solid 0 it stood for 1)
       try { if (!localStorage.getItem('bullba-foliage-fix') && Math.abs(+$('rng-foliage').value - 0.2) < 1e-6) { setFoliage(1); settingStore.remember($('rng-foliage'), 1); }
         localStorage.setItem('bullba-foliage-fix', '1'); } catch (e) {}
-      $('reset-settings').onclick = function () { settingStore.reset(); BullbaSettings.impact.reset(); };
+      $('reset-settings').onclick = function () { settingStore.reset(); BullbaSettings.impact.reset(); surroundSets = { off: surroundStart('off'), on: surroundStart('on') }; };
       restoreView();  // R5: the state the full-screen switch carried (time, camera, speed, play, follow, panel)
       warmPrograms();  // 23.11: the shaders of what appears later compiled now, not at its first sight
       openShotParam();  // 21.11 (BACKLOG 118): a shot carried by Hits' link or by that state

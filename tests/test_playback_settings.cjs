@@ -13,6 +13,8 @@ function cut(file, from, to) {
   return src.slice(a, b);
 }
 const box = {};
+// settingsRead takes the old starting values from sky.js (version 10)
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'sky.js'), 'utf8'), box);
 vm.runInNewContext(cut('web/playback/playback.js', '  function settingsRead', '  // end settingsRead') + '\nthis.settingsRead = settingsRead;', box);
 const read = box.settingsRead;
 
@@ -49,6 +51,14 @@ r = read({ v: 7, values: { 'sel-sky': 'game' } });
 ok(r['sw-surround'] === false && !('sel-sky' in r), 'version 7, sky game (1.42\'s default, dropped by version 8): the switch off', r);
 r = read({ v: 9, values: { 'sw-surround': false, 'sel-sky': 'game', 'rng-fog': '0.5', 'rng-sky-haze': '0.6' } });
 ok(r['sw-surround'] === false && r['sel-sky'] === 'game' && r['rng-fog'] === '0.5' && !('rng-sky-haze' in r), 'version 9: as stored (the horizon haze still dropped)', r);
+// version 10 (30.11 after 1.45, the user): his tuned fog the sliders' starting values - a stored value equal to the old
+// starting value (written by every save, not told apart from a choice) gives way; a moved one is kept; version 10 as stored
+r = read({ v: 9, values: { 'rng-fog': '0.9', 'rng-fog-start': '400', 'rng-fog-grad': '1500', 'rng-fog-height': '150', 'rng-fog-bright': '0.7', 'rng-sky-bright': '0.70', 'rng-sky-hor': '0', 'sw-surround': true } });
+ok(['rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-bright', 'rng-sky-bright'].every((k) => !(k in r)) && r['rng-sky-hor'] === '0' && r['sw-surround'] === true, 'version 9: the old starting values dropped once, the rest kept', r);
+r = read({ v: 9, values: { 'rng-fog': '0.91', 'rng-fog-start': '0', 'rng-fog-grad': '100', 'rng-fog-height': '210', 'rng-fog-bright': '0.55', 'rng-sky-bright': '0.65' } });
+ok(r['rng-fog'] === '0.91' && r['rng-fog-start'] === '0' && r['rng-fog-grad'] === '100' && r['rng-fog-height'] === '210' && r['rng-fog-bright'] === '0.55' && r['rng-sky-bright'] === '0.65', 'version 9, his own values: all kept', r);
+r = read({ v: 10, values: { 'rng-fog': '0.9', 'rng-fog-start': '400' } });
+ok(r['rng-fog'] === '0.9' && r['rng-fog-start'] === '400', 'version 10: as stored', r);
 ok(read(null) === null && read({ v: 5 }) === null, 'no box, no values');
 const stored = { v: 5, values: { 'sw-smooth-cam': false } }; read(stored);
 ok(stored.values['sw-smooth-cam'] === false, 'the parsed box itself is not changed');
@@ -387,15 +397,15 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     const taken = !!tag && (NAMED.indexOf(id) >= 0 || (inside.indexOf(tag) >= 0 && !/data-mod-setting|data-shared-setting/.test(tag)));
     ok(n === 1 && taken, id + ': on the page once, one of the store\'s controls', { n, tag });
   }
-  ok(/version: 9,/.test(pb), 'the store\'s version 9 (29.11 after 1.44: the surroundings switch)');
+  ok(/version: 10,/.test(pb), 'the store\'s version 10 (30.11 after 1.45: the new starting values, the two sets of Map settings)');
   ok(/data-mod-setting/.test(tagOf('replay-limit-on')) && /data-mod-setting/.test(tagOf('replay-limit')) && /data-shared-setting/.test(tagOf('impact-color')) &&
     inside.indexOf(tagOf('impact-color')) > 0 && inside.indexOf(tagOf('replay-limit')) > 0, 'the mod\'s replay limit and the shared impact colour: still in Settings, still outside the store');
   // the blocks, in this order, each with its heading and its controls
   const BLOCKS = [['set-playback', 'Playback', ['sw-hits', 'sw-flash', 'sw-special-warn']],
     ['set-camera', 'Camera and shot view', ['mouse-smoothing', 'sv-shell-clock', 'impact-color', 'rng-sv-gear-bright', 'rng-sv-gear-alpha', 'rng-sv-gear-fill']],
     ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
-    ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'rng-water', 'sel-crowns', 'sw-haze', 'sel-outside', 'sel-extent']],
-    ['set-surroundings', 'Surroundings', ['sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
+    ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'rng-water', 'sel-crowns', 'sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside', 'sel-extent']],
+    ['set-surroundings', 'Surroundings', ['sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
     ['set-panels', 'Panels', ['rng-panel-a', 'rng-flag-a', 'rng-flag-s', 'ui-style', 'sw-cost']],
     ['set-replays', 'Replays', ['replay-limit-on', 'replay-limit']]];
   const blocks = [...inside.matchAll(/<section class="set-block" id="([^"]+)"><h3 class="set-title">([^<]*)[\s\S]*?<\/section>/g)];

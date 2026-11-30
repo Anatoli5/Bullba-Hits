@@ -86,7 +86,11 @@
       box.values[el.id]=v;
       try{window.localStorage.setItem(o.key,JSON.stringify(box));}catch(e){}
     }
-    return {restore:restore,save:save,saveNow:saveNow,reset:reset,defaults:defaults,peek:peek,remember:remember};
+    // field(name): a field the page keeps in its box beside the values (written by extra), as stored; undefined if none
+    // (30.11: the replay viewer's two sets of Map settings)
+    function field(name){var box=null;try{box=JSON.parse(window.localStorage.getItem(o.key));}catch(e){}
+      return box&&typeof box==='object'&&Object.prototype.hasOwnProperty.call(box,name)?box[name]:undefined;}
+    return {restore:restore,save:save,saveNow:saveNow,reset:reset,defaults:defaults,peek:peek,remember:remember,field:field};
   }
   // One explicit preference, not part of either panel's all-controls autosave.
   // file:// storage can be isolated by the browser: both pages therefore expose

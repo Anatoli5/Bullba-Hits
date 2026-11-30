@@ -2,6 +2,14 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.46 (2026-11-30)
+
+- Replays: the camera no longer flies off the map. The point it looks at and turns round stays over the drawn ground (the battle area and the strip drawn round it); at the edge a pan slides along it instead of stopping, and the camera itself may still turn and zoom out beyond. R / F keep that point between the ground and 500 m above it. A view saved beyond the edge glides back onto the map.
+- Replays: Settings > Surroundings has a slider of its own for how high the fog's haze rises on the sky ("on the sky", in degrees above the horizon: at that height the haze has thinned to a third; 12° by default, from 1° to 45°). The drawn sky's own grey band above the horizon follows it too: at 12° it looks as before, lower presses it down, higher lifts it; the game sky's picture keeps its own. Lower it to see more blue sky above the horizon; the fog on the ground, and where it meets the sky at the horizon, stay as they are. The fog's start, gradient and height no longer change the haze on the sky.
+- Replays: the Surroundings sliders start at the fog tuned in the game on 1.45 - density 0.91, start 0 m, gradient 100 m, height 210 m, fog brightness 0.55, sky brightness 0.65. A slider you moved keeps your value. The surroundings switch, the sky and the far relief stay off by default.
+- Replays: the map's haze in Settings > Map has two rows under it: reach - map only (the default, as on 1.45) or everywhere (along the whole view from the camera, as before 1.45: far things dimmed more than near ones, but a camera far out past the border sees the map through a thick haze) - and strength (0 to 3 times the map's own haze, 1.0 by default). Both are off while the haze is off.
+- Replays: five Map settings - haze, its reach and strength, outside and how far - are kept apart for the surroundings switch off and on, marked ⇄ in Settings. Change one and it is kept for the state the switch is in; a toggle of the switch brings back the other state's. They start as 60 m, dimmed and haze on with the surroundings off, and the map's end, as is and haze on with them on; after the update the state the switch is in keeps what you had. A toggle opens the map again (once) when the two states differ in how far.
+
 ## 1.45 (2026-11-29)
 
 - Replays: the team tile's nation flag lies at the tile's inner end, behind the state mark, and fades in toward the name - as on Bullba Hits' vehicle tiles; one flag per tile. Settings > Panels has two sliders for it, flag strength and saturation (0.50 each by default). The tier numeral and the class icon of the team tiles are larger.
