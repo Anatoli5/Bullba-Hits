@@ -15,7 +15,9 @@
      out-of-sight and dead team tiles keep their ratio to the live tile (.3 / .72 and .25 / .72 before). */
   /* 28.11 after 1.38: --panel-s is derived in web/rows.css (one rule with Bullba Hits' Settings > Panel opacity):
      --panel-k x --panel-a; this page's panels were .86 solid, so --panel-k .86 here (Hits: 1) */
-  :root { color-scheme:dark; --panel-a:.55; --panel-k:.86; --bg:#14171a; --panel:rgba(20,24,28,var(--panel-s)); --tile:rgba(23,35,48,var(--panel-s)); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
+  /* 29.11 after 1.44 (the user): the help's bubble (web/tooltips.js #page-tip, --tip-bg) is a panel too - it wears the
+     tile's colour at the panel opacity; Hits sets no --tip-bg (its bubble stays solid) */
+  :root { color-scheme:dark; --panel-a:.55; --panel-k:.86; --bg:#14171a; --panel:rgba(20,24,28,var(--panel-s)); --tile:rgba(23,35,48,var(--panel-s)); --tip-bg:var(--tile); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
   /* R6 (20.11, one type scale on the whole page): 12 px on a 16 px line - every text one reads (top line, settings, time bar,
      destruction list, team rows, shot rows, shot-view bar); 11 px on the same line - a small mark inside a row or a small
      button (tier, shot time, 'shots', the Hits link); 13 px - a heading standing alone (special-mode warning, loading) */
@@ -77,9 +79,8 @@
   /* 28.11 (D-128): the foliage read-out is always d.dd in tabular figures - no reserve (.val) in the line the battle tile
      shares; 1.39's 3.5 em cost the tile ~18 px */
   #topline .val { min-width:0; }
-  /* 29.11 (BACKLOG 148): the sky choice kept narrow (the battle tile shares the line, D-128); dashed while "game" is
-     chosen on a map that has no panorama (the drawn sky is shown) */
-  #sel-sky { padding:1px 2px; }
+  /* 29.11 (BACKLOG 148): the sky choice dashed while "game" is chosen on a map that has no panorama (the drawn sky is
+     shown); 29.11 after 1.44 it lives in Settings > Surroundings, the top line holds the surroundings switch */
   #sel-sky.sky-fallback { border-style:dashed; }
   #topline button[hidden] { display:none; }
   /* R9 (20.11, the user on 1.14): the line in three groups by meaning, a thin divider between them - the battle (the battle
@@ -140,9 +141,13 @@
   #meter td.v { text-align:right; color:#fff; }
   /* team lists as in the game's battle screen: own team down the left edge, the enemy down the right edge */
   /* Z16 (23.11): 160 px (was 200) - a row is two lines (vehicle, player), so it needs only the longer of the two */
-  .tlist { position:absolute; top:8px; width:160px; overflow:auto; font-size:12px; line-height:16px; }
-  /* R6: the tier numeral of a team row is a small mark (rows.css keeps Bullba Hits' own 10 px) */
-  .tlist .vehicle-tile.compact .vt-tier { font-size:11px; line-height:16px; }
+  /* --vt-col (29.11 after 1.44, the user: preview step "larger"): the width of the tier and class column - tier 23 + gap 3
+     + class 16 + gap 3 - the one owner of the player line's indent under the name (rows.css .vt-player) */
+  .tlist { position:absolute; top:8px; width:160px; overflow:auto; font-size:12px; line-height:16px; --vt-col:45px; }
+  /* R6: the tier numeral of a team row is a mark of its own size (rows.css keeps Bullba Hits' own 10 px); 29.11 after 1.44
+     the tier and the class icon larger (13 px, 16x16) */
+  .tlist .vehicle-tile.compact .vt-tier { min-width:23px; font-size:13px; line-height:16px; }
+  .tlist .vehicle-tile.compact .vt-class { width:16px; height:16px; }
   /* the room a team list may take; the shots panel beside it (top at the list's top) is held to the same bottom */
   #list-own { left:8px; }
   #list-enemy { right:8px; }
@@ -163,7 +168,7 @@
      lighter frame, and the lighter background below (after the grey looks, which it covers); followed = pressed (the one
      gold); 'linked' - the vehicle of the shots list's row under the pointer - the hover's background, its frame as it is
      (1.43's gold frame rejected) */
-  .veh-tile { position:relative; flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:4px; padding:1px 4px; cursor:pointer; border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius); overflow:hidden; }
+  .veh-tile { position:relative; isolation:isolate; flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:4px; padding:1px 4px; cursor:pointer; border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius); overflow:hidden; }
   .veh-tile:hover { border-top-color:var(--ctl-frame-hover); border-right-color:var(--ctl-frame-hover); border-bottom-color:var(--ctl-frame-hover); }
   .veh.follow .veh-tile { border-top-color:var(--ctl-frame-press); border-right-color:var(--ctl-frame-press); border-bottom-color:var(--ctl-frame-press); background-color:var(--ctl-press); }
   .veh .fill { position:absolute; top:0; bottom:0; left:0; width:100%; background:rgba(106,168,81,.32); pointer-events:none; }
@@ -174,7 +179,7 @@
   .veh .nm .vt-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .tlist.enemy .veh .nm .vt-line { flex-direction:row-reverse; }
   .tlist.enemy .veh .nm .vt-tier { text-align:right; }
-  .tlist.enemy .veh .nm .vt-player { padding-left:0; padding-right:39px; text-align:right; }
+  .tlist.enemy .veh .nm .vt-player { padding-left:0; padding-right:var(--vt-col); text-align:right; }
   /* THE TILE'S STATE MARK (29.11 after 1.42, the user; playback.js tileState/STATE_ICON): in the place the shot arrow had,
      at the tile's inner edge, its room kept always (nothing in the tile moves when it comes); a small drawing, its words in
      its tooltip (outWhy): on the minimap only (spotted beyond the draw range), not spotted (no place), destroyed (a red
@@ -191,6 +196,9 @@
   .veh.dead .nm, .veh.dead .vt-player { color:var(--dim); }
   .veh.follow.out .veh-tile, .veh.follow.dead .veh-tile { background-color:var(--ctl-press); }
   .veh:not(.follow) .veh-tile:hover, .veh.linked:not(.follow) .veh-tile { background-color:var(--ctl-fill-hover); }
+  /* 29.11 after 1.44 (the user): a linked tile (both vehicles of the shot under the pointer, playback.js pointShot) is linked
+     whole - its shots button takes the same background, unless its list is open (pressed) */
+  .veh.linked .sp-btn:not(.on) { background-color:var(--ctl-fill-hover); }
   /* THE SHOT CHIPS (29.11 after 1.42, the user; playback.js paintChips, the model shots-panel.js chips): a strip beside each
      team list on the scene's side (.tchips - a box of its own: the list scrolls and clips), one slot per row at its row's
      height (placeChips), the chips in a row in it, the newest nearest the tile; nothing of the strip but the chips takes the
@@ -205,7 +213,9 @@
   .veh-chip { pointer-events:auto; display:flex; align-items:baseline; gap:2px; min-height:0; height:18px; padding:0 4px; font:inherit; font-size:11px; line-height:16px;
     font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--text); background:var(--ctl-fill); border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius);
     text-shadow:0 1px 1px #000; cursor:pointer; opacity:var(--fade, 1); transition:opacity .25s linear; }
-  .veh-chip:hover { background:var(--ctl-fill-hover); border-color:var(--ctl-frame-hover); opacity:1; }
+  /* .hot (29.11 after 1.44, the user): the chip of the shot under the pointer beside both its vehicles' tiles - the full
+     hover look, as if the pointer were on each (playback.js pointShot, shots-panel.js chips' focus) */
+  .veh-chip:hover, .veh-chip.hot { background:var(--ctl-fill-hover); border-color:var(--ctl-frame-hover); opacity:1; }
   .veh-chip .chip-dir { font-size:12px; }
   .veh-chip .chip-fig { font-weight:600; }
   .veh-chip .chip-fig.none { font-weight:400; opacity:.8; }
@@ -228,7 +238,6 @@
   #replay-home[hidden] { display:none; }
   #follow-note { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:3px 10px; border-radius:4px; background:var(--panel); color:#f0d890; font-size:12px; pointer-events:none; z-index:5; }
   #follow-note[hidden] { display:none; }
-  #help { color:var(--dim); }
   /* Z10 (23.11): a star that cannot act now is aria-disabled, not disabled - a disabled button gets no pointer events, so its
      tooltip (why it is off) could not be shown; the look of viewer.css's :disabled */
   .battle-option-keep[aria-disabled=true] { color:var(--muted); cursor:default; }
@@ -273,8 +282,9 @@
     <span class="tl-sep" aria-hidden="true"></span>
     <span class="tl-group tl-view">
     <button id="settings-btn" title="Settings&#10;Opens or closes the settings, in blocks: Playback, Camera and shot view, Vehicles, Map, Surroundings, Panels, Replays.">Settings &#9662;</button>
-    <!-- 29.11 (BACKLOG 148): the sky switch became a choice, the same place; game (default) = the map's own panorama -->
-    <label title="Sky&#10;Chooses what is drawn round the map: the game's sky, a drawn sky or none.&#10;• off (default): black all round - the map hangs in the dark&#10;• game: the map's own sky picture from the game's standard graphics, its far surroundings painted in; a map without one shows the drawn sky&#10;• drawn: light overhead, a dull grey haze at the horizon, grey below it&#10;• with a sky the scenery beyond the drawn ground fades into its horizon colour&#10;• Settings &gt; Surroundings: the fog, the horizon haze, the sky's brightness, the picture's horizon height and share">sky <select id="sel-sky"><option value="off" selected>off</option><option value="drawn">drawn</option><option value="game">game</option></select></label>
+    <!-- 29.11 after 1.44 (the user): in the sky choice's place, one switch for the whole Settings > Surroundings block
+         (the sky choice moved there, its first row); playback.js applySky -->
+    <label title="Surroundings (experimental)&#10;Turns on or off everything drawn round the map, as the Surroundings block of Settings sets it.&#10;• off (default): the plain look - no sky, no fog, no far relief, the map fading into black&#10;• on: the sky, the fog and the far relief as chosen in Settings &gt; Surroundings&#10;• how far the map itself is drawn past its border (Settings &gt; Map) is apart from it"><input type="checkbox" id="sw-surround"> surroundings</label>
     <!-- 27.11 (the user): the foliage slider moved here from the settings, the same control (id, stored value, handler) -->
     <label title="Foliage&#10;Sets how much of the tree crowns and the bushes is drawn, to see vehicles inside them.&#10;• 1 (default): drawn whole; 0.75: a quarter of their pixels left out; 0: not drawn (far trees, flat pictures, go whole)&#10;• trunks and shadows stay as they are&#10;• the shot view draws at most 0.5 while it is open; the slider shows the value in force, and moving it there sets it">Foliage <input type="range" id="rng-foliage" min="0" max="1" step="0.05" value="1" style="width:56px"></label> <span id="foliage-v" class="dim val">1.00</span>
     <!-- 28.11 after 1.39 (the user): team tint moved here from Settings > vehicle, the same control (id, stored value, handler) -->
@@ -282,7 +292,11 @@
     </span>
     <span class="tl-sep" aria-hidden="true"></span>
     <span class="tl-group tl-window">
-    <button type="button" id="help-replays" class="help-dot" data-help-for="help-replays replay-pick keep-replay settings-btn sel-sky rng-foliage rng-tint fullscreen close-view" aria-label="Help" title="Help mode&#10;Explains anything on this page: click a button, switch, row or panel to read what it does - nothing acts while help is on.&#10;• Start: click this ?; its list sums up the top line&#10;• Leave: Esc, this ? again, or a click on an empty place&#10;• Without help mode: rest the pointer on a control for 2 s for a short hint; a click on a figure or a label shows its words">?</button>
+    <!-- 29.11 after 1.44 (the user): the help's own words are ONE short key to the help mode and the scene's controls (read
+         from playback.js's input code; the hint line that stood under Settings went here) - no list of the top line's
+         elements: in the mode each element explains itself when clicked. The dot lists itself alone (web/tooltips.js:
+         its words whole, data-help-own) -->
+    <button type="button" id="help-replays" class="help-dot" data-help-for="help-replays" aria-label="Help" title="Help mode&#10;Click an element to get its help. Esc or this ? again leaves.&#10;&#10;Scene controls&#10;• Click a vehicle: follow it&#10;• Drag: orbit the camera&#10;• Right drag or Shift + drag: pan (stops following)&#10;• Wheel: zoom&#10;• W A S D: move the camera&#10;• R / F: raise / lower the camera&#10;• Space: play / pause&#10;• Click a team tile: follow its vehicle; again: stop&#10;• Click a tile's crosshair: its shots list, and follow it&#10;• Click a shot chip or a shots list row: its shot view; Esc leaves it&#10;• Wheel or arrows over a slider: one step">?</button>
     <button id="fullscreen" type="button" aria-pressed="false" title="Full screen"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
     <button id="close-view" type="button" hidden title="Close&#10;Closes Bullba Replays (the full-screen view has no window frame and no close button of its own).">&#10005;</button>
     </span>
@@ -327,24 +341,31 @@
       <div class="srow"><label title="Grain&#10;Adds a fine neutral grain to the ground, the same in every ground mode.&#10;• the slider sets how strong it is; 0.72 is the «texture kinds» grain&#10;• off: the ground as its mode colours it"><input type="checkbox" id="sw-grain" checked> grain</label> <input type="range" id="rng-grain" min="0" max="1.5" step="0.01" value="1.5" title="Grain strength&#10;How strong the ground grain is (0 to 1.5)."> <span id="grain-v" class="dim val">0.72</span></div>
       <div class="srow"><label title="Water&#10;How solid the water surface is drawn: 0 lets the ground under it show whole.&#10;• 0.50 (default): half see-through&#10;• 1: solid&#10;• the ground under the water is the map&#39;s own terrain, as the game client keeps it">water <input type="range" id="rng-water" min="0" max="1" step="0.01" value="0.50"></label> <span id="water-v" class="dim val">0.50</span></div>
       <div class="srow"><label title="Crowns&#10;Sets how the tree crowns and the bushes are built.&#10;• game LOD everywhere (default): the plant's lowest 3D level of detail from its .srt at any distance&#10;• game LOD, flat far: the same within 160 m, beyond it a flat picture of the same plant (lighter)&#10;• simple: a low hull of the same geometry (cheaper)">crowns <select id="sel-crowns"><option value="lod">game LOD, flat far</option><option value="lodall" selected>game LOD everywhere</option><option value="hull">simple</option></select></label></div>
-      <div class="srow"><label title="Haze&#10;Lets far ground and objects fade into the horizon haze, with the map's own fog values.&#10;• light at playing distances and from above, thicker over a kilometre&#10;• with the sky off they fade into black&#10;• off: the map stays clear"><input type="checkbox" id="sw-haze" checked> haze</label></div>
+      <div class="srow"><label title="Haze&#10;Lets far ground and objects fade into the horizon haze, with the map's own fog values.&#10;• light at playing distances and from above, thicker over a kilometre, also on the map itself&#10;• it lies only over the map: a camera pulled out past the border sees no more of it than from the border&#10;• it fades into what lies behind: black with the surroundings or the sky off, the sky's colours at its brightness with a sky&#10;• apart from the fog beyond the border (Settings &gt; Surroundings)&#10;• off: the map stays clear"><input type="checkbox" id="sw-haze" checked> haze</label></div>
       <div class="srow"><label title="Outside the border&#10;Scenery beyond the playable box (vehicles cannot go there).">outside <select id="sel-outside"><option value="1">dimmed</option><option value="0">as is</option><option value="2">hidden</option></select></label></div>
       <div class="srow sub"><label title="How far beyond the border&#10;Sets how far the ground, objects and trees are drawn past the playable border; past it they fade into the sky's horizon colour.&#10;• 60 m (default): as before&#10;• map's end: to the end of the map's own terrain (200 m on most maps) - more objects and trees to draw; the cost readout shows the difference&#10;• a change opens the map again (built once the first time)">how far <select id="sel-extent"><option value="border" selected>60 m</option><option value="chunks">map's end</option></select></label></div>
     </section>
-    <!-- 29.11 after 1.42 / 1.43 (the user), EXPERIMENTAL, tuned by eye in the game: what lies round the map - the far
-         relief, the fog beyond the border and the sky's look (the sky choice itself on the top line); playback.js
-         applySky, the ranges and defaults web/playback/sky.js. The horizon haze stays beside the fog it overlaps in purpose -->
+    <!-- 29.11 after 1.42 / 1.43 / 1.44 (the user), EXPERIMENTAL, tuned by eye in the game: what lies round the map - the
+         sky choice (moved here from the top line after 1.44, the top line's surroundings switch turns this whole block on
+         or off), the far relief, the fog beyond the border and the sky's sliders; playback.js applySky, the ranges and
+         defaults web/playback/sky.js. 1.44's horizon haze slider is gone: the fog's elevation rule on the sky covers it -->
     <section class="set-block" id="set-surroundings"><h3 class="set-title">Surroundings <span class="dim">experimental</span></h3>
-      <div class="srow"><label title="Far relief (experimental)&#10;Draws the game's own coarse terrain round the map, out to about 2.8 km and then on to the far hills at 16-21 km, where the map's ground ends.&#10;• off (default): nothing beyond the map's edge, as before&#10;• it goes into the fog (Settings &gt; Surroundings: fog) and hides its far edge; with the sky off, into black&#10;• low detail, coloured from the game's own ground maps of it (the mean colour of each ground kind, finer near, coarser far): distant ground, cheap to draw (two meshes, about 8 000 triangles, two small pictures), drawn in a depth range of its own so it does not cost the map's sharpness&#10;• the far hills' heights are read from the game's files in a way not yet confirmed: their shape may be off&#10;• a map whose files have no far terrain shows nothing"><input type="checkbox" id="sw-far"> far relief</label></div>
-      <div class="srow"><label title="Fog density (experimental)&#10;Sets how thick the fog beyond the map's border is: it begins at the border and thickens with distance and downward.&#10;• 0: no fog beyond the border; 1: the thickest, the ground gone within some tens of metres past the border&#10;• 0.40 (default): most of the ground gone about a kilometre out&#10;• covers the far relief, the map's rim and the sky below the horizon alike; looking down past the border ends in fog&#10;• valleys fill first, so hills rise out of it">fog <input type="range" id="rng-fog" min="0" max="1" step="0.01" value="0.4"></label> <span id="fog-v" class="dim val">0.40</span></div>
-      <div class="srow"><label title="Fog brightness (experimental)&#10;Sets how bright the fog is, apart from the sky's brightness.&#10;• 0: black fog; 1.5: the brightest&#10;• 0.70 (default): the same as the sky's default, so the fog meets the sky without a seam&#10;• also the colour the map's own haze goes into">fog brightness <input type="range" id="rng-fog-bright" min="0" max="1.5" step="0.05" value="0.7"></label> <span id="fog-bright-v" class="dim val">0.70</span></div>
-      <div class="srow"><label title="Horizon haze&#10;Covers the game's sky picture at and under the horizon with haze, between the map's edge and the picture.&#10;• 0: the picture clear; 1: hidden in haze at the horizon and down toward the map&#10;• 0.60 (default); higher also reaches further down under the horizon&#10;• the haze has the colour the map's edge fades into, so the edge and the picture meet without a seam at 1&#10;• the game sky only; experimental">horizon haze <input type="range" id="rng-sky-haze" min="0" max="1" step="0.05" value="0.6"></label> <span id="sky-haze-v" class="dim val">0.60</span></div>
-      <div class="srow"><label title="Sky brightness&#10;Sets how bright the sky is drawn (0.3 to 1.5).&#10;• 0.70 (default): calmer than the picture as it is; 1: as it is&#10;• the game sky and the drawn sky; the haze and the map's faded edge dim with it&#10;• experimental">sky brightness <input type="range" id="rng-sky-bright" min="0.3" max="1.5" step="0.05" value="0.7"></label> <span id="sky-bright-v" class="dim val">0.70</span></div>
+      <div class="srow"><label title="Sky (experimental)&#10;Chooses what is drawn round the map: the game's sky, a drawn sky or none.&#10;• off (default): black all round - the map hangs in the dark&#10;• game: the map's own sky picture from the game's standard graphics, its far surroundings painted in; a map without one shows the drawn sky&#10;• drawn: light overhead, a dull grey haze at the horizon, grey below it&#10;• with a sky the scenery beyond the drawn ground fades into its colours; the fog takes its horizon colour&#10;• shown only while the top line's surroundings switch is on">sky <select id="sel-sky"><option value="off" selected>off</option><option value="drawn">drawn</option><option value="game">game</option></select></label></div>
+      <div class="srow"><label title="Far relief (experimental)&#10;Draws the game's own coarse terrain round the map, out to about 2.8 km and then on to the far hills at 16-21 km, where the map's ground ends.&#10;• off (default): nothing beyond the map's edge, as before&#10;• it goes into the fog (Settings &gt; Surroundings: fog) and hides its far edge; with the sky off, into black&#10;• shown only while the top line's surroundings switch is on&#10;• low detail, coloured from the game's own ground maps of it (the mean colour of each ground kind, finer near, coarser far): distant ground, cheap to draw (two meshes, about 8 000 triangles, two small pictures), drawn in a depth range of its own so it does not cost the map's sharpness&#10;• the far hills' heights are read from the game's files in a way not yet confirmed: their shape may be off&#10;• a map whose files have no far terrain shows nothing"><input type="checkbox" id="sw-far"> far relief</label></div>
+      <div class="srow"><label title="Fog density (experimental)&#10;Sets how strong the fog beyond the map's border is where it is full.&#10;• 0: no fog; 1: nothing seen through it where it is full&#10;• 0.90 (default)&#10;• the fog never lies on the map itself, from wherever it is looked at: it veils only what lies beyond the border - the map's rim, the far relief, the sky under the horizon&#10;• it lies on the ground, so valleys fill and hills rise out of it; far out it turns into a haze in the sky's horizon colour">fog <input type="range" id="rng-fog" min="0" max="1" step="0.01" value="0.9"></label> <span id="fog-v" class="dim val">0.90</span></div>
+      <div class="srow sub"><label title="Fog start (experimental)&#10;Sets how far beyond the map's border the fog begins, in metres.&#10;• 0: right at the border&#10;• 400 m (default); up to 4000 m&#10;• nearer than this the ground beyond the border stays clear">start <input type="range" id="rng-fog-start" min="0" max="4000" step="100" value="400"></label> <span id="fog-start-v" class="dim val">400 m</span></div>
+      <div class="srow sub"><label title="Fog gradient (experimental)&#10;Sets how wide the passage from clear to full fog is, in metres beyond its start.&#10;• 1500 m (default); from 100 m (an abrupt wall) to 6000 m (a slow thickening)&#10;• farther out, a few times this, the fog turns into the haze in the sky's horizon colour">gradient <input type="range" id="rng-fog-grad" min="100" max="6000" step="100" value="1500"></label> <span id="fog-grad-v" class="dim val">1500 m</span></div>
+      <div class="srow sub"><label title="Fog height (experimental)&#10;Sets how thick the layer of fog lying on the ground is, in metres above the map's mean ground.&#10;• 150 m (default); from 10 m (a thin ground mist) to 1000 m&#10;• below the map's mean ground it is full; above, thinner with height, so high ground rises out of it&#10;• it also sets how high above the horizon the fog reaches into the sky">height <input type="range" id="rng-fog-height" min="10" max="1000" step="10" value="150"></label> <span id="fog-height-v" class="dim val">150 m</span></div>
+      <div class="srow sub"><label title="Fog brightness (experimental)&#10;Sets how bright the fog near the map is, apart from the sky's brightness.&#10;• 0: black fog; 1.5: the brightest&#10;• 0.70 (default): the same as the sky's default, so the near fog and the far haze match&#10;• far out the fog turns into the haze in the sky's horizon colour, which follows the sky's brightness instead">brightness <input type="range" id="rng-fog-bright" min="0" max="1.5" step="0.05" value="0.7"></label> <span id="fog-bright-v" class="dim val">0.70</span></div>
+      <div class="srow"><label title="Sky brightness (experimental)&#10;Sets how bright the sky is drawn (0 to 1.5).&#10;• 0: black; 0.70 (default): calmer than the picture as it is; 1: as it is&#10;• the game sky and the drawn sky; the far fog, the map's haze and the map's faded edge dim with it">sky brightness <input type="range" id="rng-sky-bright" min="0" max="1.5" step="0.05" value="0.7"></label> <span id="sky-bright-v" class="dim val">0.70</span></div>
       <div class="srow"><label title="Horizon height&#10;Raises or lowers the game's sky picture, in degrees.&#10;• 0 (default): the picture's own horizon (where its sea and plains meet the sky) at eye level, the level the map's ground runs out to&#10;• +: the picture higher, its far land rises above the map; -: lower&#10;• from -45 to +45 degrees&#10;• the game sky only; experimental">horizon height <input type="range" id="rng-sky-hor" min="-45" max="45" step="0.5" value="0"></label> <span id="sky-hor-v" class="dim val">0.0°</span></div>
       <div class="srow"><label title="Picture share (experimental)&#10;Mixes the game's sky picture with the drawn sky.&#10;• 1 (default): the picture alone; 0: the drawn sky alone&#10;• between: the picture's mountains and clouds show through the drawn sky's haze&#10;• the game sky only">picture share <input type="range" id="rng-sky-mix" min="0" max="1" step="0.05" value="1"></label> <span id="sky-mix-v" class="dim val">1.00</span></div>
     </section>
     <section class="set-block" id="set-panels"><h3 class="set-title">Panels</h3>
       <div class="srow"><label title="Panel opacity&#10;How solid the backgrounds of all panels and tiles over the scene are, all alike: top line, settings, team lists, shots panel and its rows, shot bar, time bar, cost readout, destruction list, the follow note.&#10;• 55 % (default)&#10;• 100 %: solid, as before 1.30&#10;• lower: more of the view shows through; the text stays as it is">panel opacity <input type="range" id="rng-panel-a" min="0.2" max="1" step="0.05" value="0.55"></label> <span id="panel-a-v" class="dim val">55 %</span></div>
+      <!-- 29.11 after 1.44 (the user): the team tiles' nation flag, at the tiles' other look setting (panel opacity) -->
+      <div class="srow"><label title="Flag strength&#10;How strongly the nation flag shows behind the right part of each team tile.&#10;• 0: no flag; 1: the flag whole&#10;• 0.50 (default)&#10;• the vehicle, the player and the state mark stay over it">flag strength <input type="range" id="rng-flag-a" min="0" max="1" step="0.05" value="0.5"></label> <span id="flag-a-v" class="dim val">0.50</span></div>
+      <div class="srow sub"><label title="Flag saturation&#10;How bright the colours of the team tiles' flags are.&#10;• 0: grey; 1: the flag's own colours&#10;• 0.50 (default)">saturation <input type="range" id="rng-flag-s" min="0" max="1" step="0.05" value="0.5"></label> <span id="flag-s-v" class="dim val">0.50</span></div>
       <!-- 28.11 after 1.38: the style switch - the hidden select holds the choice (remembered, restored and reset with the
            other settings, its handler playback.js uiStyle), the two buttons set it, as the speed buttons set #speed-value -->
       <div class="srow"><span id="ui-style-label" title="Style&#10;Switches the colours of this viewer's controls between Bullba Hits' and its own.">style <button type="button" data-ui-style="hits" class="on" aria-pressed="true">Hits</button><button type="button" data-ui-style="replays" aria-pressed="false">Replays</button></span><select id="ui-style" hidden aria-hidden="true" tabindex="-1"><option value="hits" selected>Hits</option><option value="replays">Replays</option></select></div>
@@ -357,7 +378,6 @@
       <div class="srow"><label id="replay-limit-label" title="Replay limit"><input type="checkbox" id="replay-limit-on" data-mod-setting aria-label="Replay limit on"> limit, keep the last <input type="number" id="replay-limit" data-mod-setting min="1" max="100" step="1" value="100" style="width:48px" aria-label="Replays kept"></label></div>
     </section>
   </div>
-  <div id="help">click a vehicle: follow it; drag: orbit; right or Shift + drag: pan; wheel: zoom; WASD: move; R/F: up/down; space: play</div>
   <div class="settings-actions"><button type="button" id="reset-settings" title="All settings here back to default">Reset to defaults</button></div>
   </div>
 </div>

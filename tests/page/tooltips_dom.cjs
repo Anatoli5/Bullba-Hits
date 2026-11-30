@@ -22,10 +22,13 @@ const HERE = require('node:path').resolve(__dirname).replace(/\\/g, '/') + '/'; 
 const fs = require('fs'), vm = require('vm'), cp = require('child_process');
 const WEB = process.env.BULLBA_WEB || HERE + '../../web/';
 const FALLBACK = process.env.BULLBA_TIPS_FALLBACK === '1';
+// The third run (29.11 after 1.44): a page that opts into the delayed hover (<html data-tip-hover>, Replays) - a bubble
+// on hover only over what is not clickable; a help dot that lists itself alone shows its words whole
+const HOVER = process.env.BULLBA_TIPS_HOVER === '1';
 let failures = 0, passed = 0;
 function ok(name, cond, extra) {
   if (cond) passed++; else failures++;
-  console.log((cond ? 'ok   ' : 'FAIL ') + 'tooltips' + (FALLBACK ? ' (fallback)' : '') + ': ' + name + (extra ? ' ' + extra : ''));
+  console.log((cond ? 'ok   ' : 'FAIL ') + 'tooltips' + (FALLBACK ? ' (fallback)' : HOVER ? ' (hover)' : '') + ': ' + name + (extra ? ' ' + extra : ''));
 }
 
 // --- Time: timers, frames, microtasks, all by hand --------------------------------------------------------
@@ -145,6 +148,7 @@ El.prototype.removeEventListener = function (type, fn, opt) {
 
 const html = new El('html'), head = new El('head'), body = new El('body');
 html.clientWidth = 1280; html.clientHeight = 720;
+if (HOVER) html.attrs['data-tip-hover'] = '1800';
 html.appendChild(head); html.appendChild(body);
 function walk(el, fn) { fn(el); el.children.forEach(function (c) { walk(c, fn); }); }
 const document = {nodeType: 9, documentElement: html, head: head, body: body, listeners: [], parentNode: null,
@@ -344,9 +348,70 @@ if (FALLBACK) {
   return;
 }
 
+// --- The hover run: the delayed hover on a page that opts into it (Replays) ---------------------------------------
+// The user's agreement (29.11 after 1.44): a bubble on hover belongs to a non-clickable thing (a label of a figure, a
+// word, a figure); a clickable one is explained by the help mode on click - its words kept whole there.
+if (HOVER) {
+  // the hover bubble is placed by its element's box (placeHover): one box for every element here
+  if (!El.prototype.getBoundingClientRect) El.prototype.getBoundingClientRect = function () { return {left: 100, top: 100, right: 160, bottom: 118, width: 60, height: 18}; };
+  const shown =function () { return !bubble.hidden && bubble.hasAttribute('data-hover'); };
+  const rest = function (el, x, y) { hover(el, x, y); advance(2000); };
+  const pending = function () { return timers.length; };
+  ok('hover: the document listens to pointermove, mouseout and the wheel (the page opted in)',
+     ['pointermove', 'mouseout', 'wheel'].every(function (k) { return document.listeners.some(function (l) { return l.type === k; }); }));
+  hover(rowIcon, 100, 200); advance(1700);
+  ok('hover: a figure - nothing before the delay', bubble.hidden);
+  advance(200);
+  ok('hover: a figure - its words in short after the delay', shown() && bubble.textContent === 'DPM, HP/min. Stock 2 400.', bubble.textContent);
+  hover(plainChild, 300, 300);
+  ok('hover: moving onto a place with no words closes it', bubble.hidden);
+  rest(nestPlain, 320, 300);
+  ok('hover: a part of a titled box that does nothing on a click - the box\'s words', shown() && bubble.textContent === 'Outer words');
+  hover(plainChild, 300, 300);
+  [['a button', fit], ['a part of a button', fitGlyph], ['a label (a switch)', lab], ['a field', input], ['a choice', select],
+   ['a link', link], ['a role button', roleBtn], ['an element with an onclick', propClick], ['a pointer-cursor element', pointerDiv],
+   ['a summary', summary], ['a help dot', dotA], ['a shell tile', shAP]].forEach(function (p) {
+    rest(p[1], 400, 400);
+    ok('hover: nothing over ' + p[0] + ' - clickable, explained by the help mode', bubble.hidden && !pending());
+  });
+  hover(plainChild, 300, 300);
+  const off = node('button', body, {'aria-disabled': 'true', title: 'Keep forever\nOff: this replay has no file of its own.\n• More words'});
+  flushMicro();
+  rest(off, 420, 420);
+  ok('hover: a control that cannot act now (aria-disabled) is a picture - its gist on hover', shown() && /^Keep forever/.test(bubble.textContent) && !/More words/.test(bubble.textContent), bubble.textContent);
+  hover(plainChild, 300, 300);
+  let styles = 0; const gcs = win.getComputedStyle;
+  win.getComputedStyle = function (el) { styles++; return gcs(el); };
+  for (let i = 0; i < 5; i++) dispatch('pointermove', pointerDiv, {clientX: 500 + 7 * i, clientY: 500});
+  win.getComputedStyle = gcs;
+  ok('hover: a pointer moving over a clickable thing reads its style once, not on every move', styles === 1 && bubble.hidden && !pending(), '(' + styles + ' reads)');
+  hover(plainChild, 300, 300);
+  const solo = node('button', body, {id: 'solo-help', type: 'button', 'class': 'help-dot', 'data-help-for': 'solo-help', 'aria-label': 'Help',
+    title: 'Help mode\nClick an element to get its help.\n\nScene controls\n• Drag: orbit the camera\n• Wheel: zoom'});
+  solo.textContent = '?';
+  flushMicro(); win.BullbaTips.refresh();
+  press(solo, 900, 30);
+  ok('help: a dot that lists itself alone - its words WHOLE (not cut to the gist), the help mode on',
+     !bubble.hidden && bubble.hasAttribute('data-help') && /Scene controls/.test(bubble.textContent) && /orbit the camera/.test(bubble.textContent)
+     && /Wheel: zoom/.test(bubble.textContent) && html.hasAttribute('data-help-mode'), bubble.textContent);
+  ok('help: such a dot has no "click any of them" line (data-help-own)', bubble.hasAttribute('data-help-own')
+     && /#page-tip\[data-help\]:not\(\[data-help-own\]\)::after\{content:"Click any of them/.test(css));
+  press(fit, 700, 20);
+  ok('help: in the mode a click on a button shows its words whole; the button does not act', !bubble.hidden && !bubble.hasAttribute('data-help') && /whole vehicle/.test(bubble.textContent));
+  press(solo, 900, 30);
+  ok('help: the dot again ends the mode', bubble.hidden && !html.hasAttribute('data-help-mode'));
+  press(dotB, 600, 60);
+  ok('help: a dot of a cluster keeps its list and its "click any of them" line', !bubble.hidden && bubble.hasAttribute('data-help') && !bubble.hasAttribute('data-help-own'));
+  keyDown('Escape');
+  ok('the bubble on the page\'s panel colour where the page sets one (--tip-bg), else solid', /#page-tip\{[^}]*background:var\(--tip-bg,#172330\);/.test(css));
+  console.log('\n' + passed + ' ok, ' + (failures ? failures + ' FAILURES' : 'all passed'));
+  process.exitCode = failures ? 1 : 0;
+  return;
+}
+
 ok('the bubble takes no pointer events, sits above the page, keeps within 360 px, on the page\'s panel: its background and border, 13 px',
    /#page-tip\{[^}]*pointer-events:none/.test(css) && /position:fixed/.test(css) && /z-index:10000/.test(css)
-   && /max-width:360px/.test(css) && /#page-tip\{[^}]*border:1px solid #35475a;border-radius:6px;background:#172330;/.test(css)
+   && /max-width:360px/.test(css) && /#page-tip\{[^}]*border:1px solid #35475a;border-radius:6px;background:var\(--tip-bg,#172330\);/.test(css)
    && /font-size:13px/.test(css) && /white-space:pre-line/.test(css));
 const tipRules = css.split('}').filter(function (r) { return /#page-tip/.test(r); }).join('}');
 ok('calm: no accent edge, no shade, no gold anywhere in the bubble, no pinned look, the heading not coloured',
@@ -782,6 +847,11 @@ const child = cp.spawnSync(process.execPath, [__filename], {env: Object.assign({
 const lines = String(child.stdout || '').split('\n').filter(function (l) { return /^(ok {3}|FAIL )tooltips/.test(l); });
 lines.forEach(function (l) { console.log(l); if (/^ok/.test(l)) passed++; else failures++; });
 ok('fallback: the second run (el.title not taken over) ran to its end', child.status === 0 && lines.length >= 6, '(' + lines.length + ' checks, status ' + child.status + ')');
+// --- The third run: the delayed hover (a page's opt-in) ----------------------------------------------------------
+const hoverRun = cp.spawnSync(process.execPath, [__filename], {env: Object.assign({}, process.env, {BULLBA_TIPS_HOVER: '1'}), encoding: 'utf8'});
+const hoverLines = String(hoverRun.stdout || '').split('\n').filter(function (l) { return /^(ok {3}|FAIL )tooltips/.test(l); });
+hoverLines.forEach(function (l) { console.log(l); if (/^ok/.test(l)) passed++; else failures++; });
+ok('hover: the third run (data-tip-hover) ran to its end', hoverRun.status === 0 && hoverLines.length >= 20, '(' + hoverLines.length + ' checks, status ' + hoverRun.status + ')');
 
 console.log('\n' + passed + ' ok, ' + (failures ? failures + ' FAILURES' : 'all passed'));
 process.exitCode = failures ? 1 : 0;

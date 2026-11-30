@@ -19,17 +19,19 @@
    Nothing is guessed in their place.
 
    BullbaShotsPanel {rows(battle, id), linkHits(battle), chips(battle, t), heat(battle, t, id), chipFigure(chip), light(button, open,
-   glow) (the shot chips beside the team tiles and the shots button's glow, 29.11 after 1.42), FADE, CHIPS, objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), other(row) (the row's other vehicle {id, view} | null, 29.11), create(options)}; create ->
+   glow) (the shot chips beside the team tiles and the shots button's glow, 29.11 after 1.42), FADE, CHIPS, objectsOf(battle, near) (each shot's map objects, 28.11), positionAt(vehicle, t), frame(a, b), other(row) (the row's other vehicle {id, view} | null, 29.11), pair(row) (the shot's two vehicles with their chips' keys, 29.11 after 1.44), create(options)}; create ->
    {toggle(id, anchor, side), open(id, anchor, side), close(), shown(), filter([f]), count() (the rows the filter shows),
-   place(), linked(keys) (the rows of the chips lit now, marked 'linked')}. Its top line: the direction filter (20.11 U1; the
+   place(), linked(entries, t) (the rows of the chips lit now, marked 'linked' at their chip's strength; an opened list
+   scrolls to its newest lit row, else to the row nearest t - revealKey, revealScroll, 29.11 after 1.44)}. Its top line: the direction filter (20.11 U1; the
    rows' count beside it removed 29.11 - the user on 1.41; 29.11 after 1.43, the user: no 'All', two on/off toggles -
    incoming, outgoing -, both on at first; both off closes the list). No title line (29.11, the user on 1.42: the team tile
    the list stands beside already says it) and no close cross (29.11 after 1.43, the user): a short click anywhere outside
    the list closes it (closeOutside), the shots button still toggles it. The page (playback.js) gives the anchor (its team
-   list's box) and the side ('own' left, 'enemy' right), and the actions (pick, hover, hitsLink). A row holds no vehicle
-   tile (29.11 after 1.42, the user): the team tile beside the list names this vehicle, the hovered row lights the other
-   vehicle's team tile (o.hover); the time to a tenth of a second (o.clock, the page's); at its right end the way to Bullba
-   Hits, shown on hover (29.11 after 1.43, o.hitsLink). */
+   list's box) and the side ('own' left, 'enemy' right), and the actions (pick, hover). A row holds no vehicle tile (29.11
+   after 1.42, the user): the team tile beside the list names this vehicle; the hovered row goes to the page's one owner
+   of the shot under the pointer (o.hover -> playback.js pointShot: both vehicles' tiles linked, the shot's chip beside
+   both, pair(row); the Bullba Hits icon beside the row, an element of its own - 29.11 after 1.44, the user: not inside
+   the row as 1.44 had it); the time to a tenth of a second (o.clock, the page's). */
 (function (root) {
   'use strict';
   var R = root.BullbaRows;
@@ -155,6 +157,25 @@
     var h = row.view === 'outgoing' && row.hits.length ? shownHit(row) : null, id = row.view === 'outgoing' ? (h && h.target != null ? h.target : row.target) : row.shooter;
     return id == null ? null : { id: id, view: row.view };
   }
+  // THE TWO PARTICIPANTS OF A SHOT (29.11 after 1.44, the user: a shot reads as ONE event with its two vehicles, from
+  // wherever the pointer is on it): [{id, key}] - the shooter first, then the vehicle hit (the hit the row shows), each
+  // with the key of the shot's chip beside its tile (chipEvents: 'o' + the shooter's row key, 'i' + the vehicle hit's
+  // row key 'h' + the hit's index). The same pair from either vehicle's row of the shot (or its chip); a vehicle the
+  // replay does not name is left out (a shot with no known vehicle hit: its shooter alone).
+  function pair(row) {
+    if (!row) return [];
+    var out = [], h, sk;
+    if (row.view === 'outgoing') {
+      if (row.shooter != null) out.push({ id: row.shooter, key: 'o' + row.key });
+      h = row.hits.length ? shownHit(row) : null;
+      if (h && h.target != null && h.target !== row.shooter && h.index != null) out.push({ id: h.target, key: 'ih' + h.index });
+    } else {
+      sk = row.shot ? 's' + row.shot.index : row.key;
+      if (row.shooter != null && row.shooter !== row.target) out.push({ id: row.shooter, key: 'o' + sk });
+      if (row.target != null) out.push({ id: row.target, key: 'i' + row.key });
+    }
+    return out;
+  }
 
   // ---- the shots of the moment: chips beside the team tiles (29.11 after 1.42, the user) ---------------------------------
   // Watching a replay he wants to follow, at a glance, who shoots whom. Each shot stands as a CHIP beside its vehicles' team
@@ -191,8 +212,13 @@
     return k;
   }
   // THE CHIPS AT TIME t: {vehicle id: [{key, view, row, at, hit (the shown hit once its moment passed, else null: arrow
-  // alone), fade (1 at its moment .. 0 at FADE s after it)}], newest first, at most CHIPS}
-  function chips(b, t) {
+  // alone), fade (1 at its moment .. 0 at FADE s after it), hot, ghost}], newest first, at most CHIPS}.
+  // `focus` (optional, pair(row) of the shot under the pointer, 29.11 after 1.44): that shot's chip beside each of its
+  // vehicles' tiles in the hover look (hot) - a chip standing there is marked; one not standing there now (a list row of
+  // another moment, the pair's chip not yet or no longer shown) is added for the hover (ghost: whole, with its result) AT
+  // THE FAR END of the row, so the real chips keep their places; a row already holding CHIPS gives the oldest one's place
+  // to it while the hover lasts (the strip has room for CHIPS; a guess at the least disturbance, not the user's word)
+  function chips(b, t, focus) {
     var by = chipEvents(b), out = {};
     Object.keys(by).forEach(function (id) {
       var all = by[id].all, k = lastAt(all, t, function (e) { return e.at; }), list = [];
@@ -201,6 +227,16 @@
         list.push({ key: e.key, view: e.view, row: e.row, at: e.at, hit: e.hit && e.hit.t <= t ? e.hit : null, fade: 1 - (t - e.at) / FADE });
       }
       if (list.length) out[id] = list;
+    });
+    (focus || []).forEach(function (p) {
+      var list = out[p.id] || [], i, e = null;
+      for (i = 0; i < list.length; i++) if (list[i].key === p.key) { list[i].hot = true; return; }
+      var all = by[p.id] ? by[p.id].all : [];
+      for (i = 0; i < all.length && !e; i++) if (all[i].key === p.key) e = all[i];
+      if (!e) return;
+      if (list.length >= CHIPS) list.length = CHIPS - 1;
+      list.push({ key: e.key, view: e.view, row: e.row, at: e.at, hit: e.hit, fade: 1, hot: true, ghost: true });
+      out[p.id] = list;
     });
     return out;
   }
@@ -279,9 +315,9 @@
   // not), in px: 0 for an overlay scrollbar or a list not laid out (tests/test_shots_panel_width.cjs)
   function gutterOf(list) { var g = (list.offsetWidth || 0) - (list.clientWidth || 0); return g > 0 ? g : 0; }
   // options: {battle, info(id) -> the tile's vehicle {name, level, class, role, nation, type} or null, side(id) -> 'ally' | 'enemy' (the vehicle's team as the replay's player sees it; a row takes its
-  // shooter's) or null, clock(t) -> the row's time text, pick(row, jump) - jump: {t, camera} -, hover(id | null) - the
-  // row under the pointer names its other vehicle (other(row)), null when it leaves -, hitsLink(row, id) -> the row's
-  // element that opens the shot in Bullba Hits, or null (Hits does not have it); parent (document.body)}
+  // shooter's) or null, clock(t) -> the row's time text, pick(row, jump) - jump: {t, camera} -, hover(row, element |
+  // null, now) - the row under the pointer and its element; null when it leaves (now: at once, the list closing) -;
+  // parent (document.body)}
   function create(o) {
     var b = o.battle, box = R.node('div', undefined, 'shots-panel'), list = R.node('div', undefined, 'sp-list');
     // U1 (20.11): Bullba Hits' direction filter over its hit list (web/index.html #hit-direction, app.js renderHits) - the
@@ -299,7 +335,7 @@
     });
     tools.appendChild(group); box.appendChild(tools); box.appendChild(list);
     box.hidden = true; (o.parent || document.body).appendChild(box);
-    var state = { id: null, anchor: null, side: null, rows: [], dirs: { incoming: true, outgoing: true }, picked: null, linked: {} };
+    var state = { id: null, anchor: null, side: null, rows: [], shown: [], dirs: { incoming: true, outgoing: true }, picked: null, linked: {}, lit: [], reveal: false };
     function paintDirs() {
       Array.prototype.forEach.call(group.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(!!state.dirs[x.getAttribute('data-filter')])); });
     }
@@ -322,6 +358,7 @@
     // the list as the filter leaves it, the picked row kept pressed
     function render(only) {
       var f = only || filterWord(), shown = state.rows.filter(function (r) { return f === 'all' || r.view === f; });
+      state.shown = shown;
       list.replaceChildren();
       if (!shown.length) list.appendChild(R.node('p', state.rows.length ? 'No shots or hits for the chosen filter.' : 'No shots or hits of this vehicle in the replay.', 'sp-empty'));
       shown.forEach(function (r) { list.appendChild(rowEl(r)); });
@@ -329,20 +366,41 @@
       markLinked();
     }
     // THE ROWS OF THE CHIPS LIT NOW (29.11 after 1.42, the user): while the list is open, the rows whose shot chips stand
-    // beside this vehicle's tile now carry the 'linked' look (data-linked; the page hands their keys, playback.js
-    // renderList, every refresh - so on pause too). Closing the list changes nothing in the chips.
+    // beside this vehicle's tile now carry the 'linked' look (data-linked; the page hands them, playback.js renderList,
+    // every refresh - so on pause too). Closing the list changes nothing in the chips.
+    // 29.11 after 1.44 (the user): each such row at ITS chip's strength - the chip's fade, 1 -> 0 - as --link, which
+    // shots-panel.css lays as a layer OVER the row's normal look (no color-mix in Chromium 109), so a half-faded row is
+    // never dimmer than an idle one: it settles into the normal look. The shot under the pointer: 1 (its chip's hover).
     function markLinked() {
       Array.prototype.forEach.call(list.querySelectorAll('.hit'), function (x) {
-        var on = !!state.linked[x.getAttribute('data-key')];
+        var e = state.linked[x.getAttribute('data-key')], on = !!e;
         if (on !== x.hasAttribute('data-linked')) { if (on) x.setAttribute('data-linked', ''); else x.removeAttribute('data-linked'); }
+        var s = on ? e.s.toFixed(2) : '';
+        if (x.style.getPropertyValue('--link') !== s) { if (s) x.style.setProperty('--link', s); else x.style.removeProperty('--link'); }
       });
     }
-    function linked(keys) {
+    // entries: [{key, s (strength 0..1, default 1), at (its chip's moment), hover (there for the shot under the pointer
+    // only)}] or plain keys; t: the replay's moment (where an opened list with no lit row scrolls to)
+    function linked(entries, t) {
       var next = {}, same = true;
-      (keys || []).forEach(function (k) { next[k] = true; });
-      Object.keys(next).concat(Object.keys(state.linked)).forEach(function (k) { if (!!next[k] !== !!state.linked[k]) same = false; });
+      state.lit = (entries || []).map(function (x) { return typeof x === 'string' ? { key: x, s: 1 } : x; });
+      state.lit.forEach(function (x) { var s = x.s == null ? 1 : Math.max(0, Math.min(1, x.s)); if (!next[x.key] || next[x.key].s < s) next[x.key] = { s: s }; });
+      Object.keys(next).concat(Object.keys(state.linked)).forEach(function (k) {
+        var a = next[k], b = state.linked[k];
+        if (!a !== !b || (a && a.s.toFixed(2) !== b.s.toFixed(2))) same = false;
+      });
       state.linked = next;
       if (!same && !box.hidden) markLinked();
+      if (state.reveal && !box.hidden) { state.reveal = false; reveal(t); }
+    }
+    // AN OPENED LIST SHOWS ITS MOMENT (29.11 after 1.44, the user): scrolled so the newest lit shot is in view; with none
+    // lit, the shot nearest the replay's moment (revealKey, revealScroll: pure)
+    function reveal(t) {
+      var key = revealKey(state.shown, state.lit, t), x = null;
+      Array.prototype.forEach.call(list.querySelectorAll('.hit'), function (h) { if (!x && h.getAttribute('data-key') === key) x = h; });
+      if (!x) return;
+      var lr = list.getBoundingClientRect(), r = (x.parentNode || x).getBoundingClientRect();
+      list.scrollTop = revealScroll(list.scrollTop, list.clientHeight, r.top - lr.top - (list.clientTop || 0) + list.scrollTop, r.height);
     }
     function name(id,at) { var v = id == null ? null : o.info(id,at); return (v && v.name) || (id == null ? 'not named' : 'Unknown vehicle'); }
     function words(row, shown) {
@@ -358,7 +416,7 @@
       return lines.join('\n');
     }
     function rowEl(row) {
-      var shown = shownHit(row), oth = other(row), id2 = oth ? oth.id : null;
+      var shown = shownHit(row);
       // 20.11 (the user on 1.14): the row coloured by its shooter's team (side)
       var shooter = row.view === 'outgoing' ? state.id : row.shooter, side = shooter == null || !o.side ? null : o.side(shooter);
       // 29.11 after 1.42 (the user): no tile of the other vehicle in the row - its words keep its name, the hover lights its
@@ -366,15 +424,11 @@
       var b0 = R.hitRow(shown, row.view, null, { tile: false, time: o.clock(row.t), crits: [], side: side || 'unknown' });
       b0.setAttribute('data-key', row.key); b0.setAttribute('data-kind', row.kind); b0.title = words(row, shown);
       b0.onclick = function () { pick(row); };
-      b0.onmouseenter = function () { if (o.hover) o.hover(id2); };
+      // the shot under the pointer (29.11 after 1.44, the user): the page's one owner (playback.js pointShot) lights both
+      // vehicles' tiles and chips and puts the Bullba Hits icon beside this row; leaving lets it go after a short grace,
+      // so the pointer can reach the icon
+      b0.onmouseenter = function () { if (o.hover) o.hover(row, b0); };
       b0.onmouseleave = function () { if (o.hover) o.hover(null); };
-      // the row's way to Bullba Hits (29.11 after 1.43, the user; 20.11-27.11 a link beside the row, then only the shot view's
-      // button): a small Hits icon at the row's right end, shown on hover (shots-panel.css .sp-hits), its room kept on every
-      // row; the page's one link of a shot (playback.js hitsLink: only when Bullba Hits has the shot) - an element inside
-      // the row's button, its click its own (hit-rows.js openLink stops it), elsewhere the row plays the shot
-      var slot = R.node('span', undefined, 'sp-hits'), link = o.hitsLink ? o.hitsLink(row, state.id) : null;
-      if (link) slot.appendChild(link);
-      b0.appendChild(slot);
       var wrap = R.node('div', undefined, 'sp-row');
       wrap.appendChild(b0);
       return wrap;
@@ -391,6 +445,7 @@
       state.rows = rows(b, id);
       box.setAttribute('data-side', side === 'enemy' ? 'enemy' : 'own');
       box.hidden = false; fitWidth(); render(); place();
+      state.reveal = true;   // the page's next linked() (its refresh, o.changed) scrolls the list to its moment
       if (o.changed) o.changed(id);
     }
     // 28.11 (the user: rows more than half empty at 300 px): the panel as wide as its content needs (shots-panel.css: width
@@ -404,7 +459,7 @@
       var w = box.getBoundingClientRect().width;
       if (w > 0) box.style.width = Math.ceil(w) + 'px';
     }
-    function hide() { state.id = null; box.hidden = true; if (o.hover) o.hover(null); if (o.changed) o.changed(null); }
+    function hide() { state.id = null; box.hidden = true; if (o.hover) o.hover(null, true); if (o.changed) o.changed(null); }
     // A SHORT CLICK OUTSIDE CLOSES THE LIST (29.11 after 1.43, the user: no close cross): a press of the main button that
     // starts outside the list and comes up near where it started, soon (closeOutside: the scene's own click figures,
     // playback.js pointerup - 4 px, 400 ms) - a drag that turns the camera is not one. The click keeps its own action, as
@@ -413,7 +468,8 @@
     // toggles its own list (the same vehicle's closes it, another's opens that one). Help mode takes the whole press
     // before it reaches here (web/tooltips.js take, on the window in capture).
     var press = null;
-    function outside(target) { return !(target && (box.contains(target) || (target.closest && target.closest('.sp-btn')))); }
+    // the Bullba Hits icon beside the row under the pointer (playback.js .shot-hits) is no 'outside' either
+    function outside(target) { return !(target && (box.contains(target) || (target.closest && target.closest('.sp-btn, .shot-hits')))); }
     document.addEventListener('pointerdown', function (e) {
       press = !box.hidden && e.button === 0 && outside(e.target) ? { x: e.clientX, y: e.clientY, far: 0, t0: Date.now() } : null;
     }, true);
@@ -453,6 +509,30 @@
     var far = Math.max(p.far || 0, Math.abs(x - p.x) + Math.abs(y - p.y));
     return far <= CLICK_MOVE && now - p.t0 <= CLICK_MS;
   }
+  // The row an opened list scrolls to (29.11 after 1.44, the user): of the rows shown, the newest lit one (its chip's
+  // moment `at`, the latest; an entry there only for the shot under the pointer - hover - does not count); with none lit,
+  // the row whose moment is nearest t (the earlier of two as near). null: no row. Pure: tests/test_shots_panel_width.cjs
+  function revealKey(shown, lit, t) {
+    var keys = {}, best = null, bestAt = -Infinity, i;
+    (shown || []).forEach(function (r) { keys[r.key] = true; });
+    for (i = 0; i < (lit || []).length; i++) {
+      var x = lit[i], at = x.at == null ? -Infinity : x.at;
+      if (x.hover || !keys[x.key]) continue;
+      if (best === null || at > bestAt) { best = x.key; bestAt = at; }
+    }
+    if (best !== null) return best;
+    if (!shown || !shown.length) return null;
+    if (!Number.isFinite(t)) return shown[shown.length - 1].key;
+    var near = null, d = Infinity;
+    shown.forEach(function (r) { var e = Math.abs(r.t - t); if (e < d) { d = e; near = r.key; } });
+    return near;
+  }
+  // The list's scrollTop that shows a row (its top and height in the list's content, px) in a view of viewH px at
+  // scroll: kept when the row is in view whole, else the row in the middle of the view (never above 0). Pure
+  function revealScroll(scroll, viewH, rowTop, rowH) {
+    if (rowTop >= scroll && rowTop + rowH <= scroll + viewH) return scroll;
+    return Math.max(0, Math.round(rowTop + rowH / 2 - viewH / 2));
+  }
   // The small button of a team-list row that opens the panel (its own click: the row's click follows the vehicle).
   // 20.11: 'shots' (it lists shots; 'hits' read as the rows' link to Bullba Hits)
   function button(onclick) {
@@ -462,6 +542,6 @@
     return b;
   }
 
-  var api = { chips: chips, heat: heat, chipFigure: chipFigure, light: light, FADE: FADE, CHIPS: CHIPS, rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, closeOutside: closeOutside, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
+  var api = { pair: pair, chips: chips, heat: heat, chipFigure: chipFigure, light: light, FADE: FADE, CHIPS: CHIPS, rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, closeOutside: closeOutside, revealKey: revealKey, revealScroll: revealScroll, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);

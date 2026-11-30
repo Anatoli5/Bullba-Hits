@@ -91,13 +91,16 @@ ok(crits.display === 'none', 'an empty crits column takes no room in a shot row'
 // stretched to the rows' width. Widths: arithmetic over the real rules, a glyph ~0.6 em (estimates, marked).
 ok(!/sp-close/.test(css) && !/sp-close|'✕'/.test(src), 'no close cross: no element, rule or text left');
 ok(!/\['all', 'All'/.test(src) && /tools\.appendChild\(group\); box\.appendChild\(tools\);/.test(src), 'the filter line holds the two toggles alone');
-const tools = decls('.sp-tools'), fb = decls('.shots-panel .filters button'), fl = decls('.shots-panel .filters'), slot = decls('.sp-hits');
+const tools = decls('.sp-tools'), fb = decls('.shots-panel .filters button'), fl = decls('.shots-panel .filters');
 ok(tools.width === '0' && /^calc\(100% - var\(--sp-gutter/.test(tools['min-width']), 'the filter line asks for no width; stretched to the rows (the box less the gutter)', tools);
 ok(fb['min-width'] === '0' && /^1 1 0/.test(fb.flex) && fl['min-width'] === '0', 'the toggles share the line and may shrink', [fb, fl]);
 const G = 17, GLYPH = 12 * 0.6;
 const hit = decls('.shots-panel .hit'), out = parseFloat(decls('.hit-outcome')['min-width'] || '46') || 46;   // rows.css .hit-outcome
-const rowInner = side(hit, 'padding', 'left') + side(hit, 'padding', 'right') + 1 + 3 + out + (parseFloat(hit.gap) || 0) + (parseFloat(slot.width) || 0);
-ok(parseFloat(slot.width) === 16 && /^0 0 16px/.test(slot.flex), 'the Hits icon\'s room is kept on every row: 16 px', slot);
+const rowInner = side(hit, 'padding', 'left') + side(hit, 'padding', 'right') + 1 + 3 + out;
+// 29.11 after 1.44 (the user: 1.44's icon inside the row was a misunderstanding): the row holds no Bullba Hits room any
+// more - the icon is an element of its own beside the shot under the pointer (playback.js pointShot, .shot-hits)
+ok(!/sp-hits/.test(css) && !/sp-hits|hitsLink/.test(src), 'no Hits icon room in the row: no .sp-hits rule or element, no hitsLink option');
+ok(decls('.shot-hits').position === 'fixed', 'the icon of its own: a fixed element over the page', decls('.shot-hits'));
 const lineInner = rowInner - side(tools, 'padding', 'left') - side(tools, 'padding', 'right') - 2;
 const toggle = side(fb, 'padding', 'left') + side(fb, 'padding', 'right') + 2 + GLYPH;
 ok(2 * toggle + (parseFloat(fl.gap) || 0) <= lineInner, 'the two toggles fit in the narrowest row\'s width (computed)', [Math.round(2 * toggle + 4), Math.round(lineInner)]);
@@ -108,7 +111,17 @@ ok(SP.closeOutside(P0, 102, 101, 1200) === true, 'a short click (3 px, 200 ms): 
 ok(SP.closeOutside(P0, 140, 100, 1200) === false, 'a drag (40 px): does not');
 ok(SP.closeOutside({ x: 100, y: 100, far: 60, t0: 1000 }, 100, 100, 1200) === false, 'a drag that came back to its start: does not');
 ok(SP.closeOutside(P0, 100, 100, 1600) === false, 'a long press (600 ms): does not');
-ok(/target\.closest\('\.sp-btn'\)/.test(src) && /document\.addEventListener\('pointerup'/.test(src), 'a shots button is no outside (it toggles its own list)');
+ok(/target\.closest\('\.sp-btn, \.shot-hits'\)/.test(src) && /document\.addEventListener\('pointerup'/.test(src), 'a shots button (it toggles its own list) and the Bullba Hits icon beside a row are no outside');
+// 29.11 after 1.44 (the user): an opened list scrolls to its moment - the newest lit shot, else the one nearest the replay's
+// moment (revealKey); the row in view whole stays put, else it comes to the middle (revealScroll)
+const RS = [{ key: 's0', t: 10 }, { key: 'h1', t: 20 }, { key: 's2', t: 30 }, { key: 's3', t: 40 }];
+ok(SP.revealKey(RS, [{ key: 's2', at: 30.5 }, { key: 'h1', at: 31 }], 32) === 'h1', 'the newest lit (its chip\'s moment), whatever the order handed');
+ok(SP.revealKey(RS, [{ key: 's3', at: 40, hover: true }, { key: 's0', at: 10 }], 12) === 's0', 'an entry there only for the hover does not count');
+ok(SP.revealKey(RS, [{ key: 'zz', at: 50 }], 26) === 's2', 'nothing lit among the rows shown: the row nearest the moment');
+ok(SP.revealKey(RS, [], 25) === 'h1' && SP.revealKey(RS, [], 1000) === 's3' && SP.revealKey([], [], 5) === null, 'a tie: the earlier; past the end: the last; no rows: none');
+ok(SP.revealScroll(100, 300, 150, 30) === 100, 'a row in view whole: the list stays where it is');
+ok(SP.revealScroll(100, 300, 600, 30) === 465 && SP.revealScroll(400, 300, 20, 30) === 0, 'a row out of view: to the middle, never above the top');
+ok(/state\.reveal = true;\s*\/\/[^\n]*\n\s*if \(o\.changed\) o\.changed\(id\);/.test(src) && /if \(state\.reveal && !box\.hidden\) \{ state\.reveal = false; reveal\(t\); \}/.test(src), 'once per opening, on the page\'s next linked() (its refresh)');
 // both toggles off closes the list (and both are on again for the next one)
 const td = src.slice(src.indexOf('function toggleDir'), src.indexOf('function filterWord'));
 ok(/if \(!state\.dirs\.incoming && !state\.dirs\.outgoing\) \{ state\.dirs\.incoming = state\.dirs\.outgoing = true; paintDirs\(\); hide\(\); return; \}/.test(td), 'both off: the list closes', td);

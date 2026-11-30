@@ -7,8 +7,11 @@
 //     with no known target at its shooter only (arrow alone until a result is known); fading over FADE s of the REPLAY's
 //     clock (pause freezes, a seek back brings it back); at most CHIPS, newest first, the row closing up;
 // (4) the shots button glows whole at the vehicle's shot and cools down over FADE; its frame = its list open;
-// (5) shots list rows: no tile of the other vehicle (hit-rows.js o.tile false; Hits' rows unchanged), the hover lights the
-//     other vehicle's tile, the time m:ss.s, the rows of the chips lit now 'linked'.
+// (5) shots list rows: no tile of the other vehicle (hit-rows.js o.tile false; Hits' rows unchanged), the time m:ss.s,
+//     the rows of the chips lit now 'linked';
+// (7) 29.11 after 1.44: the shot under the pointer (a list row or a chip) - one owner (playback.js pointShot): both
+//     vehicles' tiles linked, the shot's chip beside both in the hover look (added for the hover where it does not stand),
+//     the Bullba Hits icon beside it, an element of its own; the user's case "a click on the icon only shows a hint".
 // Part 2 (skipped without tests/fixtures-local/follow-wrecks-2026-11-23): on two recorded battles, the most chips at once.
 'use strict';
 const fs = require('fs'), path = require('path'), assert = require('assert'), vm = require('vm'), zlib = require('zlib');
@@ -179,9 +182,22 @@ ok('(1) the way to Bullba Hits: ONE button in the shot view\'s control part, sho
   assert.ok(/top\.appendChild\(hitsSlot\);/.test(SVSRC) && /S\.row = row; S\.hitT = h \? h\.t : null; fillHits\(row\);/.test(SVSRC));
   assert.ok(/hitsSlot\.hidden = !a;/.test(SVSRC) && /fillHits\(null\)/.test(SVSRC));
   assert.ok(/hitsLink: function \(row\) \{ var id = panel \? panel\.shown\(\) : null; return hitsLink\(row, id != null \? id : row\.shooter\); \}/.test(takeFunction(PBSRC, 'shotViewer')));
-  // 29.11 after 1.43: the shots list's rows use the same owner (a 'span' inside the row's button)
-  assert.strictEqual((PBSRC.match(/hitsLink\(/g) || []).length, 3, 'one definition, two users: the shot view and the shots list');
-  assert.ok(/hitsLink: function \(row, id\) \{ return hitsLink\(row, id, 'span'\); \}/.test(takeFunction(PBSRC, 'shotsPanel')));
+  // 29.11 after 1.44 (the user): the same owner for the icon beside the shot under the pointer (not inside the row)
+  assert.strictEqual((PBSRC.match(/hitsLink\(/g) || []).length, 3, 'one definition, two users: the shot view and the icon beside the pointed shot');
+  assert.ok(/var a = pointed && inShotsList\(pointed\.el\) \? hitsLink\(pointed\.row, pointed\.focus\) : null;/.test(takeFunction(PBSRC, 'fillShotHits')));
+  // 29.11 after 1.44 (the user: above a chip the icon covered the chip row of the tile above): only beside a shots list
+  // row - run: a row of the list gets the icon, a chip none (its click plays the shot, whose view has the Hits button)
+  const box = { hidden: true, kids: [], replaceChildren() { this.kids = []; }, appendChild(c) { this.kids.push(c); } };
+  const doc = { createElement: () => box, body: { appendChild() {} } };
+  const fill = new Function('document', 'hitsLink', 'state', 'var shotHitsBox = null, pointEnd = 0;\n' + takeFunction(PBSRC, 'inShotsList') + '\n'
+    + takeFunction(PBSRC, 'fillShotHits').replace(/\bpointed\b/g, 'state.pointed') + '\nreturn fillShotHits;');
+  const st = { pointed: null }, fsh = fill(doc, (row) => ({ link: row }), st);
+  st.pointed = { row: 'r1', focus: 1, el: { closest: (s) => (s === '.shots-panel' ? {} : null) } }; fsh();
+  assert.ok(!box.hidden && box.kids.length === 1, 'a shots list row: the icon beside it');
+  st.pointed = { row: 'r1', focus: 1, el: { closest: () => null } }; fsh();
+  assert.ok(box.hidden && !box.kids.length, 'a chip: no icon');
+  assert.ok(!/r\.top - h/.test(takeFunction(PBSRC, 'placeShotHits')), 'no place above a chip any more');
+  assert.ok(!/hitsLink/.test(takeFunction(PBSRC, 'shotsPanel')) && !/sp-hits|o\.hitsLink/.test(SPSRC), 'no icon inside the list rows any more');
   assert.ok(rule(SV_CSS, '.sv-hits[hidden]').display === 'none');
 });
 // the link the button builds: the existing widget and handler (hitsKnown, shotParam, hitsOpener)
@@ -198,17 +214,28 @@ ok('(1) the button only when Hits can show the shot (its battle in Hits\' index,
   assert.strictEqual(links({ index: { battles: [] } }).kit.hitsLink(hitRow, 5), null, 'Hits does not have the battle');
   assert.strictEqual(links({ index: { battles: [{ id: 'b1' }] } }).kit.hitsLink({ view: 'outgoing', shooter: 5, key: 's4', shot: null, hits: [] }, 5), null, 'no hit');
   const k = links({ index: { battles: [{ id: 'b1' }] } }), a = k.kit.hitsLink(hitRow, 5);
-  assert.ok(a && a.icon === 'menu-icon.png' && 'data-tip-own' in a.attr);
+  assert.ok(a && a.icon === 'menu-icon.png');
   a.open(); assert.strictEqual(k.loc.href, '../Viewer.html#battle=b1&at=1012.5&attacker=5&target=6&focus=5&shotId=77');
   const g = links({ index: { battles: [{ id: 'b1' }] }, game: true });
   g.kit.hitsLink(hitRow, 6).open();
   assert.deepStrictEqual(g.sent[0], ['bullba_hits', { action: 'openHits', battleId: 'b1', at: 1012.5, attacker: 5, target: 6, focus: 6, shotIndex: 3, shotId: '77' }]);
 });
 
+// THE USER'S CASE ON 1.44: "I click and only get a hint" - the Hits icon carried data-tip-own (tooltips.js: a picture with
+// words of its own inside a control), so tooltips.js's click listener (document, capture) showed its words and stopped the
+// click before the icon's own handler: Hits never opened, from the list row or the shot view's button alike. Here on the
+// real tooltips.js rule (interactive) and the real link the page builds.
+ok('(1) the user\'s case on 1.44: a click on the Hits icon opens Hits, it is not taken for a picture that shows its words', () => {
+  const TIPS = read('tooltips.js');
+  assert.ok(/function interactive\(target, holder\) \{\s*if \(holder && holder\.hasAttribute\(OWN\)\) return false;/.test(TIPS), 'tooltips.js: data-tip-own makes a click show the words and nothing else');
+  assert.ok(!/data-tip-own/.test(takeFunction(PBSRC, 'hitsLink')), 'the link is not marked data-tip-own');
+  const k = links({ index: { battles: [{ id: 'b1' }] } }), a = k.kit.hitsLink(hitRow, 5);
+  assert.ok(a && !('data-tip-own' in a.attr) && a.tag === 'button', 'a plain button: tooltips.js leaves its click to it');
+});
 // ---- (3) the chips on the page ---------------------------------------------------------------------------------------
 ok('(3) the chips beside the tile: a strip of its own on the scene\'s side, one slot per row, newest nearest the tile', () => {
   const rl = takeFunction(PBSRC, 'renderList');
-  assert.ok(/var ch = battle \? BullbaShotsPanel\.chips\(battle, t\) : \{\}/.test(rl) && /paintChips\(row, ch\[r\.v\.id\] \|\| \[\]\);/.test(rl) && /placeChips\(\);/.test(rl));
+  assert.ok(/var ch = battle \? BullbaShotsPanel\.chips\(battle, t, pointed \? pointed\.pair : null\) : \{\}/.test(rl) && /paintChips\(row, ch\[r\.v\.id\] \|\| \[\]\);/.test(rl) && /placeChips\(\);/.test(rl));
   assert.ok(/var chipsOwn = chipBox\('own', boxOwn\), chipsEnemy = chipBox\('enemy', boxEnemy\);/.test(rl));
   assert.ok(rule(HTML, '.tchips')['pointer-events'] === 'none' && rule(HTML, '.veh-chip')['pointer-events'] === 'auto', 'only the chips take the pointer');
   assert.ok(rule(HTML, '.tchips.enemy .chip-row')['flex-direction'] === 'row-reverse', 'the mirrored list: the newest at its right, by the tile');
@@ -216,9 +243,9 @@ ok('(3) the chips beside the tile: a strip of its own on the scene\'s side, one 
   assert.ok(/box\.style\.right = \(pw - left \+ GAP\)/.test(pc) && /box\.style\.left = \(left \+ w \+ GAP\)/.test(pc));
 });
 ok('(3) a chip: the arrow and the figure in its shot\'s colours, its opacity its fade, its click the shot view (playRow)', () => {
-  const ce = takeFunction(PBSRC, 'chipEl'), pc = takeFunction(PBSRC, 'paintChips');
-  assert.ok(/BullbaRows\.dirGlyph\(c\.view\)/.test(ce) && /BullbaShotsPanel\.chipFigure\(c\)/.test(ce) && /sideOf\(c\.row\.shooter\)/.test(ce));
-  assert.ok(/playRow\(c\.row\)/.test(ce));
+  const ce = takeFunction(PBSRC, 'chipEl'), cf = takeFunction(PBSRC, 'chipFill'), pc = takeFunction(PBSRC, 'paintChips');
+  assert.ok(/BullbaRows\.dirGlyph\(c\.view\)/.test(cf) && /BullbaShotsPanel\.chipFigure\(c\)/.test(cf) && /sideOf\(c\.row\.shooter\)/.test(cf));
+  assert.ok(/playRow\(b\._chip\.row\)/.test(ce));
   // 29.11 after 1.43 (the user): the fade as --fade, so the hover shows the chip whole and the fade comes back after it
   assert.ok(/list\[i\]\.fade\.toFixed\(2\)/.test(pc) && /setProperty\('--fade', o\)/.test(pc) && !/style\.opacity/.test(pc));
   assert.strictEqual(rule(HTML, '.veh-chip').opacity, 'var(--fade, 1)');
@@ -229,13 +256,27 @@ ok('(3) a chip: the arrow and the figure in its shot\'s colours, its opacity its
 });
 
 // ---- (5) the shots list ----------------------------------------------------------------------------------------------
-// 29.11 after 1.43 (the user: tiles elsewhere carry the flag): the team tile (the compact tile) carries its nation's flag,
-// the one picture rows.css draws for every tile, dimmed by the one rule that dims the shots list's
-ok('(2b) the team tile carries the nation flag, dimmed as the shots list\'s; its lines over it', () => {
+// 29.11 after 1.44 (the user, preview variant B): ONE flag per team tile - on the row's .veh-tile (renderList data-nation
+// from rowTile), across the tile's inner part behind the state mark, the pictures from rows.css's one table; the compact
+// tile has none of its own; its strength and saturation the Settings sliders' variables, 0.5 each by default
+ok('(2b) the team tile\'s flag: on the .veh-tile, behind the state mark, from rows.css\'s pictures; none on the compact tile', () => {
   const t = R.vehicleTile({ name: 'T-34', level: 5, 'class': 'mediumTank', nation: 'ussr' }, true, { compact: true, player: 'p' });
-  assert.strictEqual(t.attr['data-nation'], 'ussr');
-  const dim = rule(CSS, '.tlist .vehicle-tile::before');
-  assert.ok(dim.opacity === '.14' && dim.filter === 'saturate(.45)' && JSON.stringify(dim) === JSON.stringify(rule(CSS, '.shots-panel .vehicle-tile::before')), JSON.stringify(dim));
+  assert.ok(!('data-nation' in t.attr), 'the compact tile carries no flag of its own');
+  assert.strictEqual(R.vehicleTile({ name: 'T-34', nation: 'ussr' }, true).attr['data-nation'], 'ussr', 'Hits\' tile keeps its flag');
+  const rt = takeFunction(PBSRC, 'rowTile'), rl = takeFunction(PBSRC, 'renderList');
+  assert.ok(/nation: BullbaRows\.nationNames\[nation\] \? nation : ''/.test(rt), 'rowTile names the nation');
+  assert.ok(/tileNation\(tile, made\.nation\);/.test(rl) && /tileNation\(row\.tile,next\.nation\);/.test(rl), 'renderList puts it on the .veh-tile, built and re-made');
+  const fl = rule(CSS, '.tlist .veh-tile::before'), en = rule(CSS, '.tlist.enemy .veh-tile::before');
+  assert.ok(fl.right === '0' && fl.width === '52px' && fl.top === '0' && fl.bottom === '0' && fl['z-index'] === '1', 'at the inner edge, 52 px, the tile\'s height ' + JSON.stringify(fl));
+  assert.ok(fl.opacity === 'var(--flag-a,.5)' && fl.filter === 'saturate(var(--flag-s,.5))', 'strength and saturation from the sliders, 0.5 by default');
+  assert.ok(/linear-gradient\(to right,transparent,#000 45%\)/.test(fl['mask-image']) && en.left === '0' && en.right === 'auto' && /to left/.test(en['mask-image']), 'fading in toward the name; mirrored in the enemy list');
+  assert.ok(rule(CSS, '.tlist .veh-tile>.nm')['z-index'] === '2' && rule(CSS, '.tlist .veh-tile>.veh-state')['z-index'] === '2' && rule(HTML, '.veh-tile').isolation === 'isolate', 'the name, the player and the mark over it');
+  assert.ok(/background-image/.test(JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before'))) && JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before')) === JSON.stringify(rule(ROWS_CSS, '.vehicle-tile[data-nation=ussr]::before')), 'the one picture table of rows.css');
+  assert.ok(!/\.shots-panel \.vehicle-tile::before|\.tlist \.vehicle-tile::before/.test(CSS), 'no flag rule left for the compact tile or the shot rows');
+  // the tier and class column (the preview's step "larger"): --vt-col the one owner of the player line's indent
+  assert.ok(/\.tlist \{[^}]*--vt-col:45px;/.test(HTML) && rule(HTML, '.tlist .vehicle-tile.compact .vt-tier')['min-width'] === '23px' && rule(HTML, '.tlist .vehicle-tile.compact .vt-tier')['font-size'] === '13px', 'tier 23 px, 13 px');
+  assert.ok(rule(HTML, '.tlist .vehicle-tile.compact .vt-class').width === '16px' && rule(HTML, '.tlist .vehicle-tile.compact .vt-class').height === '16px', 'class icon 16x16');
+  assert.ok(rule(ROWS_CSS, '.vehicle-tile.compact .vt-player')['padding-left'] === 'var(--vt-col,39px)' && rule(HTML, '.tlist.enemy .veh .nm .vt-player')['padding-right'] === 'var(--vt-col)' && !/39px/.test(HTML.slice(HTML.indexOf('<style>'), HTML.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '')), 'the indent from --vt-col, both lists');
   assert.ok(rule(ROWS_CSS, '.vehicle-tile.compact .vt-line').position === 'relative' && rule(ROWS_CSS, '.vehicle-tile.compact .vt-player').position === 'relative');
 });
 ok('(5) a row without the other vehicle\'s tile (o.tile false); Hits\' rows keep theirs', () => {
@@ -246,15 +287,18 @@ ok('(5) a row without the other vehicle\'s tile (o.tile false); Hits\' rows keep
   assert.deepStrictEqual(hits.children.map((c) => c.className), ['vehicle-tile', 'hit-crits', 'hit-outcome'], 'Hits passes no option: its tile stays');
   assert.ok(/R\.hitRow\(shown, row\.view, null, \{ tile: false,/.test(SPSRC));
 });
-ok('(5) the row\'s hover lights the other vehicle\'s team tile ("linked"); leaving or closing clears it', () => {
-  assert.ok(/b0\.onmouseenter = function \(\) \{ if \(o\.hover\) o\.hover\(id2\); \};/.test(SPSRC) && /b0\.onmouseleave = function \(\) \{ if \(o\.hover\) o\.hover\(null\); \};/.test(SPSRC));
-  assert.ok(/function hide\(\) \{[^}]*o\.hover\(null\)/.test(SPSRC));
-  assert.ok(/hover: function \(id\) \{ linkTile\(id\); \}/.test(PBSRC));
-  const rows = [{ r: { v: { id: 1 } }, el: { cls: new Set() } }, { r: { v: { id: 2 } }, el: { cls: new Set() } }];
+ok('(5) the row\'s hover goes to the one owner of the pointed shot; leaving waits, closing the list lets go at once', () => {
+  assert.ok(/b0\.onmouseenter = function \(\) \{ if \(o\.hover\) o\.hover\(row, b0\); \};/.test(SPSRC) && /b0\.onmouseleave = function \(\) \{ if \(o\.hover\) o\.hover\(null\); \};/.test(SPSRC));
+  assert.ok(/function hide\(\) \{[^}]*o\.hover\(null, true\)/.test(SPSRC));
+  assert.ok(/hover: function \(row, el, now\) \{ if \(row\) pointShot\(row, panel \? panel\.shown\(\) : row\.shooter, el\); else leaveShot\(now\); \}/.test(PBSRC));
+  const rows = [{ r: { v: { id: 1 } }, el: { cls: new Set() } }, { r: { v: { id: 2 } }, el: { cls: new Set() } }, { r: { v: { id: 3 } }, el: { cls: new Set() } }];
   rows.forEach((x) => { x.el.classList = { toggle(k, on) { if (on) x.el.cls.add(k); else x.el.cls.delete(k); } }; });
-  const lt = new Function('listRows', 'var linkedId = null;\n' + takeFunction(PBSRC, 'linkTile') + '\nreturn linkTile;')(rows);
-  lt(2); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [false, true]);
-  lt(null); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [false, false]);
+  const lt = new Function('listRows', 'var linkedIds = {};\n' + takeFunction(PBSRC, 'linkTile') + '\nreturn linkTile;')(rows);
+  lt([1, 2]); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [true, true, false], 'both vehicles of the shot');
+  lt([3]); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [false, false, true], 'a shot with its shooter alone');
+  lt([]); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [false, false, false]);
+  // the whole tile: its shots button takes the linked background too (not while its list is open)
+  assert.strictEqual(rule(HTML, '.veh.linked .sp-btn:not(.on)')['background-color'], 'var(--ctl-fill-hover)');
   // 29.11 after 1.43 (the user rejected 1.43's gold frame): linked = the hover's lighter background, the frame as it is
   const clean = HTML.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/\.veh\.linked \.veh-tile\s*\{/.test(clean), 'no frame rule of its own for a linked tile');
@@ -268,12 +312,86 @@ ok('(5) the time to a tenth of a second (m:ss.s), floored as the seconds are', (
   assert.ok(/clock: function \(s\) \{ return fmtTenths\(s - tBattle\); \}/.test(takeFunction(PBSRC, 'shotsPanel')));
 });
 ok('(5) the open list marks the rows of the chips lit now (its vehicle\'s), every refresh; the chips do not depend on it', () => {
-  assert.ok(/if \(panel\) panel\.linked\(open != null \? \(ch\[open\] \|\| \[\]\)\.map\(function \(c\) \{ return c\.row\.key; \}\) : \[\]\);/.test(takeFunction(PBSRC, 'renderList')));
-  assert.ok(/linked: linked/.test(SPSRC) && /x\.setAttribute\('data-linked', ''\)/.test(SPSRC));
+  // 29.11 after 1.44 (the user): each row at its chip's strength (its fade; the shot under the pointer whole), and the
+  // replay's moment for the list just opened
+  assert.ok(/if \(panel\) panel\.linked\(open != null \? \(ch\[open\] \|\| \[\]\)\.map\(function \(c\) \{ return \{ key: c\.row\.key, s: c\.hot \? 1 : c\.fade, at: c\.at, hover: !!c\.ghost \}; \}\) : \[\], t\);/.test(takeFunction(PBSRC, 'renderList')));
+  assert.ok(/linked: linked/.test(SPSRC) && /x\.setAttribute\('data-linked', ''\)/.test(SPSRC) && /x\.style\.setProperty\('--link', s\)/.test(SPSRC));
   // 29.11 after 1.43: linked = the hover's lighter background, no gold frame
   assert.ok(!Object.keys(rule(CSS, '.sp-row .hit[data-linked]')).length, 'no frame rule of its own for a linked row');
-  assert.strictEqual(rule(CSS, '.sp-row .hit[data-linked]:not([aria-pressed=true])')['background-color'], 'var(--ctl-fill-hover)');
+  // 29.11 after 1.44: a layer over the row's own background at --link (no color-mix in Chromium 109): never dimmer than idle
+  const lk = rule(CSS, '.sp-row .hit[data-linked]:not([aria-pressed=true]):not(:hover)');
+  assert.strictEqual(lk['background-image'], 'linear-gradient(var(--sp-link),var(--sp-link))');
+  assert.ok(/^rgba\(38,55,73,calc\(\(\.35 \+ \.65\*var\(--panel-s\)\)\*var\(--link,1\)\)\)$/.test(lk['--sp-link']), lk['--sp-link']);
+  assert.ok(!lk['background-color'] && !/color-mix/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, '')),'the row\'s own background stays under the layer');
   assert.strictEqual(rule(CSS, '.sp-row .hit:not([aria-pressed=true]):hover')['background-color'], 'var(--ctl-fill-hover)');
+});
+
+// ---- (7) the shot under the pointer: ONE event with its two vehicles (29.11 after 1.44, the user) ----------------------
+const plain = (x) => JSON.parse(JSON.stringify(x));
+const rowOf = (id, key) => SP.rows(B, id).filter((r) => r.key === key)[0];
+ok('(7) pair: the same two vehicles and chip keys from either vehicle\'s row of the shot; an unnamed vehicle left out', () => {
+  const both = [{ id: 1, key: 'os0' }, { id: 2, key: 'ih0' }];
+  assert.deepStrictEqual(plain(SP.pair(rowOf(1, 's0'))), both, 'the shooter\'s row');
+  assert.deepStrictEqual(plain(SP.pair(rowOf(2, 'h0'))), both, 'the row of the vehicle hit');
+  assert.deepStrictEqual(plain(SP.pair(rowOf(1, 's1'))), [{ id: 1, key: 'os1' }], 'no known vehicle hit: its shooter alone');
+  assert.deepStrictEqual(plain(SP.pair(rowOf(2, 'h1'))), [{ id: 2, key: 'oh1' }, { id: 3, key: 'ih1' }], 'a hit with no tracer, from the shooter');
+  assert.deepStrictEqual(plain(SP.pair(rowOf(3, 'h1'))), [{ id: 2, key: 'oh1' }, { id: 3, key: 'ih1' }], 'the same, from the vehicle hit');
+  assert.deepStrictEqual(plain(SP.pair(rowOf(1, 'h2'))), [{ id: 1, key: 'ih2' }], 'a shooter the replay does not name');
+  // every key is a chip the chips model makes beside that vehicle's tile
+  [rowOf(1, 's0'), rowOf(2, 'h1'), rowOf(1, 'h2')].forEach((r) => SP.pair(r).forEach((p) => {
+    const t = (SP.chips(B, 1e9, [p])[p.id] || [])[0];
+    assert.ok(t && t.key === p.key && t.ghost, 'the chip of ' + p.key + ' exists beside ' + p.id);
+  }));
+});
+ok('(7) chips with the pointed shot: standing chips take the hover look; missing ones come for the hover, whole, at the far end', () => {
+  const f = SP.pair(rowOf(1, 's0')), keys = (c, id) => Array.from(c[id] || [], (x) => x.key + (x.hot ? '*' : '') + (x.ghost ? 'g' : ''));
+  let c = SP.chips(B, 12, f);
+  assert.deepStrictEqual([keys(c, 1), keys(c, 2)], [['os2', 'os1', 'os0*'], ['ih0*']], 'both standing: marked, nothing moves');
+  c = SP.chips(B, 25, f);
+  assert.deepStrictEqual([keys(c, 1), keys(c, 2)], [['os0*g'], ['ih0*g']], 'a list row of another moment: the chip beside both tiles');
+  assert.deepStrictEqual([c[1][0].fade, c[1][0].hit.damage, c[2][0].hit.damage], [1, 150, 150], 'whole, with its result');
+  c = SP.chips(B, 10.1, f);
+  assert.deepStrictEqual([keys(c, 1), keys(c, 2)], [['os0*'], ['ih0*g']], 'before the hit: the pair\'s chip at the vehicle hit for the hover');
+  assert.strictEqual(c[1][0].hit, null, 'the standing chip keeps its own state (the hit not yet known)');
+  c = SP.chips(B, 13.6, f);
+  assert.deepStrictEqual(keys(c, 1), ['os4', 'os3', 'os2', 'os0*g'], 'a full row: the oldest gives its place for the hover, the others stay');
+  assert.deepStrictEqual(at(13.6)[1], ['os4', 'os3', 'os2', 'os1'], 'without the hover: as it was');
+  c = SP.chips(B, 25, SP.pair(rowOf(1, 's1')));
+  assert.deepStrictEqual(Object.keys(c), ['1'], 'no known vehicle hit: only its shooter');
+});
+ok('(7) one owner: list rows and chips say pointShot / leaveShot; the tiles, the chips, the list and the icon follow from it', () => {
+  const ce = takeFunction(PBSRC, 'chipEl'), rl = takeFunction(PBSRC, 'renderList');
+  assert.ok(/b\.onmouseenter = function \(\) \{ var x = b\._chip; pointShot\(x\.row, x\.view === 'outgoing' \? x\.row\.shooter : x\.row\.target, b\); \};/.test(ce) && /b\.onmouseleave = function \(\) \{ leaveShot\(\); \};/.test(ce));
+  assert.ok(/BullbaShotsPanel\.chips\(battle, t, pointed \? pointed\.pair : null\)/.test(rl) && /\(linkedIds\[r\.v\.id\] \? ' linked' : ''\)/.test(rl) && /placeShotHits\(\);/.test(rl));
+  assert.strictEqual((PBSRC.match(/linkTile\(/g) || []).length, 2, 'linkTile: its definition and the one owner\'s call');
+  assert.strictEqual((PBSRC.match(/\bpointed = /g) || []).length, 4, 'pointed is written by pointShot and leaveShot only');
+  assert.ok(!/linkedId\b/.test(PBSRC), 'no second record of the linked tile');
+  // the owner itself, run: enter, leave (grace), the icon keeps it, another shot takes over at once
+  const log = [], timers = [];
+  const env = { BullbaShotsPanel: SP, listRows: [1], renderList: () => log.push('render'), placeShotHits: () => {}, fillShotHits: () => log.push('icon'),
+    linkTile: (ids) => log.push('link ' + ids.join(',')), setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout: (k) => { timers[k - 1] = null; } };
+  const src = 'var pointed = null, pointEnd = 0, POINT_GRACE = 300;\n' + ['pointShot', 'leaveShot', 'pointedChanged'].map((n) => takeFunction(PBSRC, n)).join('\n') +
+    '\nreturn { pointShot: pointShot, leaveShot: leaveShot, get: function () { return pointed; } };';
+  const P = new Function(...Object.keys(env), src)(...Object.values(env));
+  const r0 = rowOf(1, 's0'), r1 = rowOf(1, 's1'), elA = {}, elB = {};
+  P.pointShot(r0, 1, elA); assert.deepStrictEqual(log.splice(0), ['link 1,2', 'icon', 'render']);
+  P.pointShot(r0, 1, elA); assert.deepStrictEqual(log.splice(0), [], 'the same shot again: nothing redone');
+  P.leaveShot(); assert.ok(P.get() && timers.length === 1, 'leaving waits');
+  P.pointShot(r0, 1, elA); assert.ok(timers[0] === null && P.get().row === r0, 'back on it (or on its icon) within the grace: kept');
+  P.leaveShot(); timers[1](); assert.strictEqual(P.get(), null); assert.deepStrictEqual(log.splice(0), ['link ', 'icon', 'render'], 'after the grace: let go');
+  P.pointShot(r0, 1, elA); P.leaveShot(); P.pointShot(r1, 1, elB); log.splice(0);
+  assert.ok(P.get().row === r1 && timers[2] === null, 'another shot: taken at once');
+  P.leaveShot(true); assert.strictEqual(P.get(), null, 'the list closing: at once');
+});
+ok('(7) a chip keeps its element while it stands (its result or the hover changing): the chip under the pointer is never swapped', () => {
+  const made = [], slot = { children: [], replaceChildren(...k) { this.children = k; } };
+  const env = { chipEl: (c) => { const e = { key: c.key, style: { v: {}, getPropertyValue(k) { return this.v[k]; }, setProperty(k, v) { this.v[k] = v; } } }; made.push(e); return e; }, chipFill: (e, c) => { e.c = c; } };
+  const paint = new Function(...Object.keys(env), takeFunction(PBSRC, 'paintChips') + '\nreturn paintChips;')(...Object.values(env));
+  const row = { slot };
+  paint(row, SP.chips(B, 10)[1]); const first = slot.children[0];
+  paint(row, SP.chips(B, 10.3)[1]); assert.ok(slot.children[0] === first && made.length === 1, 'the result came: the same element');
+  paint(row, SP.chips(B, 10.3, SP.pair(rowOf(1, 's0')))[1]); assert.ok(slot.children[0] === first && made.length === 1, 'pointed: the same element');
+  paint(row, SP.chips(B, 11)[1]); assert.ok(slot.children[1] === first && made.length === 2, 'a newer chip: added beside it, it kept');
 });
 
 // ---- (6) one look --------------------------------------------------------------------------------------------------

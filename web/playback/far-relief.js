@@ -1,12 +1,13 @@
-/* Bullba Replays' far relief (BACKLOG 148, 29.11.2026; EXPERIMENTAL, Settings > outside > far relief, off by default):
+/* Bullba Replays' far relief (BACKLOG 148, 29.11.2026; EXPERIMENTAL, Settings > Surroundings > far relief, off by default):
    the game's own coarse terrain round the map - the outland's two cascades: the near one to +-2.8 km and the far ring to
    +-16..21 km - drawn as the low meshes the map builder made of them (mapbuild.js farOf -> the arena record's `far` and
    `far.ring`: positions in game axes, display colour bytes, triangles, each with a hole where the nearer ground is
    drawn). Cheap by design: ~2 900 + ~1 250..1 550 vertices, ~5 400 + ~2 300..2 900 triangles, one draw call each, no
-   shadow, their own normals. They fade with distance through the page's one fog (playback.js setupHaze's chunk, sky.js
-   fogOD: thickening beyond the playable border with distance and downward); while the relief is shown the end of what
-   is built lies at this file's `fade` (sky.js look carries the switch), so the map's ground runs on into the relief and
-   its outer edge never shows; with the sky, the haze and the fog all off, the linear fog to black as for everything else.
+   shadow, their own normals. They go into the page's one fog (playback.js setupHaze's chunk, sky.js fogAt: by where each
+   point lies beyond the playable border, lying on the ground, far out a haze in the sky's horizon colour); while the
+   relief is shown the end of what is built lies at this file's `fade` (sky.js fogNear carries the switch), so the map's
+   ground runs on into the relief and its outer edge never shows; with the sky, the haze and the fog all off, the linear
+   fog to black as for everything else. Shown only while the top line's surroundings switch is on (playback.js applySky).
    DEPTH BY DISTANCE (29.11, the user: what lies 21 km away must not share the depth of what lies 3 m away): the page
    draws the far scenery - the sky sphere and the relief - in a pass of its own with its own near / far planes, clears
    the depth, then draws the map with near / far fitted to the map (`split`). A relief mesh goes to the far pass only
@@ -32,7 +33,7 @@
   // the end of what is built while the relief is shown: complete at the relief's nearest outer edge (the outermost
   // cascade's box against the playable box: 2 300 m on the maps read with cascade 0 alone, 15 500 - 20 500 m with the
   // ring), begun at FADE_AT of it but never before the map's own built margin. 29.11 after 1.43: it only hides the outer
-  // edge - the fog (sky.js fogOD, Settings > sky > fog) is what the relief goes into; before, this ramp began at a quarter
+  // edge - the fog (sky.js fogAt, Settings > Surroundings > fog) is what the relief goes into; before, this ramp began at a quarter
   // (4-5 km out) and was the relief's only fade. FADE_AT: a GUESS (reasoned: the outer edge must not show)
   var FADE_AT = 0.6;
   function fade(margin, far, ar) {

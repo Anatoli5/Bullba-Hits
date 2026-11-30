@@ -66,11 +66,16 @@
    and greyed so it reads as a quiet backing under the vehicle's name and marks, not mixed with them; Hits' rows and the
    battle list keep rows.css's flag */
 .shots-panel .hit-crits[data-n="0"]{display:none}
-/* 29.11 after 1.43 (the user: tiles elsewhere carry the flag): the team tiles carry the same dimmed flag (hit-rows.js
-   vehicleTile compact); a shot row holds no vehicle tile since 1.43 - this one rule dims every flag of the Replays page.
-   In the mirrored enemy list the flag lies at the tile's left (inner) edge */
-.shots-panel .vehicle-tile::before,.tlist .vehicle-tile::before{opacity:.14;filter:saturate(.45)}
-.tlist.enemy .vehicle-tile::before{right:auto;left:0;-webkit-mask-image:linear-gradient(to left,transparent,#000 45%);mask-image:linear-gradient(to left,transparent,#000 45%)}
+/* THE TEAM TILE'S FLAG (29.11 after 1.44, the user: preview variant B, "not to leave the style" - Bullba Hits' vehicle tile,
+   rows.css .vehicle-tile::before): the nation flag at the tile's inner part, behind the state mark, fading in toward the
+   name; on the row's .veh-tile (playback.js renderList data-nation; its pictures rows.css .tlist .veh-tile[data-nation]),
+   52 px wide over the tile's height inside its frame; in the mirrored enemy list at its left. Over the HP fill, under the
+   name, the player and the state mark (playback.html .veh-tile is isolated, so these layers stay inside it). Its strength and saturation:
+   Settings > Panels (playback.js --flag-a / --flag-s, 0.5 each by default). A shot row holds no vehicle tile since 1.43. */
+.tlist .veh-tile::before{content:"";position:absolute;top:0;bottom:0;right:0;width:52px;z-index:1;background-repeat:no-repeat;background-position:center;background-size:100% 100%;opacity:var(--flag-a,.5);filter:saturate(var(--flag-s,.5));-webkit-mask-image:linear-gradient(to right,transparent,#000 45%);mask-image:linear-gradient(to right,transparent,#000 45%);pointer-events:none}
+.tlist .veh-tile:not([data-nation])::before{display:none}
+.tlist .veh-tile>.nm,.tlist .veh-tile>.veh-state{z-index:2}
+.tlist.enemy .veh-tile::before{right:auto;left:0;-webkit-mask-image:linear-gradient(to left,transparent,#000 45%);mask-image:linear-gradient(to left,transparent,#000 45%)}
 .sp-empty{margin:4px 2px 8px;color:var(--muted)}
 .sp-row{display:flex;align-items:stretch;gap:2px}
 /* the four states (rows.css --ctl-*; the side stripe kept: the frame on three sides only): hover - the lighter frame and
@@ -78,17 +83,23 @@
    hover's background, the frame as it is (29.11 after 1.43, the user: not a gold frame) */
 .sp-row .hit{font:inherit;color:inherit;border-top-color:var(--ctl-frame);border-right-color:var(--ctl-frame);border-bottom-color:var(--ctl-frame);border-radius:var(--ctl-radius);cursor:pointer;flex:1;min-width:0}
 .sp-row .hit:hover{border-top-color:var(--ctl-frame-hover);border-right-color:var(--ctl-frame-hover);border-bottom-color:var(--ctl-frame-hover)}
-.sp-row .hit:not([aria-pressed=true]):hover,.sp-row .hit[data-linked]:not([aria-pressed=true]){background-color:var(--ctl-fill-hover)}
+.sp-row .hit:not([aria-pressed=true]):hover{background-color:var(--ctl-fill-hover)}
+/* 29.11 after 1.44 (the user): a linked row at its chip's strength (--link 1..0, shots-panel.js markLinked) - the hover's
+   colour as a layer OVER the row's own background (a gradient of one colour paints over background-color; Chromium 109
+   has no color-mix), so it fades into the normal look and is never dimmer than an idle row. The row under the pointer
+   shows its plain hover look */
+.sp-row .hit[data-linked]:not([aria-pressed=true]):not(:hover){--sp-link:rgba(38,55,73,calc((.35 + .65*var(--panel-s))*var(--link,1)));background-image:linear-gradient(var(--sp-link),var(--sp-link))}
 .sp-row .hit[aria-pressed=true]{border-color:var(--ctl-frame-press);background:var(--ctl-press)}
-/* 29.11 after 1.43 (the user): the row's way to Bullba Hits - a small Bullba Hits icon at the row's right end, shown while
-   the pointer is on the row (shots-panel.js rowEl, playback.js hitsLink: only when Bullba Hits has the shot); its room is
-   kept on every row, so nothing moves when it shows. A click on it opens the shot in Bullba Hits, elsewhere on the row
-   plays the shot as before */
-.sp-hits{flex:0 0 16px;width:16px;align-self:center;display:flex;align-items:center;justify-content:center}
-.sp-hits .sp-open{visibility:hidden;cursor:pointer}
-.sp-row .hit:hover .sp-hits .sp-open,.sp-hits .sp-open:focus-visible{visibility:visible}
-.sp-hits .sp-open-icon.mod-icon{width:16px;height:16px}
-.sp-hits .sp-open:hover .sp-open-icon.mod-icon{filter:brightness(1.35)}
+/* THE WAY TO BULLBA HITS (29.11 after 1.44, the user: not inside the row - 1.44's .sp-hits room is gone): one small icon
+   of its own, drawn as a shot chip is (the four states, rows.css), beside the shot under the pointer - outside the list
+   at the row's height, or over the chip (playback.js pointShot, placeShotHits) - while Bullba Hits has that shot; one
+   click on it opens the shot there (playback.js hitsLink). Over the list and the chips, so the way to it crosses nothing */
+.shot-hits{position:fixed;z-index:7;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:22px;height:22px;padding:0;
+  background:var(--ctl-fill);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);box-shadow:0 1px 3px rgba(0,0,0,.6)}
+.shot-hits[hidden]{display:none}
+.shot-hits:hover{background:var(--ctl-fill-hover);border-color:var(--ctl-frame-hover)}
+.shot-hits .sp-open{cursor:pointer}
+.shot-hits .sp-open-icon.mod-icon{width:18px;height:18px}
 /* the team lists in Hits' dark tone: the compact tile for the vehicle, the nickname beside it, the small 'shots' button */
 /* Z12 (23.11): panel backgrounds scale with Settings > panel opacity (playback.html --panel-a, 1 = this look) */
 /* Z17 (23.11): Hits' tile colour (style.css .vehicle-row, rows.css .hit: #172330) at the panel opacity */

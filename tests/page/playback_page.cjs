@@ -185,7 +185,7 @@ const reported = (host) => (host || []).filter((c) => c.action === 'playbackRepo
       const R9 = "(() => { const q = (s) => document.querySelector(s), R = (el) => el.getBoundingClientRect(), sel = q('#sel-battle'), line = q('#topline');" +
         " const text = [...line.querySelectorAll('button, label, span')].filter((e) => !e.closest('select') && !e.contains(sel) && !e.closest('#replay-picker')).map((e) => e.textContent).join(' ');" +
         " const st = q('#settings'), wasOpen = !st.hidden; if (!wasOpen) q('#settings-btn').click();" +
-        " const sky = q('#sel-sky').closest('label'), set = R(q('#settings-btn')), sk = R(sky), pane = R(st), meter = R(q('#meter'));" +
+        " const sky = q('#sw-surround').closest('label'), set = R(q('#settings-btn')), sk = R(sky), pane = R(st), meter = R(q('#meter'));" +
         " const parts = [...line.querySelectorAll('.tl-group > *')].filter((e) => !e.hidden).map(R); let cross = 0;" +
         " for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) if (parts[i].right > parts[j].left + 0.5 && parts[j].right > parts[i].left + 0.5) cross++;" +
         " const out = {title: !!q('#title'), named: sel.selectedOptions[0] && sel.selectedOptions[0].textContent, nameElsewhere: /Malinovka/.test(text)," +
@@ -258,9 +258,10 @@ const reported = (host) => (host || []).filter((c) => c.action === 'playbackRepo
       // through the page's own fog, stays black (it was the pale sky / horizon grey: the rim fade and the haze took the
       // sky's colours by direction whatever the sky switch said); with it on the sky above and the grey below
       // 29.11 (BACKLOG 148): the switch is a choice off / drawn / game (off by default again after the user on 1.42); 'on' here is the drawn sky
-      const setSky = (on) => page.evaluate("(() => { const s = document.getElementById('sel-sky'); s.value = " + (on ? "'drawn'" : "'off'") + "; s.dispatchEvent(new Event('change')); return MapBench.fogProbe(); })()");
-      const skyDefault = await page.evaluate("(() => { const s = document.getElementById('sel-sky'); return s ? {checked: s.value === 'off', top: !!s.closest('#topline'), grey: !!document.getElementById('sw-grey')} : null; })()");
-      check('the sky choice in the top line, off by default (the user on 1.42); the grey switch gone', skyDefault && skyDefault.checked && skyDefault.top && !skyDefault.grey, JSON.stringify(skyDefault));
+      // 29.11 after 1.44: the top line's surroundings switch turns the block on; the choice in Settings > Surroundings
+      const setSky = (on) => page.evaluate("(() => { const w = document.getElementById('sw-surround'); w.checked = " + (on ? 'true' : 'false') + "; w.dispatchEvent(new Event('change')); const s = document.getElementById('sel-sky'); s.value = " + (on ? "'drawn'" : "'off'") + "; s.dispatchEvent(new Event('change')); return MapBench.fogProbe(); })()");
+      const skyDefault = await page.evaluate("(() => { const s = document.getElementById('sel-sky'), w = document.getElementById('sw-surround'); return s && w ? {checked: s.value === 'off' && !w.checked, top: !!w.closest('#topline'), grey: !!document.getElementById('sw-grey')} : null; })()");
+      check('the surroundings switch in the top line and the sky choice, both off by default (the user on 1.42 / 1.44); the grey switch gone', skyDefault && skyDefault.checked && skyDefault.top && !skyDefault.grey, JSON.stringify(skyDefault));
       const dark = await setSky(false), lit = await setSky(true);
       await setSky(false);
       const black = (c) => c && Math.max(c[0], c[1], c[2]) < 0.05;

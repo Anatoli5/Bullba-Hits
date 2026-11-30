@@ -332,15 +332,56 @@
     }
     return out;
   }
-  // THE HP OF A VEHICLE AT t (23.11, outputs/follow-wrecks-2026-11-23.md (e)): its last recorded health at or before t over
-  // all its lives; 0 once the arena list says it is not alive and no health came after that; null: not known (no sample yet)
   function lastAt(a, stride, n, t) { var lo = 0, hi = n - 1, r = -1; while (lo <= hi) { var m = (lo + hi) >> 1; if (a[m * stride] <= t) { r = m; lo = m + 1; } else hi = m - 1; } return r; }
+  // THE DEATHS OF A VEHICLE (29.11, D-134: the user on 1.44 - "the corpse was stolen"): its [from, until) spans of being
+  // destroyed. A death is the first health of 0 or less or the arena list's isAlive 0 while alive; only coming back to life
+  // ends it - the list's isAlive 1 again, or a new life (a respawn: lives) - never a later health: a wreck's entity created
+  // again carries the health it had, above 0 when its crew was lost (drowned, crew knocked out - isCrewActive 0, health
+  // kept): measured 2 of 1 035 deaths in his 108 replays came back with 490 and 2000 HP. Kept per vehicle object.
+  var deathsKept = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function deaths(v) {
+    var kept = deathsKept && deathsKept.get(v);
+    if (kept) return kept;
+    var ev = [], out = [], at = null, i;
+    lives(v).forEach(function (s, k) { if (k && s.lifeFrom === s.from && s.lifeFrom > -Infinity) ev.push([s.lifeFrom, 0, 1]); });
+    for (i = 0; i < (v.na || 0); i++) ev.push([v.alive[i * 2], 1, v.alive[i * 2 + 1] ? 1 : 0]);
+    for (i = 0; i < (v.nh || 0); i++) if (v.hp[i * 2 + 1] <= 0) ev.push([v.hp[i * 2], 2, 0]);
+    ev.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });   // at one moment: a new life, then the list, then health
+    ev.forEach(function (e) {
+      if (!e[2] && at == null) at = e[0];
+      else if (e[2] && at != null) { out.push([at, e[0]]); at = null; }
+    });
+    if (at != null) out.push([at, Infinity]);
+    if (deathsKept) deathsKept.set(v, out);
+    return out;
+  }
+  // the moment the vehicle died if it is destroyed at t; null: alive at t, or not known
+  function deathAt(v, t) {
+    if (!v) return null;
+    var d = deaths(v);
+    for (var i = 0; i < d.length; i++) if (t >= d[i][0] && t < d[i][1]) return d[i][0];
+    return null;
+  }
+  // THE HP OF A VEHICLE AT t (23.11, outputs/follow-wrecks-2026-11-23.md (e)): its last recorded health at or before t over
+  // all its lives; 0 (or that health, when it is 0 or less) while it is destroyed (deathAt); null: not known (no sample yet)
   function hpAt(v, t) {
     if (!v) return null;
-    var i = v.hp ? lastAt(v.hp, 2, v.nh || 0, t) : -1, j = v.alive ? lastAt(v.alive, 2, v.na || 0, t) : -1;
-    var hp = i >= 0 ? v.hp[i * 2 + 1] : null, ht = i >= 0 ? v.hp[i * 2] : -Infinity;
-    if (j >= 0 && !v.alive[j * 2 + 1] && v.alive[j * 2] >= ht) return 0;
+    var i = v.hp ? lastAt(v.hp, 2, v.nh || 0, t) : -1, hp = i >= 0 ? v.hp[i * 2 + 1] : null;
+    if (deathAt(v, t) != null) return hp != null && hp <= 0 ? hp : 0;
     return hp;
+  }
+  // WHERE A WRECK STANDS (29.11, D-134): from when its place is known - its death itself when it fell inside one of its sight
+  // intervals (the entity in the recording client's world: its place there is the wreck's), else the first position of
+  // `track` (its life's) at or after the death (the wreck's entity created when it came into view); null: never known, so
+  // never drawn (a vehicle killed where the recording player never saw it is not invented). SIGHT_EPS: the sight
+  // intervals are kept to the millisecond, the samples' times are float32 (127.325 against 127.32499694 at Murovanka 27.11).
+  var SIGHT_EPS = 1e-3;
+  function wreckFrom(v, death, track) {
+    if (death == null || !v) return null;
+    var s = v.sight || [], i;
+    for (i = 0; i < s.length; i++) if (death >= s[i][0] - SIGHT_EPS && death < s[i][1] + SIGHT_EPS) return death;
+    var k = track || v, n = k.np || 0, j = k.pos ? lastAt(k.pos, 7, n, death - SIGHT_EPS) + 1 : n;
+    return j < n ? k.pos[j * 7] : null;
   }
   // THE MINIMAP PLACE OF A VEHICLE AT t: the arena list's last place given by t {t: since when it stood there, until: when
   // it changed (t itself while it is the current one), x, z (game metres), now: it is the list's current word}; null: none
@@ -938,7 +979,7 @@
     return fx;
   }
 
-  var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer,
+  var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, deathAt:deathAt, wreckFrom:wreckFrom, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer,
     DELAY: DELAY, AIM_HALF: AIM_HALF, AIM_TURN: AIM_TURN, AIM_SLIDE: AIM_SLIDE, SPOT_AHEAD: SPOT_AHEAD, posSpan: posSpan, gunSpan: gunSpan, aimWhy: aimWhy, spreadTicks: spreadTicks, TICK: TICK, IN_FLIGHT: IN_FLIGHT, aimAt: aimAt, aimTable: aimTable, aimBlend: aimBlend,
     setInflate: function (fn) { inflate = fn; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else self.PlaybackBattle = api;

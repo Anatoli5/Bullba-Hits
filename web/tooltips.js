@@ -1,7 +1,9 @@
-// ONE tooltip for the whole page, drawn by the page itself and shown by a LEFT CLICK only (23.09).
-// The game's embedded browser (CEF) never shows the native `title` tooltip, gives the page no hover to rely on, and
-// lets neither the right button nor Ctrl/Alt + click through (the original Armor Inspector behaves the same); a bubble
-// popping up under a passing pointer only drew the eye off the scene (user 23.09). So nothing ever shows on hover:
+// ONE tooltip for the whole page, drawn by the page itself (23.09).
+// No native `title` tooltip is ever drawn: every title is moved into data-tip (below), so whether a browser would draw
+// one does not matter. The game's embedded browser (CEF) does deliver pointer moves - :hover looks work there, and so
+// does the delayed hover below (the user, 29.11 after 1.44) -; the right button and Shift + click reach a page only
+// where the mod lets them through (the Replays window), Ctrl/Alt + click not at all (23.09). A bubble popping up under
+// a passing pointer drew the eye off the scene (user 23.09), so by default nothing shows on hover:
 // - an element that does nothing on a left click (a figure, a tile of the scene, a line of a popover): a click shows
 //   its words by the pointer; a second click on it, a press elsewhere, Escape, a scroll or a resize close them;
 // - an element that acts on a click (a button, a tile of Config, a shell chip) is reached through the HELP MODE.
@@ -28,12 +30,18 @@
 //     '• Key: text' is an item, its key up to the first ': ' bold; '• text' an item without a key;
 //     an empty line starts a new group (a gap); any other line is a paragraph.
 // THE DELAYED HOVER (23.11, NOTEBOOK Z10) - a page's opt-in, <html data-tip-hover="ms"> (Replays: 1800; Hits does not set
-// it and is unchanged): the mouse resting on an element with words for that long, no button down, shows a SMALL bubble -
+// it and is unchanged): the mouse resting on a NON-CLICKABLE element with words (a label of a figure, a word, a figure,
+// a state mark - what `interactive` does not call a control) for that long, no button down, shows a SMALL bubble -
 // the heading and the one line under it (gist), at most 280 px - placed by the element, never over it (below it in the
 // upper half of the window, above it in the lower half; beside it when that would cover the middle of the view). Moving
 // off the element, a press, the wheel, a key, a scroll or the pointer leaving the window closes it; nothing while the help
-// mode is on or a click's bubble is up. On such a page an element marked aria-disabled="true" (a control that cannot act
-// now) is also a picture: a plain click shows why it is off.
+// mode is on or a click's bubble is up. A clickable thing (a button, a switch, a slider, a row, a chip) shows nothing on
+// hover - a bubble there gets in the way of working with it (the user, 29.11 after 1.44); its words stay whole in the
+// help mode. On such a page an element marked aria-disabled="true" (a control that cannot act now) is a picture: a plain
+// click, and the hover, show why it is off.
+// A HELP DOT THAT LISTS ONLY ITSELF (Replays' #help-replays, 29.11 after 1.44): its bubble is its own words WHOLE (a key
+// to the help mode and the scene's controls), not a list of the elements around it - each element explains itself when
+// it is clicked in the mode; no "click any of them" line under it (data-help-own).
 // Listeners on the document and the window only, none per element, nothing per frame; layout is read only when a
 // bubble opens or its words change. The bubble takes no pointer events. ES5, like the rest of the page.
 (function () {
@@ -44,6 +52,8 @@
   var GAP_X = 12, GAP_Y = 18, ABOVE = 8, EDGE = 6, NEAR = 6, STILL = 4;
   var HOVER_MS = Math.max(0, parseInt(doc.documentElement.getAttribute('data-tip-hover'), 10) || 0);
   var HELP = 'data-help-for', TIP = 'data-tip', MODE = 'data-help-mode', OWN = 'data-tip-own';
+  // The bubble's background: the page's --tip-bg where it sets one (Replays: its --tile, so the bubble follows its panel
+  // opacity as every panel there does, 29.11 after 1.44), else the solid #172330 (Hits: unchanged).
   // The bubble wears the page's own panel - the choice lists' background and border, 13 px text - and nothing more:
   // no accent edge, no shade (user 23.09: they drew the eye). The markup: a bold heading, items hanging off a grey
   // bullet with a bold key, a gap between groups; a help bubble is wider and gives each group its element's glyph.
@@ -56,7 +66,7 @@
   function dotCss(suffix) { return DOT + suffix + ',' + BOX + suffix; }
   var CSS = '#page-tip{position:fixed;left:0;top:0;z-index:10000;box-sizing:border-box;max-width:360px;'
     + 'max-width:min(360px,calc(100vw - 12px));padding:6px 10px 7px;border:1px solid #35475a;border-radius:6px;'
-    + 'background:#172330;color:#e5edf5;font-size:13px;font-weight:400;font-style:normal;line-height:1.4;'
+    + 'background:var(--tip-bg,#172330);color:#e5edf5;font-size:13px;font-weight:400;font-style:normal;line-height:1.4;'
     + 'letter-spacing:normal;text-align:left;text-transform:none;text-shadow:none;white-space:pre-line;'
     + 'overflow-wrap:break-word;word-wrap:break-word;box-shadow:none;pointer-events:none;-webkit-user-select:none;user-select:none}'
     + '#page-tip[hidden]{display:none}'
@@ -71,7 +81,7 @@
     + '#page-tip .tip-row+.tip-row{margin-top:8px}'
     + '#page-tip .tip-glyph{margin-right:7px}'
     // A help bubble ends with how to go on - drawn by CSS, so the bubble's groups stay the elements' own.
-    + '#page-tip[data-help]::after{content:"Click any of them for details, Esc to leave";display:block;margin-top:8px;color:#96a9bd;font-size:12px}'
+    + '#page-tip[data-help]:not([data-help-own])::after{content:"Click any of them for details, Esc to leave";display:block;margin-top:8px;color:#96a9bd;font-size:12px}'
     + '#page-tip .tip-glyph img{height:18px;width:auto;vertical-align:-4px}'
     + dotCss('') + '{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;'
     + 'align-self:center;box-sizing:border-box;width:18px;height:18px;min-width:0;min-height:0;margin:0;padding:0;'
@@ -103,6 +113,7 @@
   var shownEl = null, shownKey = '', anchorX = 0, anchorY = 0, placeQueued = false;
   var helpDot = null, pressed = false, eatDouble = false;
   var hovered = false, hoverEl = null, hoverTimer = 0, hoverX = 0, hoverY = 0;   // the delayed hover (HOVER_MS)
+  var hoverNo = null;     // the target last found clickable (no hover bubble there)
   var observer = typeof win.MutationObserver === 'function' ? new win.MutationObserver(changed) : null;
   var direct = false;     // el.title writes data-tip itself (takeTitle)
   var dots = [], boxes = [];
@@ -218,7 +229,8 @@
     function add(el, holder) {
       if (seen.indexOf(holder) >= 0) return;
       seen.push(holder);
-      rows.push({glyph: glyphOf(el) || (holder !== el ? glyphOf(holder) : ''), text: gist(tipOf(holder)), tint: tintOf(holder)});
+      // the dot's own words whole (a dot that lists itself: its key to the help mode), every other element's gist
+      rows.push({glyph: glyphOf(el) || (holder !== el ? glyphOf(holder) : ''), text: holder === dot ? tipOf(holder) : gist(tipOf(holder)), tint: tintOf(holder)});
     }
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
@@ -231,6 +243,8 @@
     }
     return rows;
   }
+  // a dot that lists only itself: its words are the whole help (no "click any of them" under them)
+  function ownHelp(dot) { var els = listed(dot); return els.length === 1 && els[0] === dot; }
   function rowsKey(rows) {
     var parts = [];
     for (var i = 0; i < rows.length; i++) {
@@ -388,10 +402,12 @@
     if (hovered !== bubble.hasAttribute('data-hover')) { if (hovered) bubble.setAttribute('data-hover', ''); else bubble.removeAttribute('data-hover'); }
     if (!rows) {
       if (bubble.hasAttribute('data-help')) bubble.removeAttribute('data-help');
+      if (bubble.hasAttribute('data-help-own')) bubble.removeAttribute('data-help-own');
       draw(bubble, words, '', tint);
       return 2;
     }
     bubble.setAttribute('data-help', '');
+    if (ownHelp(el)) bubble.setAttribute('data-help-own', ''); else if (bubble.hasAttribute('data-help-own')) bubble.removeAttribute('data-help-own');
     for (var i = 0; i < rows.length; i++) {
       var row = doc.createElement('div');
       row.className = 'tip-row';
@@ -577,8 +593,13 @@
     var el = holderOf(e.target);
     if (hovered) { if (el === shownEl) return; hide(); }
     if (el && el === hoverEl && Math.abs(e.clientX - hoverX) < STILL && Math.abs(e.clientY - hoverY) < STILL) return;
+    if (el && e.target === hoverNo) return;              // the same clickable thing: already known to show nothing
     hoverStop();
+    hoverNo = null;
     if (!el || !/\S/.test(tipOf(el))) return;
+    // a clickable thing: no bubble on hover (its words: the help mode); remembered by its target, so a pointer moving
+    // over it reads no style again
+    if (interactive(e.target, el)) { hoverNo = e.target; return; }
     hoverEl = el; hoverX = e.clientX; hoverY = e.clientY;
     hoverTimer = win.setTimeout(hoverShow, HOVER_MS);
   }

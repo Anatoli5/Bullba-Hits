@@ -66,88 +66,108 @@ ok('horizon: the picture\'s measured row (v 0.743) at eye level, the slider rais
   const v = S.eyeV(9, SKY), t = S.uv([Math.cos(9 * Math.PI / 180), Math.sin(9 * Math.PI / 180), 0], Object.assign({}, SKY, { v0: v }));
   assert.ok(near(t[1], 0.743), String(t));
 });
-ok('the fog\'s free float carries the look and the fog\'s brightness; out of range reads the default', () => {
+// 29.11 after 1.44 (the user: from a camera beyond the border the whole map was in fog, the relief round the camera
+// not; a bright far band with the sky dark): the fog by where the point is - its settings carried in three.js's two fog
+// floats (sky.js fogNear / fogFar), its amount by the point's place (fogAt), the sky's by the view's elevation (skyFog)
+ok('the fog\'s two floats carry every setting exactly: haze, far, density, both brightnesses, share; start, gradient, height, look', () => {
   const near = (a, b) => Math.abs(a - b) < 1e-9;
-  [['off', 0], ['drawn', 1], ['game', 2]].forEach(([m, g]) => [0, 0.3, 0.7, 1, 1.5].forEach(b => {
-    const u = S.unlook(S.look(m, b)); assert.ok(u[0] === g && near(u[1], b), m + ' ' + b + ': ' + u);
+  [false, true].forEach(h => [false, true].forEach(far => [0, 0.37, 1].forEach(d => [0, 0.7, 1.5].forEach(b => [0, 0.35, 1].forEach(mx => {
+    const n = S.fogNear({ haze: h, far, dens: d, fogB: b, skyB: 1.5 - b, mix: mx }), u = S.unfogNear(n);
+    assert.ok(n <= -1 && Number.isInteger(n) && -n < 16777216, 'an exact integer: ' + n);
+    assert.ok(u.haze === h && u.far === far && near(u.dens, d) && near(u.fogB, b) && near(u.skyB, 1.5 - b) && near(u.mix, mx), JSON.stringify(u));
+  })))));
+  [['off', 0], ['drawn', 1], ['game', 2]].forEach(([m, g]) => [[0, 100, 10], [400, 1500, 150], [4000, 6000, 1000]].forEach(([st, gr, h]) => {
+    const f = S.fogFar({ start: st, grad: gr, height: h, look: m }), u = S.unfogFar(f);
+    assert.ok(f >= 0 && Number.isInteger(f) && f < 16777216 && u.start === st && u.grad === gr && u.height === h && u.look === g, f + ' ' + JSON.stringify(u));
   }));
-  assert.ok(near(S.unlook(S.look('game', 9))[1], 1.5) && near(S.unlook(S.look('game', 'x'))[1], S.FOGB.def));
-  assert.ok(/return lookCol\( d, g, x \/ 20\.0, h - 4\.0 \* g \)/.test(S.LOOK_GLSL), 'the shader decodes it the same way');
+  const d = S.unfogNear(S.fogNear({ dens: 7, fogB: 'x', skyB: -1 })), e = S.unfogFar(S.fogFar({ start: 9e9, grad: 0, height: 'x' }));
+  assert.ok(near(d.dens, 1) && near(d.fogB, S.FOGB.def) && near(d.skyB, 0) && near(d.mix, S.MIX.def) && e.start === 4000 && e.grad === 100 && e.height === S.FOG_HEIGHT.def, 'out of range clamped, unreadable the default');
+  // the shader decodes them the same way (the same digits, the robust floor)
+  const g = S.FOG_GLSL({ ar: [-500, -500, 500, 500], y0: 0, E: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1 } });
+  assert.ok(/void surNear\( float x, out float phaze, out float pfar, out float pdens, out float pfogB, out float pskyB, out float pmix \)/.test(g) &&
+    /void surFar\( float x, out float pstart, out float pgrad, out float pheight, out float plook \)/.test(g) && /floor\( \( q \+ 0\.5 \) \/ 101\.0 \)/.test(g), g.slice(0, 300));
+  assert.ok(/vec3 lookHor\( float g, float mx, float b \)/.test(S.LOOK_GLSL) && /vec3 lookCol\( vec3 d, float g, float mx, float b \)/.test(S.LOOK_GLSL));
 });
-ok('the fog\'s float also carries the far relief\'s switch (16 on top), the look and the brightness unchanged by it', () => {
-  const near = (a, b) => Math.abs(a - b) < 1e-9;
-  [['off', 0], ['drawn', 1], ['game', 2]].forEach(([m, g]) => [0.3, 1.5].forEach(b => [false, true].forEach(far => {
-    const f = S.look(m, b, far), u = S.unlook(f);
-    assert.ok(u[0] === g && near(u[1], b) && u[2] === (far ? 1 : 0), m + ' ' + b + ' ' + far + ': ' + u);
-    assert.strictEqual(f % 32 >= 16, far, 'the fog chunk tells the switch by mod(fogFar, 32) >= 16 (lookFar)');
-  })));
-  assert.strictEqual(S.look('game', 0.7), S.look('game', 0.7, false), 'no switch given: off');
-  assert.ok(/float lookFar\( float f \) \{ return mod\( f, 32\.0 \) >= 16\.0/.test(S.LOOK_GLSL));
+ok('the fog by where the point is: nothing inside the box from any camera; from its start to full over the gradient; on the ground; far out a haze', () => {
+  const cfg = { ar: [-500, -500, 500, 500], y0: 0 }, F = { dens: 0.9, start: 400, grad: 1500, height: 150 };
+  // inside the box (and on the built margin nearer than the start): nothing - the function takes no camera at all
+  assert.strictEqual(S.fogAt.length, 3, 'no camera among its inputs');
+  [[0, 0, 0], [499, -50, 499], [-500, 300, 0], [860, 0, 0], [900, 0, 900]].forEach(p => assert.deepStrictEqual(S.fogAt(cfg, p, F), [0, 0], String(p)));
+  // the user's case: a camera far beyond the border looks at the map - the map's points stay clear; the relief beside the
+  // camera is fogged by its own place
+  assert.ok(S.fogAt(cfg, [4000, 0, 0], F)[0] > 0.8, 'the relief 3.5 km out: in fog');
+  const a = S.fogAt(cfg, [1000, 0, 0], F)[0], b = S.fogAt(cfg, [1650, 0, 0], F)[0], c = S.fogAt(cfg, [2400, 0, 0], F)[0];
+  assert.ok(a > 0 && a < b && b < c && Math.abs(c - 0.9) < 1e-9, 'start 400 m, full (the density) at 1900 m beyond: ' + [a, b, c]);
+  // lying on the ground: thinner with height above the map's mean ground, full below it
+  const lo = S.fogAt(cfg, [2400, -80, 0], F)[0], mid = S.fogAt(cfg, [2400, 150, 0], F)[0], hi = S.fogAt(cfg, [2400, 450, 0], F)[0];
+  assert.ok(Math.abs(lo - 0.9) < 1e-9 && Math.abs(mid - 0.9 / Math.E) < 1e-6 && hi < mid, [lo, mid, hi].join(' '));
+  // far out (from start + gradient to FAR_K times that) the general haze: height no longer matters, colour the far one
+  const w0 = S.fogAt(cfg, [2400, 450, 0], F)[1], far = S.fogAt(cfg, [500 + S.FAR_K * 1900, 900, 0], F);
+  assert.ok(w0 === 0 && far[1] === 1 && Math.abs(far[0] - 0.9) < 1e-9, w0 + ' ' + far);
+  assert.deepStrictEqual(S.fogAt(cfg, [9000, 0, 0], Object.assign({}, F, { dens: 0 })), [0, 0], 'density 0: no fog');
+  // the sky sphere: the density at and under the horizon (where the far fog meets it), dying off above
+  assert.ok(S.skyFog(F, -0.3) === 0.9 && S.skyFog(F, 0) === 0.9 && S.skyFog(F, 0.01) < 0.9 && S.skyFog(F, 0.01) > S.skyFog(F, 0.05) && S.skyFog(F, 0.3) < 1e-3, 'by elevation');
+  assert.ok(S.skyFog(Object.assign({}, F, { height: 600 }), 0.03) > S.skyFog(F, 0.03), 'a thicker layer reaches higher into the sky');
+  assert.ok(Math.abs(S.skyK(F) - S.FAR_K * 1900 / 150) < 1e-9 && S.skyFog(Object.assign({}, F, { dens: 0 }), -1) === 0);
+  // the GLSL holds the same structure with the map's constants; no ray-integrated fog left
+  const g = S.FOG_GLSL(Object.assign({ E: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1 } }, cfg));
+  assert.ok(/vec2 fogAt\( vec3 p, float de, float st, float gr, float h \)/.test(g) && /float skyFog\( float e, float de, float k \)/.test(g) && g.indexOf('-500.0') > 0 &&
+    g.indexOf(S.FAR_K.toFixed(1) + ' * e') > 0 && !/fogOD|fogSeg/.test(g), g);
+  assert.ok(!('fogOD' in S) && !('look' in S) && !('HAZE' in S), 'the 1.44 fog and the horizon haze gone from sky.js');
 });
-// 29.11 after 1.43 (the user on 1.43: the haze clear right under and near the map, dense only sideways; the picture's
-// lower part and the hole under it bare; no fog on the far relief): one fog - zero inside the playable box, thickening
-// beyond it with distance and downward, full on a ray without end below the horizon; its density, brightness and the
-// picture's share carried to every material through the fog's two free floats
-ok('the fog\'s floats also carry the picture\'s share and the density with the haze switch', () => {
-  const near = (a, b) => Math.abs(a - b) < 1e-9;
-  [0, 0.35, 1].forEach(mx => [false, true].forEach(far => {
-    const u = S.unlook(S.look('game', 0.5, far, mx)); assert.ok(u[0] === 2 && near(u[1], 0.5) && u[2] === (far ? 1 : 0) && near(u[3], mx), mx + ' ' + far + ': ' + u);
-  }));
-  assert.ok(near(S.unlook(S.look('game', 0.7, false))[3], S.MIX.def), 'no share given: the default (the picture alone)');
-  [false, true].forEach(h => [0, 0.01, 0.4, 1].forEach(d => {
-    const n = S.fogNear(h, d), u = S.unfogNear(n); assert.ok(n <= -1 && u[0] === (h ? 1 : 0) && near(u[1], d), h + ' ' + d + ': ' + u);
-  }));
-  assert.ok(near(S.unfogNear(S.fogNear(true, 7))[1], 1) && near(S.unfogNear(S.fogNear(true, 'x'))[1], S.FOG.def));
-  assert.strictEqual(S.fogDensity(0), 0); assert.ok(near(S.fogDensity(1), 0.1) && near(S.fogDensity(0.4), 1e-4 * Math.pow(10, 1.2)));
-  assert.ok(/vec2 fogUnpack\( float n \)/.test(S.LOOK_GLSL) && /float fogDens\( float d \)/.test(S.LOOK_GLSL));
-});
-ok('the fog: nothing inside the box; beyond it thicker with distance and downward; a ray without end below the horizon full', () => {
-  const cfg = { ar: [-500, -500, 500, 500], y0: 0, E: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1 } }, de = S.fogDensity(0.4);
-  const f = (c, w, inf, h) => 1 - Math.exp(-S.fogOD(cfg, c, w, inf, de, h || 0));
-  assert.strictEqual(f([0, 300, 0], [450, -300, 0], 0), 0, 'a point inside the box from a camera above it: clear');
-  assert.ok(f([0, 300, 0], [480, -300, 480], 0) === 0, 'the corner from above: clear');
-  const near1 = f([0, 2, 0], [600, -2, 0], 0), far1 = f([0, 2, 0], [1500, -2, 0], 0), far3 = f([0, 2, 0], [3500, -2, 0], 0);
-  assert.ok(near1 > 0 && near1 < 0.3 && far1 > near1 && far3 > far1 && far3 > 0.95, [near1, far1, far3].join(' '));
-  // the user's case: a raised camera looking down past the border - the same distance beyond it, lower ground thicker
-  const hi = f([0, 400, 0], [1500, -400, 0], 0), lo = f([0, 400, 0], [1500, -500, 0], 0), same = f([0, 400, 0], [1500, 0, 0], 0);
-  assert.ok(lo > hi && hi > same, 'downward thicker: ' + [same, hi, lo].join(' '));
-  assert.ok(f([0, 400, 0], [1, -0.3, 0], 1) > 0.999 && f([0, 100, 0], [1, -0.02, 0], 1) > 0.999, 'below the horizon, no end: full');
-  const up8 = f([0, 100, 0], [0.99, 0.14, 0], 1), up45 = f([0, 100, 0], [0.7, 0.7, 0], 1);
-  assert.ok(up8 > up45 && up45 < 0.1, 'above the horizon it thins upward: ' + up8 + ' / ' + up45);
-  // a camera outside the box: the parts of the ray on both sides of the box count, the part inside does not
-  const across = S.fogOD(cfg, [-1000, 0, 0], [2000, 0, 0], 0, de, 0), one = S.fogOD(cfg, [-1000, 0, 0], [500, 0, 0], 0, de, 0);
-  assert.ok(Math.abs(across - 2 * one) < 1e-9, across + ' / ' + one);
-  assert.strictEqual(S.fogOD(cfg, [0, 2, 0], [3000, 0, 0], 0, 0, 0), 0, 'density 0, haze off: no fog');
-  // the map's own haze as round 5d (its strength k): grows with the distance from S on
-  const h1 = S.fogOD(cfg, [0, 2, 0], [300, 0, 0], 0, 0, 1), h2 = S.fogOD(cfg, [0, 2, 0], [600, 0, 0], 0, 0, 1);
-  assert.ok(h1 > 0 && Math.abs(h2 / h1 - 2.5) < 1e-6, h1 + ' ' + h2);
-  // the GLSL holds the map's constants and the same structure
-  const g = S.FOG_GLSL(cfg);
-  assert.ok(/float fogOD\( vec3 c, vec3 w, float inf, float de, float hz \)/.test(g) && g.indexOf('/ 150.0') > 0 && g.indexOf('-500.0') > 0 && /1e9/.test(g), g.slice(0, 200));
+ok('the map\'s own haze: along the view ray as round 5d (its strength k), from the start distance on, only inside the playable box\'s column', () => {
+  const E = { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1 }, ar = [-500, -500, 500, 500];
+  const h1 = S.hazeOD(E, ar, [-400, 2, 0], [300, 0, 0]), h2 = S.hazeOD(E, ar, [-400, 2, 0], [600, 0, 0]);
+  assert.ok(h1 > 0 && Math.abs(h2 / h1 - 2.5) < 1e-6 && S.hazeOD(E, ar, [0, 2, 0], [90, 0, 0]) === 0, h1 + ' ' + h2);
+  // a ray wholly inside the column: the round 5d integral as it was (start distance, height profile)
+  const old = (c, w) => { const L = Math.hypot(...w), fd = E.F * w[1]; return E.k * E.D * Math.exp(Math.min(3, -E.F * (c[1] - E.H))) * (Math.abs(fd) > 1e-3 ? (1 - Math.exp(-fd)) / fd : 1) * Math.max(L - E.S, 0); };
+  [[[0, 600, -480], [300, -600, 900]], [[-450, 30, 0], [900, -30, 10]], [[0, 5, 0], [0, 0, 400]]].forEach(([c, w]) =>
+    assert.ok(Math.abs(S.hazeOD(E, ar, c, w) - old(c, w)) < 1e-12, 'inside: unchanged ' + c));
+  // the user's case: a camera pulled 3 km out past the border, low, looking at the map's centre - only the 500 m inside
+  // count (0.20: the 500 m from the border in, the start distance far behind the camera; 1.24 along the whole ray before)
+  const out = S.hazeOD(E, ar, [3500, 50, 0], [-3500, -50, 0]), atBorder = S.hazeOD(Object.assign({}, E, { S: 0 }), ar, [500, 50 / 7, 0], [-500, -50 / 7, 0]);
+  assert.ok(Math.abs(out - atBorder) < 1e-9 && out < 0.25 && old([3500, 50, 0], [-3500, -50, 0]) > 1.2, out + ' ' + atBorder);
+  // a ray that misses the box, or ends before reaching it: nothing; one leaving it: counted to the border only
+  assert.strictEqual(S.hazeOD(E, ar, [3500, 50, 0], [0, -50, 3000]), 0);
+  assert.strictEqual(S.hazeOD(E, ar, [3500, 50, 0], [-2000, -50, 0]), 0);
+  assert.ok(Math.abs(S.hazeOD(E, ar, [0, 30, 0], [2500, -30, 0]) - S.hazeOD(E, ar, [0, 30, 0], [500, -6, 0])) < 1e-9, 'leaving the box: to the border');
+  assert.deepStrictEqual(S.hazeSpan(ar, [0, 0, 0], [100, 0, 0]), [0, 1]); assert.deepStrictEqual(S.hazeSpan(ar, [1000, 0, 0], [-1000, 0, 0]), [0.5, 1]);
+  const g = S.FOG_GLSL({ ar: ar, y0: 0, E });
+  assert.ok(/float hazeOD\( vec3 c, vec3 w \) \{ vec2 s = hazeSpan\( c, w \);/.test(g) && /vec2 hazeSpan\( vec3 c, vec3 w \)/.test(g) && g.indexOf('vec2( -500.0, -500.0 ) - c.xz') > 0, 'the shader clips the same');
 });
 
 // ---------------------------------------------------------------- the page's controls and the settings store
 const html = read('web/playback.html'), js = read('web/playback/playback.js');
-ok('Settings > Sky: horizon, brightness and haze sliders with sky.js\'s ranges and defaults, remembered by the store', () => {
-  const set = html.indexOf('id="settings"');
-  [['rng-sky-hor', S.RAISE, 'sky-hor-v'], ['rng-sky-bright', S.BRIGHT, 'sky-bright-v'], ['rng-sky-haze', S.HAZE, 'sky-haze-v'],
-    ['rng-fog', S.FOG, 'fog-v'], ['rng-fog-bright', S.FOGB, 'fog-bright-v'], ['rng-sky-mix', S.MIX, 'sky-mix-v']].forEach(([id, R, v]) => {
-    const m = new RegExp('<input type="range" id="' + id + '" min="([^"]+)" max="([^"]+)" step="[^"]+" value="([^"]+)"').exec(html);
-    assert.ok(m, id); assert.deepStrictEqual([+m[1], +m[2], +m[3]], [R.min, R.max, R.def], id);
-    assert.ok(html.indexOf('id="' + id + '"') > set && html.indexOf('id="' + v + '"') > 0, id + ' in Settings, its value beside it');
+ok('Settings > Surroundings: the sky\'s and the fog\'s sliders with sky.js\'s ranges and defaults, remembered by the store; one fog for every material and the sky', () => {
+  const set = html.indexOf('id="settings"'), sur = html.indexOf('id="set-surroundings"'), end = html.indexOf('</section>', sur);
+  [['rng-sky-hor', S.RAISE, 'sky-hor-v'], ['rng-sky-bright', S.BRIGHT, 'sky-bright-v'], ['rng-sky-mix', S.MIX, 'sky-mix-v'],
+    ['rng-fog', S.FOG, 'fog-v'], ['rng-fog-start', S.FOG_START, 'fog-start-v'], ['rng-fog-grad', S.FOG_GRAD, 'fog-grad-v'],
+    ['rng-fog-height', S.FOG_HEIGHT, 'fog-height-v'], ['rng-fog-bright', S.FOGB, 'fog-bright-v']].forEach(([id, R, v]) => {
+    const m = new RegExp('<input type="range" id="' + id + '" min="([^"]+)" max="([^"]+)" step="([^"]+)" value="([^"]+)"').exec(html);
+    assert.ok(m, id); assert.deepStrictEqual([+m[1], +m[2], +m[4]], [R.min, R.max, R.def], id);
+    // the slider's step is the packing's (sky.js fogNear / fogFar carry its index)
+    assert.ok(R.step === undefined || +m[3] === R.step, id + ' step ' + m[3]);
+    const at = html.indexOf('id="' + id + '"');
+    assert.ok(at > set && at > sur && at < end && html.indexOf('id="' + v + '"') > 0, id + ' in Settings > Surroundings, its value beside it');
     assert.ok(new RegExp("\\$\\('" + id + "'\\)\\.oninput").test(js), id + ' handled');
     assert.ok(!/data-mod-setting|data-shared-setting/.test(new RegExp('<input type="range" id="' + id + '"[^>]*>').exec(html)[0]), id + ' remembered');
   });
-  assert.ok(/fogColor : skyLook\( normalize\( vHazeW \), fogFar \)/.test(js), 'the haze and the rim fade go into the sky\'s look at its brightness');
-  assert.ok(/sc \*= uSkyB;/.test(js), 'the sphere at the sky\'s brightness');
-  assert.ok(/scene\.fog\.far = BullbaSky\.look\(skyMode, fogB, farOn, mix\)/.test(js) && /scene\.fog\.near = BullbaSky\.fogNear\(hazeOn, fogD\)/.test(js));
-  // 29.11 after 1.43: one fog - the chunk and the sphere take the same fogOD, the sphere into the chunk's own colour
-  assert.ok(/fogOD\( c, w, 0\.0, fogDens\( q\.y \), q\.x \)/.test(js), 'the fog chunk: fogOD to the point');
-  assert.ok(/fogOD\( vec3\( cameraPosition\.x, cameraPosition\.y, - cameraPosition\.z \), vec3\( sd\.x, sd\.y, - sd\.z \), 1\.0, uFogD, uFogH \)/.test(js), 'the sphere: fogOD without end');
-  assert.ok(/mix\( sc, lookCol\( sd, uSkyGame > 0\.5 \? 2\.0 : 1\.0, uSkyMix, uFogB \), fo \)/.test(js), 'into the fog\'s colour');
+  assert.strictEqual(S.BRIGHT.min, 0, 'the sky\'s brightness down to 0 (the user on 1.44: to match a black fog)');
+  assert.ok(!/rng-sky-haze|sky-haze-v/.test(html) && !/\$\('rng-sky-haze'\)|uSkyHz/.test(js), 'the horizon haze slider gone (the fog\'s elevation rule covers it)');
+  // every material: the fog chunk's own mode - the map's haze, the fog by the point's place, the rim fade
+  assert.ok(/surApply\( gl_FragColor\.rgb, - fogNear, fogFar \)/.test(js) && /surNear\( n - 1\.0, hz, fr, de, fb, sb, mx \); surFar\( f, st, gr, fh, g \);/.test(js), 'the chunk decodes the two floats');
+  assert.ok(/vec2 a = fogAt\( p, de, st, gr, fh \); col = mix\( col, mix\( lookHor\( g, mx, fb \), lookHor\( g, mx, sb \), a\.y \), a\.x \);/.test(js),
+    'near fog at the fog\'s brightness, far fog at the sky\'s: the sky\'s horizon colour as shown');
+  assert.ok(/vec3 behind = lookCol\( normalize\( w \), g, mx, sb \);/.test(js) && /col = mix\( col, behind, 1\.0 - exp\( - hazeOD\( c, w \) \) \)/.test(js), 'the haze into what lies behind at the sky\'s brightness');
+  assert.ok(/if \( de > 0\.0 \) \{ vec2 a = fogAt/.test(js), 'no fog work with the density 0 (the switch off)');
+  // the sky sphere: the elevation rule into the same far colour
+  assert.ok(/sc \*= uSkyB;/.test(js) && /mix\( sc, lookHor\( uSkyGame > 0\.5 \? 2\.0 : 1\.0, uSkyMix, uSkyB \), skyFog\( e, uFogD, uFogK \) \)/.test(js), 'the sphere into the far fog\'s colour by elevation');
   assert.ok(/sc = mix\( skyCol5d\( sd, 1\.0 \), sc, uSkyMix \);/.test(js), 'the picture\'s share against the drawn sky');
   assert.strictEqual((js.match(/BullbaSky\.FOG_GLSL\(FOG_CFG\)/g) || []).length, 2, 'the one fog in both shaders');
-  ['rng-fog', 'rng-fog-bright', 'rng-sky-mix'].forEach(id => {
+  assert.ok(!/fogOD|fogDens\(|skyLook|hazeFactor/.test(js), 'no ray-integrated fog left in the page');
+  assert.ok(/scene\.fog\.near = BullbaSky\.fogNear\(\{ haze: hazeOn, far: farOn, dens: dens, fogB: fogB, skyB: bright, mix: mix \}\)/.test(js) &&
+    /scene\.fog\.far = BullbaSky\.fogFar\(\{ start: F\.start, grad: F\.grad, height: F\.height, look: skyMode \}\)/.test(js));
+  ['rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-bright', 'rng-sky-mix', 'rng-sky-bright'].forEach(id => {
     const m = new RegExp('<label title="([^"]*)">[^<]*<input type="range" id="' + id + '"').exec(html); assert.ok(m, id);
     assert.ok(/^[^&]+&#10;[^&]+\.&#10;• /.test(m[1]) && /experimental/i.test(m[1]), id + ': title, one sentence, points, experimental');
   });
@@ -156,14 +176,27 @@ function options(id) {
   const m = new RegExp('<select id="' + id + '"[^>]*>([\\s\\S]*?)</select>').exec(html); assert.ok(m, id);
   return [...m[1].matchAll(/<option value="([^"]*)"( selected)?>/g)].map(x => ({ value: x[1], selected: !!x[2] }));
 }
-ok('top line: the sky is a choice off / drawn / game, off by default (the user on 1.42); the old switch is gone', () => {
+// 29.11 after 1.44 (the user): one quick switch on the top line in the sky choice's place; the choice the first row of
+// Settings > Surroundings
+ok('top line: the surroundings switch, off by default; the sky choice off / drawn / game at the head of Settings > Surroundings', () => {
+  const sw = /<label title="([^"]*)"><input type="checkbox" id="sw-surround"( checked)?> surroundings<\/label>/.exec(html);
+  assert.ok(sw && !sw[2], 'the switch, off by default');
+  assert.ok(/^Surroundings \(experimental\)&#10;[^&]+\.&#10;• /.test(sw[1]), 'title, one sentence, points: ' + (sw && sw[1].slice(0, 80)));
+  const top = html.indexOf('<div id="topline"'), at = html.indexOf('id="sw-surround"'), set = html.indexOf('<div id="settings"');
+  assert.ok(top > 0 && at > top && at < set, 'in the top line');
   const o = options('sel-sky');
   assert.deepStrictEqual(o.map(x => x.value), ['off', 'drawn', 'game']);
   assert.deepStrictEqual(o.filter(x => x.selected).map(x => x.value), ['off']);
-  const top = html.indexOf('<div id="topline"'), sky = html.indexOf('id="sel-sky"'), set = html.indexOf('id="settings"');
-  assert.ok(top > 0 && sky > top && (set < 0 || set > sky || set < top), 'in the top line');
+  const sur = html.indexOf('id="set-surroundings"'), sky = html.indexOf('id="sel-sky"');
+  assert.ok(sky > sur && sky < html.indexOf('id="sw-far"') && sky < html.indexOf('id="rng-fog"'), 'the first row of Surroundings');
   assert.ok(!/id="sw-sky"/.test(html) && !/\$\('sw-sky'\)/.test(js), 'no sky checkbox left');
-  assert.ok(/#sel-sky, #rng-foliage/.test(js), 'the store keeps it');
+  assert.ok(/#sw-surround, #rng-foliage/.test(js) && !/#sel-sky, #rng-foliage/.test(js), 'the store keeps the switch (the choice inside #settings)');
+  assert.ok(/\$\('sw-surround'\)\.onchange = function \(\) \{ if \(skyMesh\) applySky\(\); \};/.test(js), 'handled');
+  // off: no sky, no fog, no far relief - and so no far pass (fitDepth: no sky, no layer on)
+  assert.ok(/skyMode = sur \? natural : 'off'; skyOn = skyMode !== 'off';/.test(js) && /farOn = sur && \$\('sw-far'\)\.checked && farLayers\.length > 0;/.test(js) && /var dens = sur \? F\.dens : 0;/.test(js), 'the switch gates all three');
+  assert.ok(/sky: !!\(skyMesh && skyOn\)/.test(js) && /on: farOn \}/.test(js), 'the depth split sees only what is shown');
+  // 29.11 after 1.44 (the user): the "?" no longer lists the top line's elements - in help mode each explains itself on a click
+  assert.ok(/<label title="Surroundings[^"]*"><input type="checkbox" id="sw-surround">/.test(html), 'help mode explains it on a click (its own words)');
   assert.ok(html.indexOf('playback/sky.js') > 0 && html.indexOf('playback/sky.js') < html.indexOf('playback/playback.js'), 'sky.js before playback.js');
 });
 ok('Settings: the outside extent beside the outside look, 60 m by default', () => {
@@ -175,18 +208,19 @@ ok('Settings: the outside extent beside the outside look, 60 m by default', () =
   assert.ok(map > 0 && a > map && b > a && html.indexOf('</label>', a) < lab && html.slice(lab, b).indexOf('how far') > 0 && html.indexOf('</section>', map) > b, 'in Map, its own row under the outside look');
   assert.ok(/extent: settingStore\.peek\(\$\('sel-extent'\)\) === 'chunks'/.test(js), 'the map asked for with the stored extent');
 });
-ok('Settings: the far relief switch at the head of Surroundings, off by default, remembered, its tooltip marked experimental', () => {
+ok('Settings: the far relief switch in Surroundings under the sky choice, off by default, remembered, its tooltip marked experimental', () => {
   const m = /<label title="([^"]*)"><input type="checkbox" id="sw-far"( checked)?> far relief<\/label>/.exec(html);
   assert.ok(m, 'the switch'); assert.ok(!m[2], 'off by default');
   assert.ok(/^Far relief \(experimental\)&#10;[^&]+\.&#10;• /.test(m[1]), 'title, one sentence, then points: ' + m[1].slice(0, 80));
   // 29.11 after 1.43 (Settings in blocks): at the head of Settings > Surroundings, the block right after Map
   const set = html.indexOf('id="settings"'), out = html.indexOf('id="sel-extent"'), sur = html.indexOf('id="set-surroundings"'), sw = html.indexOf('id="sw-far"');
-  assert.ok(set > 0 && sur > out && sw > sur && sw < html.indexOf('id="rng-fog"') && sw < html.indexOf('</section>', sur), 'in Settings > Surroundings, first, before the fog');
+  // 29.11 after 1.44: under the sky choice, the block's first row
+  assert.ok(set > 0 && sur > out && sw > html.indexOf('id="sel-sky"') && sw < html.indexOf('id="rng-fog"') && sw < html.indexOf('</section>', sur), 'in Settings > Surroundings, under the sky choice, before the fog');
   assert.ok(/\$\('sw-far'\)\.onchange = function \(\) \{ setFar\(this\.checked\); \}/.test(js), 'handled');
   assert.ok(html.indexOf('playback/far-relief.js') > 0 && html.indexOf('playback/far-relief.js') < html.indexOf('playback/playback.js'), 'far-relief.js before playback.js');
   assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far\);/.test(js), 'built after the ground');
   assert.ok(/far: A\.far \|\| null/.test(js), 'the arena record\'s far relief reaches the map data');
-  assert.ok(/lookFar\( fogFar \) > 0\.5 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
+  assert.ok(/fr > 0\.5 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
 });
 ok('far-relief.js: usable records, the fade to the cascade\'s nearest edge, linear colours, the mesh hidden and shadowless', () => {
   vm.runInThisContext(read('web/playback/far-relief.js'), { filename: 'far-relief.js' });
