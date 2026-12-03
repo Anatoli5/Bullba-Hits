@@ -209,6 +209,11 @@ PUBLISHED_PAUSE = 30.0
 # replay-made battle is stale until it is opened; its stored scenes (format 2) are then rebuilt from its stored records.
 # A battle without a replay is written byte for byte as in format 5.
 DERIVED_FORMAT = 6
+# A replay-made battle's entry in data/published.json says 'replay': this revision (1 was True). Raised when what a battle
+# made from its replay holds changes while DERIVED_FORMAT stays (it is not a change of any other battle's file): only the
+# replay-made battles become stale, each rebuilt from its stored records when the page opens it.
+# 2 (02.12.2026, R73): the hits the live recorder did not see carry the stock shells of the shooter's gun (replay_shells).
+REPLAY_PUBLISHED = 2
 # One slice of a saved battle's background publication (run_battle_job): lines of its raw file, then hits prepared, then the
 # file written (~60 ms for the largest, 53 MB raw / 405 hits - the one part that does not split). Between two lines or hits
 # the slice ends early for a battle, a drag, a command of the page or the mod closing; after it the game gets its share
@@ -659,6 +664,68 @@ def read_battle(path, return_offset=False, decoder=None):
 
 
 VEHICLE_CLASS_TAGS = ('lightTank', 'mediumTank', 'heavyTank', 'AT-SPG', 'SPG')
+
+# A replay-made hit's shells (R73, 02.12.2026, outputs/replay-heatmap-missing-2026-12-02.md): 'shellsFrom' on the hit - the
+# stock shells of the shooter's gun, built by the running client from his compact descriptor in the replay (fix_shells' R5:
+# no battle modifiers, no post-progression). The page's word for every shell figure stays "nominal".
+REPLAY_SHELLS_FROM = 'stock'
+
+
+def replay_shells(hits, poses):
+    """The shells of every replay-made hit that has none (no 'attacker' block, no shell list: the live recorder did not see
+    it, replay_records.HIT_ABSENT): the shooter's compact descriptor at the hit from the replay's poses record (his lives in a
+    respawn mode, replay_scene.compact_at on the replay clock) through the one path that makes shells of a descriptor -
+    vehicle_descr, then armor.shot_candidates as the recorder and fix_shells call it. 'availableShells' every shell of his
+    guns, 'shellCandidates' those of the hit's gun slot matching its effects index, 'shellStatus', and 'shellsFrom'
+    REPLAY_SHELLS_FROM. A hit whose descriptor is not there or does not build keeps no shells, its reason in 'shellStatus'.
+    Returns {'made': n, 'matched': n, 'without': {reason: n}}."""
+    from .armor import shot_candidates
+    from .replay_scene import compact_at, lives_of
+    report = {'made':0, 'matched':0, 'without':{}}
+
+    def without(hit, reason):
+        hit['shellStatus'] = reason
+        report['without'][reason] = report['without'].get(reason, 0) + 1
+
+    start = (poses or {}).get('serverTimeAtStart')
+    for hit in hits or ():
+        if not isinstance(hit, dict) or hit.get('attacker') or hit.get('availableShells') or hit.get('shellCandidates'):
+            continue
+        if poses is None:
+            without(hit, 'shooter descriptor unavailable: the replay records hold no poses')
+            continue
+        shooter, when = hit.get('attackerId'), hit.get('gameTime')
+        lives = lives_of(poses, shooter)
+        if not lives:
+            without(hit, 'shooter descriptor not in the replay')
+            continue
+        if when is None or start is None:
+            if len(lives) > 1:
+                without(hit, 'shooter descriptor unavailable: no hit time to tell his vehicles apart')
+                continue
+            compact = lives[0][1]
+        else:
+            compact = compact_at(poses, shooter, float(when) - float(start))
+        try:
+            descr = vehicle_descr(compact)
+        except Exception as error:
+            without(hit, 'shooter descriptor unavailable: %s' % (str(error) or type(error).__name__))
+            continue
+        try:
+            shells = shot_candidates(descr)
+            candidates = shot_candidates(descr, hit.get('effectsIndex'), hit.get('gunInstallationIndex') or 0)
+        except Exception as error:
+            without(hit, 'shell parameter extraction failed: %s' % (str(error) or type(error).__name__))
+            continue
+        if not shells:
+            without(hit, 'no shells in the shooter descriptor')
+            continue
+        hit['availableShells'], hit['shellCandidates'] = shells, candidates
+        hit['shellStatus'] = 'matched' if candidates else 'no matching shell effects'
+        hit['shellsFrom'] = REPLAY_SHELLS_FROM
+        report['made'] += 1
+        if candidates: report['matched'] += 1
+    return report
 
 
 def fix_shells(hit):
@@ -4100,6 +4167,8 @@ class Exporter(object):
         nothing read. `models` (setup: the model keys on disk, one listing): every model it names that was there is still
         there - a model file deleted since would leave its parts empty until the next build."""
         if not entry or entry.get('stamp') != self.stamp or entry.get('waits') or entry.get('repair'): return False
+        # A replay-made battle of an earlier revision (REPLAY_PUBLISHED) is built again from its stored records once.
+        if entry.get('replay') and entry.get('replay') != REPLAY_PUBLISHED: return False
         raw = os.path.join(self.folder, 'battles', name+'.jsonl')
         try:
             # (19.11) a battle made from a replay file alone has no raw file: its stored replay records are what it is built from
@@ -4390,6 +4459,17 @@ class Exporter(object):
             except Exception:
                 for hit in battle.get('hits') or (): hit.pop(SECOND_SCENE, None)
                 LOG.exception('Replay scenes failed; the battle is published without them')
+        # The hits the live recorder did not see get the stock shells of the shooter's gun (R73, replay_shells): the shot
+        # view and Hits paint their heat map from them.
+        try:
+            report['shells'] = made = replay_shells(battle.get('hits'), poses)
+            if made['made'] or made['without']:
+                LOG.info('Battle %s: %d replay hit(s) given the stock shells of the shooter (%d matched by effects index), '
+                         'without: %s', name, made['made'], made['matched'],
+                         ', '.join('%s %d' % kv for kv in sorted(made['without'].items())) or 'none')
+        except Exception:
+            LOG.exception('Replay hits\' shells failed; the battle is published without them')
+        yield
         self.drop_battle_work(name)
         self.replay_battles.pop(name, None)
         self.replay_battles[name] = battle
@@ -6873,7 +6953,7 @@ class Exporter(object):
                      'built':version_hash(self.version)}
             if absent: entry['absent'] = sorted(absent)
             # Made from its replay (replay_run): every later publish of it goes that way (publish, replay_restore).
-            if battle.get('source') == 'replay': entry['replay'] = True
+            if battle.get('source') == 'replay': entry['replay'] = REPLAY_PUBLISHED
             # The inputs its fill-ins read (fill_allowed): kept from before for a file not read this time.
             inputs = dict(previous.get('inputs') or {})
             inputs.update(self.fill_reads.get(battle['id']) or {})

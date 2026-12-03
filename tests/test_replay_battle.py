@@ -467,6 +467,148 @@ class KillCamTests(unittest.TestCase):
             self.assertEqual((check['missing'], check['surplus'], check['mismatched']), (0, 0, 0), name)
 
 
+
+# ---- the shells of a replay-made hit (R73, 02.12.2026, outputs/replay-heatmap-missing-2026-12-02.md) -------------------
+HEATMAP_FIXTURE = os.path.join(ROOT, 'tests', 'fixtures-local', 'replay-heatmap-2026-12-02', 'f-25fbaaf384453309.records.z')
+SHELL_KINDS = {'ARMOR_PIERCING':0, 'ARMOR_PIERCING_CR':1, 'HOLLOW_CHARGE':2, 'HIGH_EXPLOSIVE':3}
+
+
+def fake_client(effects=(7, 8), broken=()):
+    """The client's items.vehicles and constants as exporter.vehicle_descr and armor.shot_candidates use them: every
+    descriptor builds a vehicle with one gun whose AP and HE shells have the effects indices `effects`; a descriptor in
+    `broken` raises as the client does for a type it no longer lists. `given` collects the descriptors built (base64)."""
+    import base64
+    import types
+    from unittest.mock import patch
+    given = []
+
+    def descr(compactDescr=None, **_):
+        text = base64.b64encode(compactDescr).decode('ascii')
+        if text in broken: raise KeyError(6003)
+        given.append(text)
+        shots = []
+        for kind, index in zip(('ARMOR_PIERCING', 'HIGH_EXPLOSIVE'), effects):
+            shell = types.SimpleNamespace(name=kind, userString=kind, kind=kind, effectsIndex=index, caliber=100.0,
+                                          piercingPowerRandomization=0.25, piercingPowerRandomizationType='NORMAL',
+                                          type=types.SimpleNamespace())
+            shots.append(types.SimpleNamespace(shell=shell, piercingPower=(200.0, 180.0), speed=900.0))
+        return types.SimpleNamespace(gun=types.SimpleNamespace(shots=shots, shortUserString='gun'))
+
+    items = types.ModuleType('items')
+    items.vehicles = types.SimpleNamespace(VehicleDescr=descr)
+    constants = types.SimpleNamespace(SHELL_TYPES_INDICES=SHELL_KINDS)
+    from local_armor_inspector import exporter as ex
+    ex._descr_cache.values = None   # the memo keys a descriptor by the factory it was built with: none kept between tests
+    return patch.dict(sys.modules, {'items':items, 'items.vehicles':items.vehicles, 'constants':constants}), given
+
+
+def assembled(records, scenes=None):
+    """The battle replay_assemble makes of replay records with no live record (a battle made from the replay alone)."""
+    from local_armor_inspector.exporter import Exporter
+    from local_armor_inspector.replay_scene import FORMAT
+    root = tempfile.mkdtemp()
+    try:
+        e = Exporter(root, root, VERSION, os.path.join(root, 'unused.wotmod'))
+        battle, report = e.replay_assemble('f-0', records, None, None, None, scenes or {'format':FORMAT, 'hits':{}})[:2]
+        return battle, report
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+class ReplayShellsTests(unittest.TestCase):
+    """A hit the live recorder did not see gets the stock shells of its shooter's gun from his descriptor in the replay."""
+
+    def setUp(self):
+        import base64
+        replay, self.live = synthetic_pair()
+        self.hits = [r for r in replay if r['type'] == 'hit']
+        self.shooter = self.hits[0]['attackerId']
+        self.first, self.second = (base64.b64encode(b'first').decode('ascii'), base64.b64encode(b'second').decode('ascii'))
+        # The shooter drove another vehicle from 1.5 s on the replay clock (a respawn mode): the second hit is his second life.
+        start = self.hits[0]['gameTime'] - 1.0
+        poses = {'type':'poses', 'serverTimeAtStart':start, 'compact':{self.shooter:self.first},
+                 'lives':{self.shooter:[(0.0, self.first), (self.hits[1]['gameTime'] - start - 0.5, self.second)]}}
+        self.replay = replay + [poses]
+
+    def test_a_replay_made_hit_gets_the_stock_shells_of_the_shooter_at_its_time(self):
+        client, given = fake_client(effects=(self.hits[0]['effectsIndex'], 99))
+        with client:
+            battle, report = assembled(self.replay)
+        hits = battle['hits']
+        self.assertTrue(all(len(h['availableShells']) == 2 for h in hits), [h.get('shellStatus') for h in hits])
+        self.assertEqual([h['shellsFrom'] for h in hits], ['stock', 'stock'])
+        self.assertEqual([len(h['shellCandidates']) for h in hits], [1, 1])
+        self.assertEqual(hits[0]['shellCandidates'][0]['kind'], 'ARMOR_PIERCING')
+        self.assertEqual([h['shellStatus'] for h in hits], ['matched', 'matched'])
+        self.assertEqual(given, [self.first, self.second])   # each hit from the vehicle the shooter drove then
+        self.assertEqual((report['shells']['made'], report['shells']['matched']), (2, 2))
+
+    def test_a_hit_the_live_record_saw_keeps_its_own_shells(self):
+        client, given = fake_client()
+        with client:
+            from local_armor_inspector.exporter import Exporter
+            from local_armor_inspector.replay_scene import FORMAT
+            root = tempfile.mkdtemp()
+            try:
+                e = Exporter(root, root, VERSION, os.path.join(root, 'unused.wotmod'))
+                battle = e.replay_assemble('555-abc', self.replay, self.live, None, None, {'format':FORMAT, 'hits':{}})[0]
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+        seen = [h for h in battle['hits'] if h.get('attacker')]
+        self.assertTrue(seen)
+        self.assertTrue(all('shellsFrom' not in h for h in seen))
+
+    def test_without_a_descriptor_the_hit_keeps_no_shells_and_says_why(self):
+        client, _ = fake_client(broken=(self.first,))
+        replay = [r for r in self.replay if r['type'] != 'poses']
+        poses = dict(self.replay[-1], lives={self.shooter:[(0.0, self.first)]})
+        with client:
+            battle, report = assembled(replay + [poses])
+            bare, _ = assembled(replay)
+        self.assertTrue(all(not h.get('availableShells') and not h.get('shellsFrom') for h in battle['hits']))
+        self.assertTrue(all(h['shellStatus'].startswith('shooter descriptor unavailable: ') for h in battle['hits']))
+        self.assertEqual(report['shells']['made'], 0)
+        self.assertTrue(all(h['shellStatus'] == 'shooter descriptor unavailable: the replay records hold no poses'
+                            for h in bare['hits']))
+
+    def test_a_replay_made_battle_of_the_earlier_revision_is_stale(self):
+        from local_armor_inspector import exporter as ex
+        root = tempfile.mkdtemp()
+        try:
+            e = ex.Exporter(root, root, VERSION, os.path.join(root, 'unused.wotmod'))
+            os.makedirs(os.path.join(root, 'data', 'battles'))
+            with open(os.path.join(root, 'data', 'battles', 'f-0.js'), 'wb') as f: f.write(b'x')
+            e.replay_kept = lambda name: True
+            entry = {'stamp':e.stamp, 'size':1, 'refs':set(), 'replay':True}
+            self.assertFalse(e.published_current('f-0', entry))
+            self.assertTrue(e.published_current('f-0', dict(entry, replay=ex.REPLAY_PUBLISHED)))
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+@unittest.skipUnless(os.path.isfile(HEATMAP_FIXTURE), 'the user\'s replay records of 02.12 (fixtures-local) are absent')
+class HeatmapCaseTests(unittest.TestCase):
+    """His case of 02.12.2026: f-25fbaaf384453309 (Westfield, client 2.4.2.1) was made from its replay alone - 26 hits, none
+    with a shell, so the shot view had no heat map. Every one of them gets its shooter's shells, each from the descriptor
+    the replay holds for that shooter."""
+
+    def test_every_hit_of_his_battle_gets_shells(self):
+        from local_armor_inspector.replay_run import unpack_store
+        from local_armor_inspector.replay_scene import lives_of
+        with open(HEATMAP_FIXTURE, 'rb') as stream:
+            records, _, info, scenes = unpack_store(stream.read())
+        poses = next(r for r in records if r.get('type') == 'poses')
+        client, given = fake_client()
+        with client:
+            battle, report = assembled(records, scenes)
+        hits = battle['hits']
+        self.assertEqual(len(hits), 26)
+        shelled = [h for h in hits if h.get('availableShells') and h.get('shellsFrom') == 'stock']
+        self.assertEqual(len(shelled), 26, sorted(set(h.get('shellStatus') for h in hits)))
+        for hit, text in zip(hits, given):
+            self.assertIn(text, [c for _, c in lives_of(poses, hit['attackerId'])], hit['id'])
+
+
 def report():
     for name, arena, folder in FOUR + KILL_CAM:
         live, replay, names = battle_pair(name, arena, folder)
