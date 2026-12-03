@@ -205,6 +205,20 @@ def integer(value):
     except (TypeError, ValueError): return None
 
 
+def json_list(value, depth=12):
+    """A pickled client value as JSON: tuples and lists as lists, bytes as text, a dict's keys as text; a float that is not
+    finite, or anything else, as None (exporter.json_safe's rules, without the client)."""
+    if depth <= 0: return None
+    if isinstance(value, (list, tuple)): return [json_list(v, depth - 1) for v in value]
+    if isinstance(value, dict): return dict((str(text(k)), json_list(v, depth - 1)) for k, v in value.items())
+    if isinstance(value, (bytes, bytearray)): return text(value)
+    if isinstance(value, bool) or value is None: return value
+    if isinstance(value, int): return value
+    if isinstance(value, float): return value if value - value == 0 else None
+    if isinstance(value, type(u'')): return value
+    return None
+
+
 def apply_update(current, ev):
     """The property value after one decoded update: a whole value, a slice of an array or one element/field."""
     path = ev.get('path')
@@ -358,8 +372,13 @@ class Converter(object):
             for key in ('queueType', 'battleLevel'):
                 value = extra.get(key)
                 if isinstance(value, int) and not isinstance(value, bool): mode[key] = value
-        else: missing.extend(('queueType', 'battleLevel'))
-        missing.append('battleModifiersDescr')
+            # The battle's modifiers as the live battle_mode writes them (BACKLOG 138, 03.12.2026): the raw descriptor
+            # ClientArena builds arena.battleModifiers from, an absent key the empty list the client uses. Every shooter's
+            # descriptor of a replay-made battle is built with them (exporter.replay_shooters).
+            descr = extra.get('battleModifiersDescr', ()) or ()   # a random battle's is None: no modifiers
+            if isinstance(descr, (list, tuple)): mode['battleModifiersDescr'] = json_list(descr)
+            else: missing.append('battleModifiersDescr')
+        else: missing.extend(('queueType', 'battleLevel', 'battleModifiersDescr'))
         mode['unavailable'] = missing
         return mode
 
@@ -381,6 +400,13 @@ class Converter(object):
         if integer(info.get('maxHealth')):
             row['maxHealth'] = int(info['maxHealth'])
             row['maxHealthFrom'] = source
+        # The descriptor the arena builds the vehicle from (ClientArena.getVehicleType: the list's compDescr - the own
+        # vehicle's with his devices, which the entity's publicInfo and every other player's lack), base64 (BACKLOG 138,
+        # 03.12.2026: the shooter block of a hit is built from it, exporter.replay_shooters).
+        if info.get('compDescr'):
+            from .replay_scene import compact_text
+            compact = compact_text(info['compDescr'])
+            if compact: row['compactDescriptor'] = compact
         if 'vehPostProgression' in info: row['vehPostProgression'] = list(info.get('vehPostProgression') or [])
         if integer(info.get('customRoleSlotTypeId')) is not None: row['customRoleSlotTypeId'] = int(info['customRoleSlotTypeId'])
         if 'avatarSessionID' in info: row['isBot'] = not info.get('avatarSessionID')

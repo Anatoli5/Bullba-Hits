@@ -230,6 +230,59 @@ def compact_at(poses, vid, t):
     return lives[max(i - 1, 0)][1]
 
 
+# The shooter's motion around his shot from the replay (BACKLOG 138, 03.12.2026): the fields of the recorder's sampler
+# (motion.FIELDS) so the page reads one shape; MOTION_BEFORE / MOTION_AFTER seconds of the replay's packets around the hit.
+MOTION_FIELDS = ['gameTime', 'x', 'y', 'z', 'speed', 'hullYawRate', 'hullYaw', 'turretYaw', 'gunPitch']
+MOTION_BEFORE = 4.0
+MOTION_AFTER = 0.5
+MOTION_FROM = 'replay'
+
+
+def motion_of(poses, vid, t, limits):
+    """The vehicle's motion around replay clock t in the recorder's shape ({'fields', 'samples', 'from'}), or None: one sample
+    per position packet (0x0a: the SERVER's place and hull yaw, ~10 a second) from t - MOTION_BEFORE to t + MOTION_AFTER;
+    speed and hull yaw rate the differences to the packet before (the recorder's are the client's instantaneous ones);
+    turret yaw and gun pitch the packed angles (gunAnglesPacked on `limits`, the gun's absolute pitch limits) at the
+    packet's time, the own vehicle's floats where it has no packed angles; gameTime on the server clock. A sample without
+    angles is left out (nothing is defaulted), as the recorder leaves out a vehicle that does not answer."""
+    start = poses.get('serverTimeAtStart')
+    track = (poses.get('positions') or {}).get(vid)
+    if start is None or not track or not len(track[0]): return None
+    times, values = track
+    lo = bisect.bisect_left(times, t - MOTION_BEFORE)
+    hi = bisect.bisect_right(times, t + MOTION_AFTER)
+    if hi <= lo: return None
+    guns = (poses.get('guns') or {}).get(vid)
+    own = vid == poses.get('playerVehicleId')
+    samples = []
+    for k in range(max(lo, 1), hi):
+        tk = float(times[k])
+        row = [float(values[k * 6 + j]) for j in range(6)]
+        angles = None
+        if guns and len(guns[0]) and limits:
+            i = bisect.bisect_right(guns[0], tk + 1e-6)
+            if i:
+                near = guns[0][max(0, i - 1):i + 1]
+                decoded = [packed_angles(int(code), limits) for code in guns[1][max(0, i - 1):i + 1]]
+                y, p = sample_at(near, [a[0] for a in decoded], tk, True), sample_at(near, [a[1] for a in decoded], tk)
+                if y is not None and p is not None: angles = (y[0], p[0])
+        if angles is None and own and len(poses['ownYaw'][0]) and len(poses['ownPitch'][0]):
+            y = sample_at(poses['ownYaw'][0], poses['ownYaw'][1], tk, True)
+            p = sample_at(poses['ownPitch'][0], poses['ownPitch'][1], tk)
+            if y is not None and p is not None: angles = (y[0], p[0])
+        if angles is None: continue
+        tp = float(times[k - 1])
+        before = [float(values[(k - 1) * 6 + j]) for j in range(6)]
+        dt = tk - tp
+        if not dt > 0: continue
+        speed = length(sub(row[:3], before[:3])) / dt
+        samples.append([round(float(start) + tk, 3), round(row[0], 2), round(row[1], 2), round(row[2], 2), round(speed, 3),
+                        round(wrap(row[3] - before[3]) / dt, 4), round(wrap(row[3]), 4), round(wrap(angles[0]), 4),
+                        round(angles[1], 4)])
+    if not samples: return None
+    return {'fields':list(MOTION_FIELDS), 'samples':samples, 'from':MOTION_FROM}
+
+
 def snapshot_compact(hit):
     """The target's compact descriptor in the hit's snapshot (the client's at the hit), or None: its compactDescriptor, or
     the configuration in front of its vehicleRef (records.config_key: '<descriptor>[#mode]:<hash>')."""

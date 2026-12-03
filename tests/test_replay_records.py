@@ -354,6 +354,24 @@ class SyntheticTests(unittest.TestCase):
         self.assertTrue(rows[20]['isBot'])
         self.assertNotIn('name', rows[10])   # the short user name needs the client: left out
 
+    def test_roster_keeps_the_arena_lists_descriptor_and_the_header_the_battles_modifiers(self):
+        """BACKLOG 138 (03.12.2026): what ClientArena.getVehicleType builds a shooter's descriptor from - the list's compDescr
+        (the own vehicle's with his devices), the tree, the role slot - and the battle's modifiers (arenaExtraData)."""
+        import base64
+        rows = dict((r['id'], r) for r in of(self.out, 'roster')[-1]['vehicles'])
+        self.assertEqual(rows[10]['compactDescriptor'], base64.b64encode(b'Qh').decode('ascii'))
+        self.assertEqual((rows[10]['vehPostProgression'], rows[10]['customRoleSlotTypeId']), ([], 0))
+        self.assertNotIn('battleModifiersDescr', self.out[0]['mode'])   # no arenaExtraData in this battle: unknown
+        self.assertIn('battleModifiersDescr', self.out[0]['mode']['unavailable'])
+        import pickle
+        for given, kept in ((None, []), ((('shotDispersionRadius', 1, (('root', (12, -0.15)),)),),
+                                         [['shotDispersionRadius', 1, [['root', [12, -0.15]]]]])):
+            events = synthetic()
+            extra = pickle.dumps({'battleModifiersDescr':given, 'battleLevel':10}, 2)
+            events[0]['props']['arenaExtraData'] = extra
+            head = rr.convert(events, vehicle_names={(5, 104):'uk:Test', (1, 2):'germany:Bot'})[0][0]
+            self.assertEqual(head['mode']['battleModifiersDescr'], kept)
+
     def test_events_on_server_clock_without_wall_clock(self):
         for r in self.out[1:]:
             if r['type'] in ('crit', 'shot', 'hit'):

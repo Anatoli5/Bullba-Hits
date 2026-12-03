@@ -212,8 +212,9 @@ DERIVED_FORMAT = 6
 # A replay-made battle's entry in data/published.json says 'replay': this revision (1 was True). Raised when what a battle
 # made from its replay holds changes while DERIVED_FORMAT stays (it is not a change of any other battle's file): only the
 # replay-made battles become stale, each rebuilt from its stored records when the page opens it.
-# 2 (02.12.2026, R73): the hits the live recorder did not see carry the stock shells of the shooter's gun (replay_shells).
-REPLAY_PUBLISHED = 2
+# 2 (02.12.2026, R73): the hits the live recorder did not see carry the stock shells of the shooter's gun.
+# 3 (03.12.2026, BACKLOG 138): every hit's shooter block, shells and motion are the replay's (replay_shooters).
+REPLAY_PUBLISHED = 3
 # One slice of a saved battle's background publication (run_battle_job): lines of its raw file, then hits prepared, then the
 # file written (~60 ms for the largest, 53 MB raw / 405 hits - the one part that does not split). Between two lines or hits
 # the slice ends early for a battle, a drag, a command of the page or the mod closing; after it the game gets its share
@@ -665,64 +666,326 @@ def read_battle(path, return_offset=False, decoder=None):
 
 VEHICLE_CLASS_TAGS = ('lightTank', 'mediumTank', 'heavyTank', 'AT-SPG', 'SPG')
 
-# A replay-made hit's shells (R73, 02.12.2026, outputs/replay-heatmap-missing-2026-12-02.md): 'shellsFrom' on the hit - the
-# stock shells of the shooter's gun, built by the running client from his compact descriptor in the replay (fix_shells' R5:
-# no battle modifiers, no post-progression). The page's word for every shell figure stays "nominal".
-REPLAY_SHELLS_FROM = 'stock'
+# THE SHOOTER OF EVERY HIT FROM THE REPLAY (BACKLOG 138, 03.12.2026; the user 23.11 and 02.12: the game's replay is the one source
+# of every battle, the in-battle recorder only a comparison; outputs/replay-only-source-2026-12-03.md). Every hit of a battle
+# made from its replay gets its 'attacker' block, 'availableShells', 'shellCandidates' and 'shellStatus' from the replay -
+# whether or not the recorder saw it -, built by the running client from what the replay holds of the shooter at the hit:
+# his compact descriptor (poses: his lives), his roster row's post-progression (the tier-XI tree, field modifications) and
+# role slot, and the battle's modifiers (arenaExtraData) - the very inputs ClientArena.getVehicleType builds the descriptor
+# the recorder reads from (outputs/vehicle-classes-modes-2026-09-21.md table row 3). The recorder's block of the same hit stays
+# in its raw file only, for the comparison (tests/py27/replay_shooter_compare.py).
+# 'shooterFrom' on the hit says where the shown block came from: SHOOTER_FROM, or 'live' where the replay could not give it
+# (its reason in 'shooterWhy') and the recorder had one. 'shellsFrom' (R73) stays for the page's log line.
+SHOOTER_FROM = 'replay'
+REPLAY_SHELLS_FROM = 'replay'
+REPLAY_ARMOR_SOURCE = 'client descriptor from the replay'
+# What of the shooter the replay does not hold (the recorder had it from the live arena): said on the block ('absent').
+SHOOTER_ABSENT_MODIFIERS = 'battle modifiers (the stored replay records predate them: the descriptor is built without)'
+SHOOTER_ABSENT_DEVICES = ("the own vehicle's equipment (the stored replay records predate the arena list's descriptor: the "
+                          "descriptor is built without it)")
+# The keys of arena_ext's dict; arena_descr turns them into the client's extData keys (post_progression_common,
+# battle_modifiers_common), as ClientArena.getVehicleType passes them.
+EXT_PROGRESSION, EXT_SLOT, EXT_MODIFIERS = 'progression', 'slot', 'modifiers'
+_ARENA_DESCRS = OrderedDict()
+ARENA_DESCR_LIMIT = 64
+_SHOOTER_BLOCKS = OrderedDict()
 
 
-def replay_shells(hits, poses):
-    """The shells of every replay-made hit that has none (no 'attacker' block, no shell list: the live recorder did not see
-    it, replay_records.HIT_ABSENT): the shooter's compact descriptor at the hit from the replay's poses record (his lives in a
-    respawn mode, replay_scene.compact_at on the replay clock) through the one path that makes shells of a descriptor -
-    vehicle_descr, then armor.shot_candidates as the recorder and fix_shells call it. 'availableShells' every shell of his
-    guns, 'shellCandidates' those of the hit's gun slot matching its effects index, 'shellStatus', and 'shellsFrom'
-    REPLAY_SHELLS_FROM. A hit whose descriptor is not there or does not build keeps no shells, its reason in 'shellStatus'.
-    Returns {'made': n, 'matched': n, 'without': {reason: n}}."""
-    from .armor import shot_candidates
-    from .replay_scene import compact_at, lives_of
-    report = {'made':0, 'matched':0, 'without':{}}
+def tupled(value):
+    """A JSON copy of a client value back in the client's shape: lists as tuples (battleModifiersDescr is nested tuples), text
+    as the byte strings of the client's Python 2.7."""
+    if isinstance(value, list): return tuple(tupled(v) for v in value)
+    if isinstance(value, dict): return dict((tupled(k), tupled(v)) for k, v in value.items())
+    # the client's Python 2.7 pickled byte strings ('vehicleHealth'); JSON gives them back as unicode
+    if str is bytes and isinstance(value, type(u'')): return value.encode('utf-8')
+    return value
 
-    def without(hit, reason):
-        hit['shellStatus'] = reason
-        report['without'][reason] = report['without'].get(reason, 0) + 1
 
-    start = (poses or {}).get('serverTimeAtStart')
+def arena_ext(row, modifiers):
+    """{EXT_*: value} of a shooter: his roster row's 'vehPostProgression' and 'customRoleSlotTypeId' (as vehiclesInfo gives
+    them) and the battle's modifiers descriptor (None: unknown, () none)."""
+    ext = {}
+    row = row if isinstance(row, dict) else {}
+    if 'vehPostProgression' in row: ext[EXT_PROGRESSION] = tuple(row.get('vehPostProgression') or ())
+    if isinstance(row.get('customRoleSlotTypeId'), int) and not isinstance(row.get('customRoleSlotTypeId'), bool):
+        ext[EXT_SLOT] = int(row['customRoleSlotTypeId'])
+    if modifiers: ext[EXT_MODIFIERS] = tupled(modifiers)
+    return ext
+
+
+def arena_descr(compact_descriptor, ext=None):
+    """The descriptor the client's arena builds for a vehicle (ClientArena.getVehicleType): VehicleDescr of the compact
+    descriptor with extData - the post-progression, the role slot and the battle's BattleModifiers - from `ext` (arena_ext).
+    Without any of them, vehicle_descr's. Memoised by (descriptor, ext), least recently used out after ARENA_DESCR_LIMIT."""
+    ext = ext or {}
+    if not ext: return vehicle_descr(compact_descriptor)
+    key = (compact_descriptor, repr(sorted(ext.items())))
+    if key in _ARENA_DESCRS:
+        descr = _ARENA_DESCRS.pop(key)
+        _ARENA_DESCRS[key] = descr
+        return descr
+    import base64
+    from items import vehicles
+    data = {}
+    if EXT_PROGRESSION in ext or EXT_SLOT in ext:
+        from post_progression_common import EXT_DATA_PROGRESSION_KEY, EXT_DATA_SLOT_KEY
+        if EXT_PROGRESSION in ext: data[EXT_DATA_PROGRESSION_KEY] = list(ext[EXT_PROGRESSION])
+        if EXT_SLOT in ext: data[EXT_DATA_SLOT_KEY] = ext[EXT_SLOT]
+    if ext.get(EXT_MODIFIERS):
+        from battle_modifiers_common import BattleModifiers, EXT_DATA_MODIFIERS_KEY
+        data[EXT_DATA_MODIFIERS_KEY] = BattleModifiers(ext[EXT_MODIFIERS])
+    descr = vehicles.VehicleDescr(compactDescr=base64.b64decode(compact_descriptor), extData=data)
+    _ARENA_DESCRS[key] = descr
+    while len(_ARENA_DESCRS) > ARENA_DESCR_LIMIT: _ARENA_DESCRS.popitem(last=False)
+    return descr
+
+
+def vehicle_identity(descr):
+    """Tier, class, role, nation and group tags of a VehicleDescriptor, each field on its own (a missing or renamed client
+    attribute must never cost the hit). The one owner: the recorder's (mod_local_armor_inspector.vehicle_identity) calls it."""
+    identity = {}
+    vtype = getattr(descr, 'type', None)
+    if vtype is None: return identity
+    try: identity['level'] = int(vtype.level)
+    except Exception: pass
+    try:
+        for tag in vtype.tags:
+            if tag in VEHICLE_CLASS_TAGS:
+                identity['class'] = str(tag)
+                break
+    except Exception:
+        pass
+    try:
+        from constants import ROLE_TYPE_TO_LABEL
+        label = ROLE_TYPE_TO_LABEL.get(vtype.role)
+        if label and label != 'NotDefined': identity['role'] = str(label)
+    except Exception:
+        pass
+    try: identity['nation'] = str(vtype.name.split(':')[0])
+    except Exception: pass
+    try:
+        # S3 review (22.09): the tags that put the vehicle in a group - its locks and its battle-mode tags.
+        modes = group_mode_tags()
+        identity['groupTags'] = sorted(str(tag) for tag in vtype.tags if str(tag).startswith('lock') or str(tag) in modes)
+    except Exception:
+        pass
+    return identity
+
+
+def mode_shell_block(descr):
+    """Both modes' shells of a vehicle built twice (R1 of outputs/mode-shell-modifiers-2026-09-22.md): None for an ordinary
+    vehicle, else {'default': [shell], 'siege': [shell], 'same': bool}. The one owner (the recorder's calls it)."""
+    if not getattr(descr, 'hasSiegeMode', False): return None
+    siege = getattr(descr, 'siegeVehicleDescr', None)
+    default = getattr(descr, 'defaultVehicleDescr', None)
+    if siege is None or default is None: return None
+    from .armor import shot_candidates as candidates
+    first, second = candidates(default), candidates(siege)
+    return {'default': first, 'siege': second, 'same': first == second}
+
+
+def shooter_block(descr, compact):
+    """The shooter's block of a hit from his descriptor, the fields the recorder writes of the arena's (Recorder.capture),
+    each on its own guard: name, type, compactDescriptor, identity, gunDispersion, gun, gunHeight, gunName, turretName,
+    aim, parts in the rest pose (and wheels), vehicleMode with the other mode's shells and aim. Not the battle's own
+    fields (siegeStateAtImpact, gunStateAtImpact, motion): those are the hit's (replay_shooters)."""
+    block = {'name':descr.type.shortUserString, 'type':descr.type.name, 'compactDescriptor':compact}
+    block.update(vehicle_identity(descr))
+    try:
+        block['gunDispersion'] = float(descr.gun.shotDispersionAngle)
+        block['gun'] = getattr(descr.gun, 'shortUserString', descr.gun.name)
+        block['gunHeight'] = float((descr.chassis.hullPosition + descr.hull.turretPositions[0] + descr.turret.gunPosition).y)
+        block['gunHeightFrom'] = 'ground'
+        block['gunName'] = descr.gun.name
+        block['turretName'] = descr.turret.name
+    except Exception:
+        pass
+    try:
+        aim = aim_block(descr)
+        if aim: block['aim'] = aim
+    except Exception:
+        pass
+    try:
+        parts = parts_from_descr(descr, REPLAY_ARMOR_SOURCE)
+        try: parts.extend(wheel_parts(descr, REPLAY_ARMOR_SOURCE))
+        except Exception: pass
+        block['parts'], block['partsFrom'] = parts, 'rest pose'
+    except Exception:
+        pass
+    mode = int(getattr(descr, 'vehicleMode', 0) or 0)
+    try:
+        shells = mode_shell_block(descr)
+        if shells is not None:
+            block['vehicleMode'] = mode
+            if not shells['same']:
+                other = 0 if mode == 1 else 1
+                block['modeShells'] = shells['default' if other == 0 else 'siege']
+                block['modeShellsMode'] = other
+                block['modeShellsFrom'] = 'default descriptor' if other == 0 else 'siege descriptor'
+    except Exception:
+        pass
+    try:
+        aims = mode_aim_block(descr)
+        if aims is not None and not aims['same']:
+            other = 0 if mode == 1 else 1
+            second = aims['default' if other == 0 else 'siege']
+            if second:
+                block['vehicleMode'] = mode
+                block['modeAim'] = second
+                block['modeAimMode'] = other
+    except Exception:
+        pass
+    return block
+
+
+def same_type(first, second):
+    """Two base64 compact descriptors of one vehicle type (nation and type id, replay_stream.parse_vehicle_compact_descr)."""
+    import base64
+    from .replay_stream import parse_vehicle_compact_descr as parse
+    try: return parse(base64.b64decode(first))[:2] == parse(base64.b64decode(second))[:2]
+    except Exception: return False
+
+
+def replay_rows(battle):
+    """{vehicle id: roster row with its earlier lives} of a replay-made battle's roster records (roster.lives), else its roster."""
+    rows = None
+    try: rows = roster_lives(battle.get('rosters'), battle.get('hits'), battle.get('critEvents'))
+    except Exception: rows = None
+    return dict((r.get('id'), r) for r in (rows or battle.get('roster') or ()) if isinstance(r, dict))
+
+
+def shooter_row(row, when, type_name):
+    """His roster row of the vehicle the hit names: the life in force at `when`, else whichever of his lives has the type."""
+    from .roster import row_at
+    if not isinstance(row, dict): return None
+    life = row_at(row, when)
+    if not type_name or (life or {}).get('type') in (None, type_name): return life
+    for other in [row] + list(row.get('earlier') or ()):
+        if isinstance(other, dict) and other.get('type') == type_name: return other
+    return life
+
+
+def replay_modifiers(records):
+    """(battleModifiersDescr, known) of a replay's records: the header's mode block (replay_records.Converter.mode, since
+    03.12.2026); (None, False) for records converted before it."""
+    header = next((r for r in records or () if isinstance(r, dict) and r.get('type') == 'battle'), None) or {}
+    mode = header.get('mode') or {}
+    if 'battleModifiersDescr' in mode: return mode.get('battleModifiersDescr') or (), True
+    return None, False
+
+
+TARGET_IDENTITY_KEYS = ('name', 'level', 'class', 'role', 'nation', 'groupTags')
+
+
+def replay_targets(hits, scene_key):
+    """The target's name, tier, class, role, nation and group tags on each hit's rebuilt scene (`scene_key`, its 'target'
+    block), from the descriptor the scene was built on (BACKLOG 138: the page took them from the recorder's snapshot).
+    Returns the number of scenes given them."""
+    made, known = 0, {}
     for hit in hits or ():
-        if not isinstance(hit, dict) or hit.get('attacker') or hit.get('availableShells') or hit.get('shellCandidates'):
-            continue
+        target = ((hit or {}).get(scene_key) or {}).get('target') if isinstance(hit, dict) else None
+        compact = target.get('compactDescriptor') if isinstance(target, dict) else None
+        if not compact: continue
+        if compact not in known:
+            try:
+                descr = vehicle_descr(compact)
+                identity = vehicle_identity(descr)
+                identity['name'] = descr.type.shortUserString
+                known[compact] = identity
+            except Exception:
+                known[compact] = None
+        if known[compact]:
+            for key in TARGET_IDENTITY_KEYS:
+                if key in known[compact]: target[key] = known[compact][key]
+            made += 1
+    return made
+
+
+def replay_shooters(battle, poses, modifiers=None, modifiers_known=True):
+    """Every hit's shooter from the replay (see SHOOTER_FROM): the 'attacker' block (shooter_block of arena_descr, then the
+    hit's own 'motion' around the shot from the replay's poses, replay_scene.motion_of), 'availableShells', 'shellCandidates'
+    of the hit's gun slot and effects index, 'shellStatus', 'shooterFrom', 'shellsFrom'. A hit whose shooter the replay
+    cannot give keeps the recorder's block where it has one ('shooterFrom' 'live', 'shooterWhy'), else none (its reason in
+    'shellStatus'). `modifiers` the battle's modifiers descriptor; `modifiers_known` False when the replay records do not
+    say it (the block then says so in 'absent'). Returns {'made', 'matched', 'live': {reason: n}, 'without': {reason: n}}."""
+    from .armor import shot_candidates as candidates_of
+    from .replay_scene import compact_at, lives_of, motion_of
+    report = {'made':0, 'matched':0, 'live':{}, 'without':{}}
+    start = (poses or {}).get('serverTimeAtStart')
+    rows = replay_rows(battle)
+    shells_of = {}
+
+    def fail(hit, reason):
+        if hit.get('attacker'):
+            hit['shooterFrom'], hit['shooterWhy'] = 'live', reason
+            report['live'][reason] = report['live'].get(reason, 0) + 1
+        else:
+            hit['shellStatus'] = reason
+            report['without'][reason] = report['without'].get(reason, 0) + 1
+
+    for hit in battle.get('hits') or ():
+        if not isinstance(hit, dict): continue
         if poses is None:
-            without(hit, 'shooter descriptor unavailable: the replay records hold no poses')
+            fail(hit, 'shooter descriptor unavailable: the replay records hold no poses')
             continue
         shooter, when = hit.get('attackerId'), hit.get('gameTime')
         lives = lives_of(poses, shooter)
         if not lives:
-            without(hit, 'shooter descriptor not in the replay')
+            fail(hit, 'shooter descriptor not in the replay')
             continue
         if when is None or start is None:
             if len(lives) > 1:
-                without(hit, 'shooter descriptor unavailable: no hit time to tell his vehicles apart')
+                fail(hit, 'shooter descriptor unavailable: no hit time to tell his vehicles apart')
                 continue
             compact = lives[0][1]
         else:
             compact = compact_at(poses, shooter, float(when) - float(start))
         try:
-            descr = vehicle_descr(compact)
+            type_name = vehicle_descr(compact).type.name
+            row = shooter_row(rows.get(shooter), when, type_name)
+            # The arena list's descriptor of that vehicle where the records keep it (the own vehicle's carries his devices).
+            listed = (row or {}).get('compactDescriptor')
+            if listed and listed != compact and same_type(listed, compact): compact = listed
+            ext = arena_ext(row, modifiers)
+            descr = arena_descr(compact, ext)
         except Exception as error:
-            without(hit, 'shooter descriptor unavailable: %s' % (str(error) or type(error).__name__))
+            fail(hit, 'shooter descriptor unavailable: %s' % (str(error) or type(error).__name__))
             continue
+        key = (compact, repr(sorted(ext.items())))
         try:
-            shells = shot_candidates(descr)
-            candidates = shot_candidates(descr, hit.get('effectsIndex'), hit.get('gunInstallationIndex') or 0)
+            if key not in _SHOOTER_BLOCKS:
+                _SHOOTER_BLOCKS[key] = (shooter_block(descr, compact), candidates_of(descr))
+                while len(_SHOOTER_BLOCKS) > ARENA_DESCR_LIMIT: _SHOOTER_BLOCKS.popitem(last=False)
+            block, shells = _SHOOTER_BLOCKS[key]
+            slot = (key, hit.get('effectsIndex'), hit.get('gunInstallationIndex') or 0)
+            if slot not in shells_of: shells_of[slot] = candidates_of(descr, hit.get('effectsIndex'), slot[2])
+            candidates = shells_of[slot]
         except Exception as error:
-            without(hit, 'shell parameter extraction failed: %s' % (str(error) or type(error).__name__))
+            fail(hit, 'shell parameter extraction failed: %s' % (str(error) or type(error).__name__))
             continue
         if not shells:
-            without(hit, 'no shells in the shooter descriptor')
+            fail(hit, 'no shells in the shooter descriptor')
             continue
+        side = dict(block)
+        absent = [] if modifiers_known else [SHOOTER_ABSENT_MODIFIERS]
+        if shooter == (poses or {}).get('playerVehicleId') and not (row or {}).get('compactDescriptor'):
+            absent.append(SHOOTER_ABSENT_DEVICES)
+        if absent: side['absent'] = absent
+        if when is not None and start is not None:
+            try:
+                limits = None
+                absolute = descr.gun.pitchLimits.get('absolute')
+                if absolute is not None: limits = [float(absolute[0]), float(absolute[1])]
+                motion = motion_of(poses, shooter, float(when) - float(start), limits)
+                if motion: side['motion'] = motion
+            except Exception:
+                pass
+        hit['attacker'] = side
         hit['availableShells'], hit['shellCandidates'] = shells, candidates
         hit['shellStatus'] = 'matched' if candidates else 'no matching shell effects'
         hit['shellsFrom'] = REPLAY_SHELLS_FROM
+        hit['shooterFrom'] = SHOOTER_FROM
+        hit.pop('shooterWhy', None)
         report['made'] += 1
         if candidates: report['matched'] += 1
     return report
@@ -4459,16 +4722,18 @@ class Exporter(object):
             except Exception:
                 for hit in battle.get('hits') or (): hit.pop(SECOND_SCENE, None)
                 LOG.exception('Replay scenes failed; the battle is published without them')
-        # The hits the live recorder did not see get the stock shells of the shooter's gun (R73, replay_shells): the shot
-        # view and Hits paint their heat map from them.
+        # Every hit's shooter from the replay (BACKLOG 138, replay_shooters): his block, his shells and his motion, built by the
+        # running client from the replay's descriptor, roster row and modifiers - the recorder's stay in its raw file.
         try:
-            report['shells'] = made = replay_shells(battle.get('hits'), poses)
-            if made['made'] or made['without']:
-                LOG.info('Battle %s: %d replay hit(s) given the stock shells of the shooter (%d matched by effects index), '
-                         'without: %s', name, made['made'], made['matched'],
-                         ', '.join('%s %d' % kv for kv in sorted(made['without'].items())) or 'none')
+            modifiers, known = replay_modifiers(records)
+            report['shells'] = made = replay_shooters(battle, poses, modifiers, known)
+            report['targetIdentity'] = replay_targets(battle.get('hits'), SECOND_SCENE)
+            LOG.info('Battle %s: %d hit(s) given their shooter from the replay (%d shells matched by effects index), '
+                     'recorder\'s kept: %s, without: %s', name, made['made'], made['matched'],
+                     ', '.join('%s %d' % kv for kv in sorted(made['live'].items())) or 'none',
+                     ', '.join('%s %d' % kv for kv in sorted(made['without'].items())) or 'none')
         except Exception:
-            LOG.exception('Replay hits\' shells failed; the battle is published without them')
+            LOG.exception('Replay hits\' shooters failed; the battle is published with the recorder\'s')
         yield
         self.drop_battle_work(name)
         self.replay_battles.pop(name, None)

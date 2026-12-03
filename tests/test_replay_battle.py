@@ -169,6 +169,9 @@ HIT_TIME = ('gameTime',)
 # tests/test_replay_aim.py. 'damagedDestructibles': an explosion's map objects (28.11, BACKLOG 132), the replay's own
 # addition (the live recorder never kept them), checked by tests/test_shot_objects_hits.py.
 SHOT_IGNORED = ('gameTime', 'source', 'replayAim', 'damagedDestructibles')
+# 'shooterFrom' / 'shooterWhy': which source the hit's shooter block came from (BACKLOG 138, exporter.replay_shooters) - the
+# replay's own addition; without the client (here) every hit keeps the recorder's, said so.
+HIT_IGNORED = HIT_TIME + ('crits', 'shooterFrom', 'shooterWhy')
 
 
 def diff_fields(a, b, ignored=()):
@@ -210,7 +213,7 @@ def compare(live, replay):
     out['hits'] = {'live':len(lh), 'replay':len(rh), 'matched':len(matched),
                    'replayOnly':sorted(i for i in rh if i not in lh), 'liveOnly':sorted(i for i in lh if i not in rh),
                    'sceneEqual':sum(1 for i in matched if all(lh[i].get(k) == rh[i].get(k) for k in scene)),
-                   'fields':count(diff_fields(lh[i], rh[i], HIT_TIME + ('crits',)) for i in matched)}
+                   'fields':count(diff_fields(lh[i], rh[i], HIT_IGNORED) for i in matched)}
     crit_rows = []
     for i in matched:
         a, b = lh[i].get('crits'), rh[i].get('crits')
@@ -440,7 +443,9 @@ class FourBattlesTests(unittest.TestCase):
             r = c['roster']
             self.assertEqual(r['matched'], r['live'], name)
             self.assertTrue(set(r['fields']) <= set(['defaultMaxHealth: live only', 'healthFactor: live only', 'maxHealthFrom: differ',
-                                                     'maxHealth: differ']), (name, r['fields']))
+                                                     'maxHealth: differ',
+                                                     # 03.12 (BACKLOG 138): the arena list's descriptor, the replay's own
+                                                     'compactDescriptor: replay only']), (name, r['fields']))
             self.assertTrue(all(row[3] == 'descriptor' for row in r['maxHealth']), (name, r['maxHealth']))
             # 'destruction' (28.11, BACKLOG 132): the map objects broken, the replay's own (tests/test_shot_objects_hits.py)
             self.assertTrue(set(c['header']) <= set(['replay', 'source', 'warnings', 'destruction']), (name, c['header']))
@@ -470,36 +475,62 @@ class KillCamTests(unittest.TestCase):
 
 # ---- the shells of a replay-made hit (R73, 02.12.2026, outputs/replay-heatmap-missing-2026-12-02.md) -------------------
 HEATMAP_FIXTURE = os.path.join(ROOT, 'tests', 'fixtures-local', 'replay-heatmap-2026-12-02', 'f-25fbaaf384453309.records.z')
+# his battle's hits whose shooter has position packets around the shot (counted 03.12.2026 on the fixture)
+MOTION_HITS = 26
 SHELL_KINDS = {'ARMOR_PIERCING':0, 'ARMOR_PIERCING_CR':1, 'HOLLOW_CHARGE':2, 'HIGH_EXPLOSIVE':3}
 
 
+class Vec(tuple):
+    """The client's Math.Vector3 as far as shooter_block adds them and reads .y."""
+    def __add__(self, other): return Vec(a + b for a, b in zip(self, other))
+    y = property(lambda self: self[1])
+
+
 def fake_client(effects=(7, 8), broken=()):
-    """The client's items.vehicles and constants as exporter.vehicle_descr and armor.shot_candidates use them: every
-    descriptor builds a vehicle with one gun whose AP and HE shells have the effects indices `effects`; a descriptor in
-    `broken` raises as the client does for a type it no longer lists. `given` collects the descriptors built (base64)."""
+    """The client's items.vehicles, constants and the two extData packages as exporter.vehicle_descr, arena_descr,
+    shooter_block and armor.shot_candidates use them: every descriptor builds a medium tier-8 vehicle of the type its bytes
+    name with one gun whose AP and HE shells have the effects indices `effects`; a descriptor in `broken` raises as the
+    client does for a type it no longer lists. `given` collects the descriptors built (base64), `exts` the extData passed
+    to the ones built with it."""
     import base64
     import types
     from unittest.mock import patch
-    given = []
+    given, exts = [], []
 
-    def descr(compactDescr=None, **_):
+    def descr(compactDescr=None, extData=None, **_):
         text = base64.b64encode(compactDescr).decode('ascii')
         if text in broken: raise KeyError(6003)
         given.append(text)
+        if extData: exts.append((text, extData))
         shots = []
         for kind, index in zip(('ARMOR_PIERCING', 'HIGH_EXPLOSIVE'), effects):
             shell = types.SimpleNamespace(name=kind, userString=kind, kind=kind, effectsIndex=index, caliber=100.0,
                                           piercingPowerRandomization=0.25, piercingPowerRandomizationType='NORMAL',
                                           type=types.SimpleNamespace())
             shots.append(types.SimpleNamespace(shell=shell, piercingPower=(200.0, 180.0), speed=900.0))
-        return types.SimpleNamespace(gun=types.SimpleNamespace(shots=shots, shortUserString='gun'))
+        name = 'test:' + compactDescr.decode('latin-1')
+        return types.SimpleNamespace(
+            type=types.SimpleNamespace(name=name, shortUserString=name[5:], level=8, tags=frozenset(['mediumTank']), role=0),
+            gun=types.SimpleNamespace(shots=shots, shortUserString='gun', name='_100mm', shotDispersionAngle=0.0035,
+                                      pitchLimits={'absolute':(-0.3, 0.1)}),
+            chassis=types.SimpleNamespace(hullPosition=Vec((0.0, 1.0, 0.0))),
+            hull=types.SimpleNamespace(turretPositions=[Vec((0.0, 0.5, 0.0))]),
+            turret=types.SimpleNamespace(gunPosition=Vec((0.0, 0.25, 0.0)), name='turret'))
 
     items = types.ModuleType('items')
     items.vehicles = types.SimpleNamespace(VehicleDescr=descr)
     constants = types.SimpleNamespace(SHELL_TYPES_INDICES=SHELL_KINDS)
+    progression = types.SimpleNamespace(EXT_DATA_PROGRESSION_KEY='vehPostProgression', EXT_DATA_SLOT_KEY='customRoleSlotTypeId')
+    modifiers = types.SimpleNamespace(EXT_DATA_MODIFIERS_KEY='battleModifiers', BattleModifiers=lambda d: ('modifiers', d))
     from local_armor_inspector import exporter as ex
-    ex._descr_cache.values = None   # the memo keys a descriptor by the factory it was built with: none kept between tests
-    return patch.dict(sys.modules, {'items':items, 'items.vehicles':items.vehicles, 'constants':constants}), given
+    # the memos key a descriptor by the factory it was built with, or by its text alone: none kept between tests
+    ex._descr_cache.values = None
+    ex._ARENA_DESCRS.clear()
+    ex._SHOOTER_BLOCKS.clear()
+    client = patch.dict(sys.modules, {'items':items, 'items.vehicles':items.vehicles, 'constants':constants,
+                                      'post_progression_common':progression, 'battle_modifiers_common':modifiers})
+    client.exts = exts
+    return client, given
 
 
 def assembled(records, scenes=None):
@@ -513,6 +544,11 @@ def assembled(records, scenes=None):
         return battle, report
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def ex_absent():
+    from local_armor_inspector.exporter import SHOOTER_ABSENT_MODIFIERS
+    return SHOOTER_ABSENT_MODIFIERS
 
 
 class ReplayShellsTests(unittest.TestCase):
@@ -530,20 +566,28 @@ class ReplayShellsTests(unittest.TestCase):
                  'lives':{self.shooter:[(0.0, self.first), (self.hits[1]['gameTime'] - start - 0.5, self.second)]}}
         self.replay = replay + [poses]
 
-    def test_a_replay_made_hit_gets_the_stock_shells_of_the_shooter_at_its_time(self):
+    def test_a_replay_made_hit_gets_the_shooter_and_his_shells_at_its_time(self):
         client, given = fake_client(effects=(self.hits[0]['effectsIndex'], 99))
         with client:
             battle, report = assembled(self.replay)
         hits = battle['hits']
         self.assertTrue(all(len(h['availableShells']) == 2 for h in hits), [h.get('shellStatus') for h in hits])
-        self.assertEqual([h['shellsFrom'] for h in hits], ['stock', 'stock'])
+        self.assertEqual([h['shellsFrom'] for h in hits], ['replay', 'replay'])
+        self.assertEqual([h['shooterFrom'] for h in hits], ['replay', 'replay'])
         self.assertEqual([len(h['shellCandidates']) for h in hits], [1, 1])
         self.assertEqual(hits[0]['shellCandidates'][0]['kind'], 'ARMOR_PIERCING')
         self.assertEqual([h['shellStatus'] for h in hits], ['matched', 'matched'])
-        self.assertEqual(given, [self.first, self.second])   # each hit from the vehicle the shooter drove then
+        # each hit from the vehicle the shooter drove then (built bare for its type, then with his arena extData)
+        self.assertEqual(list(collections.OrderedDict.fromkeys(given)), [self.first, self.second])
+        # the block the recorder writes of the arena's descriptor (Recorder.capture), from the replay's
+        self.assertEqual([h['attacker']['type'] for h in hits], ['test:first', 'test:second'])
+        self.assertEqual([h['attacker']['compactDescriptor'] for h in hits], [self.first, self.second])
+        first = hits[0]['attacker']
+        self.assertEqual((first['gunDispersion'], first['gunHeight'], first['gunName'], first['turretName'], first['level'],
+                          first['class'], first['partsFrom']), (0.0035, 1.75, '_100mm', 'turret', 8, 'mediumTank', 'rest pose'))
         self.assertEqual((report['shells']['made'], report['shells']['matched']), (2, 2))
 
-    def test_a_hit_the_live_record_saw_keeps_its_own_shells(self):
+    def test_a_hit_the_live_record_saw_gets_its_shooter_from_the_replay_too(self):
         client, given = fake_client()
         with client:
             from local_armor_inspector.exporter import Exporter
@@ -554,9 +598,28 @@ class ReplayShellsTests(unittest.TestCase):
                 battle = e.replay_assemble('555-abc', self.replay, self.live, None, None, {'format':FORMAT, 'hits':{}})[0]
             finally:
                 shutil.rmtree(root, ignore_errors=True)
-        seen = [h for h in battle['hits'] if h.get('attacker')]
-        self.assertTrue(seen)
-        self.assertTrue(all('shellsFrom' not in h for h in seen))
+        seen = [h for h in battle['hits'] if h.get('id') == self.live['hits'][0]['id']]
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((seen[0]['shooterFrom'], seen[0]['shellsFrom']), ('replay', 'replay'))
+        self.assertIn(seen[0]['attacker']['compactDescriptor'], (self.first, self.second))
+
+    def test_the_shooters_tree_slot_and_the_battles_modifiers_build_his_descriptor(self):
+        """ClientArena.getVehicleType's extData from the replay: his roster row's vehPostProgression and role slot, the
+        battle's modifiers from the replay header's mode block."""
+        rows = [{'id':self.shooter, 'type':'test:first', 'vehPostProgression':[1073741812], 'customRoleSlotTypeId':3}]
+        replay = [dict(r, mode={'battleModifiersDescr':[[1, 0.5]]}) if r['type'] == 'battle' else r for r in self.replay]
+        replay = replay + [{'type':'roster', 'gameTime':self.hits[0]['gameTime'] - 5, 'vehicles':rows}]
+        client, _ = fake_client()
+        with client:
+            battle, _ = assembled(replay)
+        ext = dict(client.exts)[self.first]
+        self.assertEqual(ext, {'vehPostProgression':[1073741812], 'customRoleSlotTypeId':3,
+                               'battleModifiers':('modifiers', ((1, 0.5),))})
+        self.assertNotIn('absent', battle['hits'][0]['attacker'])
+        client, _ = fake_client()
+        with client:
+            battle, _ = assembled(replay[:1] and [dict(r, mode={}) if r['type'] == 'battle' else r for r in replay])
+        self.assertEqual(battle['hits'][0]['attacker']['absent'], [ex_absent()])
 
     def test_without_a_descriptor_the_hit_keeps_no_shells_and_says_why(self):
         client, _ = fake_client(broken=(self.first,))
@@ -570,6 +633,22 @@ class ReplayShellsTests(unittest.TestCase):
         self.assertEqual(report['shells']['made'], 0)
         self.assertTrue(all(h['shellStatus'] == 'shooter descriptor unavailable: the replay records hold no poses'
                             for h in bare['hits']))
+
+    def test_without_a_descriptor_a_hit_the_recorder_saw_keeps_its_block_and_says_so(self):
+        client, _ = fake_client(broken=(self.first, self.second))
+        with client:
+            from local_armor_inspector.exporter import Exporter
+            from local_armor_inspector.replay_scene import FORMAT
+            root = tempfile.mkdtemp()
+            try:
+                e = Exporter(root, root, VERSION, os.path.join(root, 'unused.wotmod'))
+                battle = e.replay_assemble('555-abc', self.replay, self.live, None, None, {'format':FORMAT, 'hits':{}})[0]
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+        seen = [h for h in battle['hits'] if h.get('id') == self.live['hits'][0]['id']][0]
+        self.assertEqual(seen['shooterFrom'], 'live')
+        self.assertTrue(seen['shooterWhy'].startswith('shooter descriptor unavailable: '))
+        self.assertEqual(seen['attacker'], self.live['hits'][0]['attacker'])
 
     def test_a_replay_made_battle_of_the_earlier_revision_is_stale(self):
         from local_armor_inspector import exporter as ex
@@ -592,7 +671,9 @@ class HeatmapCaseTests(unittest.TestCase):
     with a shell, so the shot view had no heat map. Every one of them gets its shooter's shells, each from the descriptor
     the replay holds for that shooter."""
 
-    def test_every_hit_of_his_battle_gets_shells(self):
+    def test_every_hit_of_his_battle_gets_its_shooter_from_the_replay(self):
+        """BACKLOG 138 (03.12.2026): every hit's shooter block, shells and motion from the replay - the shot view's circle
+        (gunDispersion, aim), its shell and the swapped view's pose. Red before: 0 of 26 with a shooter block."""
         from local_armor_inspector.replay_run import unpack_store
         from local_armor_inspector.replay_scene import lives_of
         with open(HEATMAP_FIXTURE, 'rb') as stream:
@@ -603,10 +684,25 @@ class HeatmapCaseTests(unittest.TestCase):
             battle, report = assembled(records, scenes)
         hits = battle['hits']
         self.assertEqual(len(hits), 26)
-        shelled = [h for h in hits if h.get('availableShells') and h.get('shellsFrom') == 'stock']
-        self.assertEqual(len(shelled), 26, sorted(set(h.get('shellStatus') for h in hits)))
-        for hit, text in zip(hits, given):
-            self.assertIn(text, [c for _, c in lives_of(poses, hit['attackerId'])], hit['id'])
+        made = [h for h in hits if h.get('shooterFrom') == 'replay' and h.get('shellsFrom') == 'replay'
+                and h.get('availableShells') and isinstance(h.get('attacker'), dict)]
+        self.assertEqual(len(made), 26, sorted(set(h.get('shellStatus') for h in hits)))
+        for hit in hits:
+            side = hit['attacker']
+            self.assertIn(side['compactDescriptor'], [c for _, c in lives_of(poses, hit['attackerId'])], hit['id'])
+            self.assertGreater(side['gunDispersion'], 0)
+            self.assertEqual(side['partsFrom'], 'rest pose')
+        # his roster's tree and slot went into each shooter's descriptor, as ClientArena.getVehicleType passes them
+        rows = dict((r['id'], r) for r in battle['roster'])
+        built = dict(client.exts)
+        for hit in hits:
+            ext = built[hit['attacker']['compactDescriptor']]
+            row = rows[hit['attackerId']]
+            self.assertEqual(ext.get('vehPostProgression'), row.get('vehPostProgression'), hit['id'])
+        # the shooter's pose around his shot (the swapped view): from the replay's packets where he was in view
+        moving = [h for h in hits if (h['attacker'].get('motion') or {}).get('from') == 'replay']
+        self.assertEqual(len(moving), MOTION_HITS, len(moving))
+        self.assertEqual(report['shells']['made'], 26)
 
 
 def report():

@@ -62,53 +62,11 @@ def vector(v):
     return [float(v[0]), float(v[1]), float(v[2])]
 
 
-VEHICLE_CLASS_TAGS = ('lightTank', 'mediumTank', 'heavyTank', 'AT-SPG', 'SPG')
-
-
 def vehicle_identity(descr):
-    """Tier, class, role and nation of a VehicleDescriptor, each field independently.
-
-    A missing or renamed client attribute must never cost us the hit, so every
-    field is read on its own and simply left out when it is unavailable.
-    """
-    identity = {}
-    vtype = getattr(descr, 'type', None)
-    if vtype is None:
-        return identity
-    try:
-        identity['level'] = int(vtype.level)
-    except Exception:
-        pass
-    try:
-        for tag in vtype.tags:
-            if tag in VEHICLE_CLASS_TAGS:
-                identity['class'] = str(tag)
-                break
-    except Exception:
-        pass
-    try:
-        from constants import ROLE_TYPE_TO_LABEL
-        label = ROLE_TYPE_TO_LABEL.get(vtype.role)
-        if label and label != 'NotDefined':
-            identity['role'] = str(label)
-    except Exception:
-        pass
-    try:
-        identity['nation'] = str(vtype.name.split(':')[0])
-    except Exception:
-        pass
-    try:
-        # S3 review (22.09): the tags that put the vehicle in a group - its locks and its battle-mode tags -
-        # written while this client still has the type. An event vehicle's type leaves the client with its
-        # event, and the exporter's fitment backfill (full 'tags') lives only in the published copy, so this
-        # short list is what a record made today keeps of them. Written even when empty: that it was read
-        # is the point. vtype.tags is a small frozenset; one pass over it per recorded vehicle.
-        from local_armor_inspector.exporter import group_mode_tags
-        modes = group_mode_tags()
-        identity['groupTags'] = sorted(str(tag) for tag in vtype.tags if str(tag).startswith('lock') or str(tag) in modes)
-    except Exception:
-        pass
-    return identity
+    """Tier, class, role, nation and group tags of a VehicleDescriptor, each field independently: exporter.vehicle_identity,
+    the one function the replay's shooter blocks use too (BACKLOG 138, 03.12.2026). Kept under this name for the callers."""
+    from local_armor_inspector.exporter import vehicle_identity as identity
+    return identity(descr)
 
 
 def constant_name(table, value):
@@ -312,32 +270,12 @@ VEHICLE_MODE_DEFAULT, VEHICLE_MODE_SIEGE = 0, 1
 
 
 def mode_shell_block(descr):
-    """Both modes' shells of a vehicle that is built twice (R1 of outputs/mode-shell-modifiers-2026-09-22.md).
-
-    A vehicle tagged `siegeMode` is read from `<Name>.xml` AND `<Name>_siege_mode.xml`, and the two
-    descriptors are wrapped in a CompositeVehicleDescriptor (vehicles.pyc 2850) whose __getattr__ hands
-    every attribute to whichever of the two the current VEHICLE_MODE names. Six vehicles of this client
-    re-declare the gun's <shots> there, so their second mode really fires another shell: five German
-    `shellParamsSwitcher` tanks (normalisation, ricochet angle, alpha, HEAT jet loss) and the Gorilla's
-    `lowChargeShot` (alpha, penetration, speed and the shell's effects id).
-
-    Read-only. `defaultVehicleDescr` and `siegeVehicleDescr` are plain properties of the composite that
-    the client's own garage code reads; **onSiegeStateChanged is never called here** - the client calls it
-    itself on this very object for the attached vehicle (Avatar.pyc __getDetailedVehicleDescriptor), and
-    the recorder stays out of that race.
-
-    Returns None for every ordinary vehicle (one attribute read), else
-    {'default': [shell], 'siege': [shell], 'same': bool}. Both lists are read ONCE per battle per
-    descriptor object (Recorder.mode_blocks) because neither of the two descriptors changes while the
-    battle runs; a hit only picks the list of the mode it was not fired in.
-    """
-    if not getattr(descr, 'hasSiegeMode', False): return None
-    siege = getattr(descr, 'siegeVehicleDescr', None)
-    default = getattr(descr, 'defaultVehicleDescr', None)
-    if siege is None or default is None: return None
-    from local_armor_inspector.armor import shot_candidates
-    first, second = shot_candidates(default), shot_candidates(siege)
-    return {'default': first, 'siege': second, 'same': first == second}
+    """Both modes' shells of a vehicle that is built twice (R1 of outputs/mode-shell-modifiers-2026-09-22.md):
+    exporter.mode_shell_block, the one function the replay's shooter blocks use too (BACKLOG 138, 03.12.2026). Read ONCE
+    per battle per descriptor object (Recorder.mode_blocks); None for every ordinary vehicle, else
+    {'default': [shell], 'siege': [shell], 'same': bool}."""
+    from local_armor_inspector.exporter import mode_shell_block as both
+    return both(descr)
 
 
 def mode_aim_block(descr):
