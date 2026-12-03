@@ -3074,7 +3074,7 @@
   // ------------------------------------------------------------------ camera
   // round 5d: tyOff = the free camera's target height above the ground (R/F change it); tyGoal = the height the target
   // glides to after a pan (the ground under the new target + tyOff), so orbit and zoom pivot on the ground looked at
-  var cam = { tx: 0, ty: 30, tz: 0, yaw: 0.6, pitch: 0.75, dist: 700, tyOff: 1, tyGoal: null }, follow = null, keys = {};
+  var cam = { tx: 0, ty: 30, tz: 0, yaw: 0.6, pitch: 0.75, dist: 700, tyOff: 1, tyGoal: null }, follow = null, keys = {}, camHeld = false;
   // 1.20 (the user on 1.19): one rule in every mode - the eye never under the ground -, with one small clearance EYE_FLOOR m
   // (the least that keeps the camera's near plane, 0.25 m, out of it; was 0.9 m for the orbit, none in the shot view), so
   // the eye can follow a tracer passing low over a bump; the orbit's lowest pitch (rad, below the centre)
@@ -3108,6 +3108,7 @@
     // the shot view (21.11, NOTEBOOK S2): during its episode the camera rides with the shooter (shot-view.js camera(): the
     // eye, its turn and field of view); after it the orbit's centre is on the target (its focus, ridden with it)
     var sp = shotView ? shotView.camera(t) : null;
+    camHeld = !!(sp && (sp.position || sp.focus));   // 30.11 after 1.46: the shot view drives the camera - holdCamera leaves it
     if (sp && sp.position) {
       camera.position.copy(sp.position);
       // never under the ground (1.20): a first-person eye (the replay's camera, the gun, the shell's line) kept EYE_FLOOR
@@ -3242,23 +3243,32 @@
   // (was 20), 78 m/s at 50 m (was 50), 810 m/s at 2500 m (was 2500)
   var PAN = { floor: 12, ref: 150, pow: 0.6 };
   function panSpeed(d) { return PAN.ref * Math.pow(Math.max(d, PAN.floor) / PAN.ref, PAN.pow); }
-  // 29.11 after 1.45 (the user: the camera flew off the map and he could not find the way back): the focus point - the
-  // point the orbit turns round and looks at - stays on the drawn ground, the built box (mapData.box: the playable box
-  // plus mapbuild.js MARGIN, or to the chunks' end with Settings' extent 'chunks'; game x / z, [x0, z0, x1, z1]). Each
-  // axis is held on its own, so at an edge only the outward part of a pan is taken away and the part along it goes on: no
-  // wall, no bounce. The eye stays free (orbit and zoom may carry it beyond). The focus height over the ground (tyOff,
-  // R/F) is held in FOCUS_HEIGHT m - a guess: 0 = no lower than the ground, 500 m = still looking down on the map from up
-  // to 2500 m away. One owner, holdFocus: every pan through move(), and once a frame (keyMove) what came from elsewhere -
+  // 29.11 after 1.45 (the user: the camera flew off the map and he could not find the way back): the camera held to the
+  // drawn ground, the built box (mapData.box: the playable box plus mapbuild.js MARGIN, or to the chunks' end with
+  // Settings' extent 'chunks'; game x / z, [x0, z0, x1, z1]) - in 1.46 its focus point, since 30.11 after 1.46 its eye
+  // (below). Each axis is held on its own, so at an edge only the outward part of a move is taken away and the part
+  // along it goes on: no wall, no bounce. The focus height over the ground (tyOff, R/F) is held in FOCUS_HEIGHT m - a
+  // guess: 0 = no lower than the ground, 500 m = still looking down on the map from up to 2500 m away. One owner,
+  // holdCamera: every pan through move(), and once a frame (keyMove) what came from elsewhere - an orbit drag, the wheel,
   // a carried or stored view, a list's camera, the shot view's hand-over - is brought in by the camera's own easing.
-  // Following a vehicle is left alone (a vehicle is inside the playable box).
-  var FOCUS_HEIGHT = { min: 0, max: 500 };
+  // 30.11 after 1.46 (the user's case on 1.46: with the wheel rolled out - to 1250 m, to 2500 m - the eye of a 1 km map
+  // stood far outside it whatever he did, the focus held on the drawn ground; his word: limit the camera itself, let the
+  // focus go free): the EYE's horizontal place (placeCamera's orbit eye, eyeOf) stays inside the built box grown by
+  // EYE_MARGIN of its longer side (a GUESS: half - the map still seen from outside its edge; 560 m round a 1 km map). The
+  // focus has no horizontal limit of its own. When a pan, the keys, an orbit drag or the wheel would carry the eye out,
+  // focus and eye move together by the overshoot, each axis on its own: the camera slides along the limit, never stalls.
+  // The focus height limit stays (it does not stand in the way of his case).
+  var FOCUS_HEIGHT = { min: 0, max: 500 }, EYE_MARGIN = 0.5;
   function focusInside(b, x, z) { return [Math.max(b[0], Math.min(b[2], x)), Math.max(b[1], Math.min(b[3], z))]; }
-  function holdFocus() {
-    if (follow || !mapData) return false;
+  function eyeBox(b) { var m = EYE_MARGIN * Math.max(b[2] - b[0], b[3] - b[1]); return [b[0] - m, b[1] - m, b[2] + m, b[3] + m]; }
+  function eyeOf(c) { var h = c.dist * Math.cos(c.pitch); return [c.tx + h * Math.sin(c.yaw), c.tz - h * Math.cos(c.yaw)]; }   // game x / z
+  // following a vehicle and a shot view holding the camera (camHeld, set by placeCamera) drive the centre themselves: left alone
+  function holdCamera() {
+    if (follow || camHeld || !mapData) return false;
     var b = mapData.box || mapData.arena; if (!b) return false;
-    var p = focusInside(b, camGoal.tx, camGoal.tz), off = Math.max(FOCUS_HEIGHT.min, Math.min(FOCUS_HEIGHT.max, cam.tyOff));
-    if (p[0] === camGoal.tx && p[1] === camGoal.tz && off === cam.tyOff) return false;
-    camGoal.tx = p[0]; camGoal.tz = p[1]; cam.tyOff = off;
+    var e = eyeOf(camGoal), p = focusInside(eyeBox(b), e[0], e[1]), off = Math.max(FOCUS_HEIGHT.min, Math.min(FOCUS_HEIGHT.max, cam.tyOff));
+    if (p[0] === e[0] && p[1] === e[1] && off === cam.tyOff) return false;
+    camGoal.tx += p[0] - e[0]; camGoal.tz += p[1] - e[1]; cam.tyOff = off;
     if (heightAt) cam.tyGoal = heightAt(camGoal.tx, camGoal.tz) + cam.tyOff;  // the height glides there (glideTarget)
     return true;
   }
@@ -3266,7 +3276,7 @@
     if (shotView) shotView.panned();  // the shot view: a pan or a move key frees the orbit's centre from the target
     var sy = Math.sin(camGoal.yaw), cy = Math.cos(camGoal.yaw);
     camGoal.tx += right * cy - fwd * sy; camGoal.tz += right * sy + fwd * cy;
-    holdFocus();
+    holdCamera();
     if (heightAt) cam.tyGoal = heightAt(camGoal.tx, camGoal.tz) + cam.tyOff;
   }
   // end move (tests/test_camera_focus.cjs reads from FOCUS_HEIGHT up to here)
@@ -3296,7 +3306,7 @@
       }
     }
     if (any) setFollow(null);
-    holdFocus();  // what came from elsewhere (a stored view, a list's camera, a hand-over) brought onto the drawn ground
+    holdCamera();  // what came from elsewhere (an orbit drag, the wheel, a stored view, a list's camera, a hand-over) brought inside
     glideTarget(dt);
     easeCam(cam, camGoal, dt, smoothCam());
   }

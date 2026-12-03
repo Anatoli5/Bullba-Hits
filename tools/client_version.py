@@ -29,17 +29,19 @@ of the replay source: BattleReplay, the account events, Avatar.onBecomeNonPlayer
 contracts are the same but for memory addresses; scripts/common/constants lost one name, RANDOM_FLAGS, which the
 mod does not use. 2.4.2.0 #999 since 1.35 (24.11.2026): every hooked name is in the new bytecode
 (tools/inspect_hook_names.py, 0 missing); the four tools/inspect_*_contract.py ran with exit 0, but their 2.4.1.1 #992
-printouts had been overwritten, so they were not compared with it.
+printouts had been overwritten, so they were not compared with it. 2.4.2.1 #1012 since 1.47 (02.12.2026): every hooked
+name is in the new bytecode (tools/inspect_hook_names.py, 0 missing); every tools/inspect_*_contract.py printout is the
+same as on 2.4.2.0 #999 but for the code objects' memory addresses and the shifted source line numbers of constants.
 """
 import re
 from pathlib import Path
 
-VERSION = '2.4.2.0'             # the folder: <game>/mods/<VERSION>
-BUILD = '999'                   # the build of that version the hooked names were last checked on
+VERSION = '2.4.2.1'             # the folder: <game>/mods/<VERSION>
+BUILD = '1012'                  # the build of that version the hooked names were last checked on
 REALM = 'NA'
 VERSION_XML = 'v.%s #%s' % (VERSION, BUILD)                        # <version> of <game>/version.xml
 LABEL = 'World of Tanks PC %s %s #%s' % (REALM, VERSION, BUILD)    # as README, CHANGELOG and the catalogue say it
-PREVIOUS = ('2.4.1.1', '2.4.1.0', '2.4.0.2')   # folders of earlier clients a recorder of ours may still lie in
+PREVIOUS = ('2.4.2.0', '2.4.1.1', '2.4.1.0')   # folders of earlier clients a recorder of ours may still lie in
 GAME = Path('C:/Games/World_of_Tanks_NA')
 
 

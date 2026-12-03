@@ -1,6 +1,12 @@
 # Changelog
 
-All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
+All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
+
+## 1.47 (2026-12-02)
+
+- **Client 2.4.2.1:** the mod is built for World of Tanks PC NA 2.4.2.1 and installs into `mods\2.4.2.1`; your recorded battles are kept.
+- Replays: the camera can fly over the map again with the wheel rolled far out. The limit now holds the camera itself, not the point it looks at: the camera stays within half the map's size beyond the drawn ground, and the point it looks at and turns round is free. At the limit a pan, W A S D, turning or the wheel slide the camera along it instead of stopping. Following a vehicle and the shot view keep their own camera.
+- Replays: the map's haze is drawn again. In 1.46 it was not drawn whenever Settings > Surroundings > picture share stood at about 0.55 or more (its default is 1), and with the haze reach "everywhere" the far relief, when on, was faded out at the map's edge.
 
 ## 1.46 (2026-11-30)
 

@@ -186,13 +186,16 @@
   function fogFar(o) { return pack(FAR, { start: o.start, grad: o.grad, height: o.height, hazeK: o.hazeK, look: lookOf(o.look) }); }
   function unfogFar(f) { return unpack(FAR, f); }
   function num(x) { var t = String(+x); return t.indexOf('.') < 0 && t.indexOf('e') < 0 ? t + '.0' : t; }
-  // GLSL of an unpack: the robust digit (floor of (x + 0.5) / n: x is an exact integer, the division need not be); the
-  // out names prefixed p (a bare `mix` would hide the built-in)
+  // GLSL of an unpack; the out names prefixed p (a bare `mix` would hide the built-in). The digit (30.11 after 1.46):
+  // k = floor(q / n), corrected by its remainder r = q - n k (exact: integers below 2^24), so a division a GPU rounds
+  // either way still gives the right digit. Before: floor((q + 0.5) / n) - exact only below 2^23, where a float32 still
+  // holds the .5; 1.46's reach took fogNear above it (picture share >= 0.55), and there q + 0.5 of an odd q rounds up to
+  // q + 1: the haze bit read off and the reach inverted (tests/test_far_backdrop.cjs, float32 arithmetic)
   function unpackGLSL(name, L) {
-    var args = L.map(function (f) { return 'out float p' + f[0]; }).join(', '), body = [' float q = x, k;'];
+    var args = L.map(function (f) { return 'out float p' + f[0]; }).join(', '), body = [' float q = x, k, r;'];
     L.forEach(function (f, j) {
-      var n = f[1] ? steps(f[1]) : f[2], d = j === L.length - 1 ? 'q' : 'q - ' + num(n) + ' * k';
-      if (j < L.length - 1) body.push(' k = floor( ( q + 0.5 ) / ' + num(n) + ' );');
+      var n = f[1] ? steps(f[1]) : f[2], N = num(n), d = j === L.length - 1 ? 'q' : 'r';
+      if (j < L.length - 1) body.push(' k = floor( q / ' + N + ' ); r = q - ' + N + ' * k; if ( r < 0.0 ) { k -= 1.0; r += ' + N + '; } else if ( r >= ' + N + ' ) { k += 1.0; r -= ' + N + '; }');
       body.push(' p' + f[0] + ' = ' + (f[1] ? num(f[1].min) + ' + ( ' + d + ' ) * ' + num(f[1].step) : '( ' + d + ' )') + ';' + (j < L.length - 1 ? ' q = k;' : ''));
     });
     return 'void ' + name + '( float x, ' + args + ' ) {\n' + body.join('\n') + ' }';

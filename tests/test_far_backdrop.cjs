@@ -88,8 +88,34 @@ ok('the fog\'s two floats carry every setting exactly: haze, far, density, both 
   // the shader decodes them the same way (the same digits, the robust floor)
   const g = S.FOG_GLSL({ ar: [-500, -500, 500, 500], y0: 0, E: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1 } });
   assert.ok(/void surNear\( float x, out float phaze, out float preach, out float pfar, out float pdens, out float pfogB, out float pskyB, out float pmix \)/.test(g) &&
-    /void surFar\( float x, out float pstart, out float pgrad, out float pheight, out float phazeK, out float plook \)/.test(g) &&     /floor\( \( q \+ 0\.5 \) \/ 101\.0 \)/.test(g) && /floor\( \( q \+ 0\.5 \) \/ 16\.0 \)/.test(g), g.slice(0, 300));
+    /void surFar\( float x, out float pstart, out float pgrad, out float pheight, out float phazeK, out float plook \)/.test(g) &&
+    / k = floor\( q \/ 101\.0 \); r = q - 101\.0 \* k; if \( r < 0\.0 \) \{ k -= 1\.0; r \+= 101\.0; \} else if \( r >= 101\.0 \) \{ k \+= 1\.0; r -= 101\.0; \}/.test(g) &&
+    / k = floor\( q \/ 16\.0 \);/.test(g) && !/q \+ 0\.5/.test(g), g.slice(0, 300));
   assert.ok(/vec3 lookHor\( float g, float mx, float b \)/.test(S.LOOK_GLSL) && /vec3 lookCol\( vec3 d, float g, float mx, float b \)/.test(S.LOOK_GLSL));
+});
+// 30.11 after 1.46 (found reading the code for the user's "the fog vanished once" on 1.46): 1.46's reach took fogNear
+// above 2^23 (picture share >= 0.55), where a float32 no longer holds q + 0.5 - the old digit floor((q + 0.5) / n) read an
+// odd q (the haze on) as q + 1: the haze off, the reach inverted. The shader's digits in float32 arithmetic (Math.fround
+// after every operation, as the GPU's highp float): the old way wrong on his values, the new one right on them and on
+// a sample of the whole range of both floats
+ok('the shader\'s digits in float32: exact over the whole range of both floats (the old .5 rounding failed above 2^23)', () => {
+  const f = Math.fround;
+  const NEAR = [2, 2, 2, 101, 31, 31, 21], FAR = [41, 60, 100, 16, 3];
+  const oldWay = (x, ns) => { let q = f(x); return ns.map((n, j) => { if (j === ns.length - 1) return q; const k = Math.floor(f(f(q + 0.5) / n)), d = f(q - f(n * k)); q = k; return d; }); };
+  const newWay = (x, ns) => { let q = f(x); return ns.map((n, j) => { if (j === ns.length - 1) return q; let k = Math.floor(f(q / n)), r = f(q - f(n * k)); if (r < 0) { k -= 1; r = f(r + n); } else if (r >= n) { k += 1; r = f(r - n); } q = k; return r; }); };
+  const exact = (x, ns) => ns.map((n, j) => { if (j === ns.length - 1) return x; const d = x % n; x = (x - d) / n; return d; });
+  // his values on 1.46: haze on, map only, the far relief off, 0.91 / 0.55 / 0.65, picture share 1
+  const x = -S.fogNear({ haze: true, reach: false, far: false, dens: 0.91, fogB: 0.55, skyB: 0.65, mix: 1 }) - 1;
+  assert.ok(x > 8388608 && x < 16777216, 'above 2^23: ' + x);
+  assert.notDeepStrictEqual(oldWay(x, NEAR), exact(x, NEAR), 'the old way reads his haze wrong');
+  assert.deepStrictEqual(oldWay(x, NEAR).slice(0, 2), [-1, 1], 'the haze bit -1 (off), the reach 1 (everywhere)');
+  assert.deepStrictEqual(newWay(x, NEAR), exact(x, NEAR), 'the new way reads it right');
+  [[NEAR, S.ROOM.near], [FAR, S.ROOM.far]].forEach(([ns, room]) => {
+    assert.strictEqual(ns.reduce((a, b) => a * b, 1), room, 'the sizes are sky.js\'s');
+    let bad = 0;
+    for (let i = 0; i < 400000; i++) { const v = i < 2000 ? room - 1 - i : Math.floor(Math.random() * room); if (JSON.stringify(newWay(v, ns)) !== JSON.stringify(exact(v, ns))) bad++; }
+    assert.strictEqual(bad, 0, 'no value read wrong of ' + room);
+  });
 });
 ok('the fog by where the point is: nothing inside the box from any camera; from its start to full over the gradient; on the ground; far out a haze', () => {
   const cfg = { ar: [-500, -500, 500, 500], y0: 0 }, F = { dens: 0.9, start: 400, grad: 1500, height: 150, sky: 12 };
