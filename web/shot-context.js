@@ -165,6 +165,14 @@
     for(var i=0;i<list.length;i++)if(Math.abs(c.speed-list[i][0]*PROJECTILE_SPEED_FACTOR)<.5)return list[i][1]*PROJECTILE_SPEED_FACTOR;
     return 0;
   }
+  // The shooter's vehicle type: the record's attacker block, else the battle's roster at the hit's time (a hit made from
+  // the replay alone has no attacker block - R73, 02.12.2026; the roster owns an id's type, local-data.js rosterAt).
+  function shooterType(hit,battle){
+    var a=hit.attacker||{},D=root.ArmorInspectorData;
+    if(a.type)return a.type;
+    var row=battle&&D&&D.rosterAt?D.rosterAt(battle,hit.attackerId,hit.gameTime):null;
+    return row&&row.type||'';
+  }
   function copyShell(c,mode){var out={},k;for(k in c)if(Object.prototype.hasOwnProperty.call(c,k))out[k]=c[k];out.vehicleMode=mode;return out;}
   function tagged(list,mode){return (list||[]).map(function(c){return copyShell(c,mode);});}
   // The same shell in both modes: 76 of this client's 79 second descriptors change no shell at all, and
@@ -380,7 +388,7 @@
     // the three measured Gorilla low-charge hits of 22.09 were shown as a determined full-charge shell,
     // penetration 385 instead of ~325 and alpha 800 instead of 390 - the shell is NOT determined.
     // B6: unless the shooter's tier-XI tree speeds exactly that shell up to what the tracer flew (treeSpeed above).
-    var treeDv=selected&&ballistics(selected)===false?treeSpeed(attacker.type,selected):0,byTree=false;
+    var treeDv=selected&&ballistics(selected)===false?treeSpeed(shooterType(hit,battle),selected):0,byTree=false;
     if(treeDv>0&&flight!==null){var tr=ratioOf(selected)*(selected.speed+treeDv)/selected.speed;byTree=Math.abs(tr-flight)<=flight*BALLISTIC_TOLERANCE;}
     var contradicted=!!(selected&&ballistics(selected)===false&&!byTree);
     if(contradicted)selected=null;
