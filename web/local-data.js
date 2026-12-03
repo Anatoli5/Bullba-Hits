@@ -390,7 +390,9 @@
     ((base&&base.parts)||[]).forEach(function(p){if(object(p))snap[p.id]=p;});
     var who=base||borrowedTarget(hit,battle);
     Object.keys(who).forEach(function(k){if(k!=='parts'&&k!=='worldTransform')t[k]=who[k];});
-    ['type','compactDescriptor','turretYaw','gunPitch','worldTransform'].forEach(function(k){if(has(st,k))t[k]=st[k];});
+    // The target's name, tier, class, role, nation and group tags are the rebuilt scene's own since 03.12.2026 (BACKLOG 138, mod
+    // exporter.replay_targets: from the descriptor it was built on); an older file keeps the snapshot's or the roster's.
+    ['type','compactDescriptor','turretYaw','gunPitch','worldTransform','name','level','class','role','nation','groupTags'].forEach(function(k){if(has(st,k))t[k]=st[k];});
     // Format 3 (20.11, mod replay_scene.py): the pose is the server's at the hit (hull 0.2 s, turret and gun 0.1 s before the
     // hit packet), not the game's drawing - viewer.js shellPath then draws the tracer as it flew, nothing moved.
     if(Number(s.format)>=3)t.poseAt='server';else delete t.poseAt;

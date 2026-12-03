@@ -506,9 +506,13 @@
       part=parts.find(function(v){return v.id===q.part;});return !!part&&Array.isArray(part.transform)&&!part.poseFrom;});
     if(!Array.isArray(W)||!p)return null;
     var own=hit.direction==='outgoing',tracer=ctx&&ctx.tracer,at=null,from='';
-    if(own&&tracer&&tracer.motion){at=motionAt(tracer.motion,Number(tracer.gameTime));from='own tracer';}
-    else if(hit.attacker&&hit.attacker.motion){var fly=Number(hit.rangeAtImpact)>0&&Number(hit.shellVelocity)>0?hit.rangeAtImpact/hit.shellVelocity:0;
-      at=motionAt(hit.attacker.motion,Number(hit.gameTime)-fly);from='shooter motion';}
+    // The shooter's motion from the replay comes first (BACKLOG 138, 03.12.2026: mod replay_scene.motion_of on every hit, own
+    // shots too - the server's place and angles); the recorder's (the own tracer's, an incoming hit's) only where a battle
+    // published before has no other.
+    var shooter=hit.attacker&&hit.attacker.motion,fly=Number(hit.rangeAtImpact)>0&&Number(hit.shellVelocity)>0?hit.rangeAtImpact/hit.shellVelocity:0;
+    if(shooter&&shooter.from==='replay'){at=motionAt(shooter,Number(hit.gameTime)-fly);from='shooter motion (replay)';}
+    if(!at&&own&&tracer&&tracer.motion){at=motionAt(tracer.motion,Number(tracer.gameTime));from='own tracer';}
+    if(!at&&shooter){at=motionAt(shooter,Number(hit.gameTime)-fly);from='shooter motion';}
     if(!at)return null;
     var w=point(W,point(part.transform,p.position)),dx=w[0]-at.position[0],dz=w[2]-at.position[2],c=Math.cos(at.hullYaw),s=Math.sin(at.hullYaw);
     return {eye:[c*dx-s*dz,w[1]-at.position[1],s*dx+c*dz],pose:{yaw:at.turretYaw,pitch:at.gunPitch},from:from};
