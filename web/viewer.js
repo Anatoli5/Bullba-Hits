@@ -1060,7 +1060,8 @@
   // segment (start on a 1/255 grid of the part's box, end in 1 cm steps) and wanders by a degree or two, up to
   // ten. So a stretch between two points follows the chord, checked against both recorded directions; when the
   // chord disagrees with both by more than CHORD_TOLERANCE the suspect is the point (the client's nearest-point
-  // fallback), and the stretch is drawn along the recorded direction, dashed. A ricochet (effect 1 or 2) ends a
+  // fallback), and the stretch is drawn along the recorded direction, dashed - unless the point's segment starts short of
+  // it on the previous point's line: then it is the leg after an unlisted bounce (bounceLeg below). A ricochet (effect 1 or 2) ends a
   // chain: the next stretch leaves exactly from the ricochet point, dashed when it disagrees with the recorded
   // direction. The first tracer arrives from afar along the first stretch's direction. Single points: as before.
   var CHORD_TOLERANCE=5*Math.PI/180,ARROW_LENGTH=2.3,TRACER=0xa8dfff;
@@ -1073,13 +1074,22 @@
   // 'default', or 'rejected': a recorded pose the rule could not take): neither is where the part was, so a line through
   // a wheel into the hull is anchored on the hull point (review of 5f2bee5). With no such point, the first. Such a point
   // (p.rest) lends no chord to a posed one and takes none from it (Viewer.chain; review of d1b372b).
+  // The recorded start and end are the server's segment, each pushed 1 % of it outwards: its own start is
+  // start + (end - start) * 0.01 / 1.02. Placed like the point (the part's transform, z mirrored).
+  function segmentStart(p,transform){
+    if(!Array.isArray(p.start)||!Array.isArray(p.end)||p.start.length<3||p.end.length<3)return null;
+    var s=[0,1,2].map(function(k){return p.start[k]+(p.end[k]-p.start[k])*.01/1.02;});
+    if(!s.every(Number.isFinite))return null;
+    var q=new THREE.Vector3().fromArray(s).applyMatrix4(transform);q.z*=-1;return q;
+  }
   Viewer.points=function(hit,context){
     var T=THREE,transforms={},rest={};((hit&&hit.target||{}).parts||[]).forEach(function(part){if(part.transform){transforms[part.id]=new T.Matrix4().fromArray(part.transform);if(part.poseFrom)rest[part.id]=true;}});
     // pi: the point's index in hit.points (the log's point= counts resolved points only); hitType as recorded.
     // contact (mod replay_scene.py server_contacts, 20.11): where the point stands - 'segment' (the client's point is the
     // server's), 'server' (moved onto the server's contact), 'tracer' (estimated: the plate the tracer's line meets),
     // 'client' (the server's contact is off the client model); none on a record without the replay's scene.
-    var pts=[];((hit&&hit.points)||[]).forEach(function(p,pi){if(p.status!=='resolved'||!transforms[p.part]||!p.position||!p.direction)return;var pos=new T.Vector3().fromArray(p.position).applyMatrix4(transforms[p.part]);pos.z*=-1;var direction=new T.Vector3().fromArray(p.direction).transformDirection(transforms[p.part]).normalize();direction.z*=-1;pts.push({pos:pos,dir:direction,effect:p.effect,part:p.part,pi:pi,hitType:p.hitType,source:'segment',chordDev:null,line:direction.clone(),stretch:null,rest:!!rest[p.part],contact:p.contact||null,contactGap:Number.isFinite(p.contactGap)?p.contactGap:null});});
+    // segStart: the server segment's own start in the viewer's frame (Viewer.chain's bounce leg), null without start/end.
+    var pts=[];((hit&&hit.points)||[]).forEach(function(p,pi){if(p.status!=='resolved'||!transforms[p.part]||!p.position||!p.direction)return;var pos=new T.Vector3().fromArray(p.position).applyMatrix4(transforms[p.part]);pos.z*=-1;var direction=new T.Vector3().fromArray(p.direction).transformDirection(transforms[p.part]).normalize();direction.z*=-1;var segStart=segmentStart(p,transforms[p.part]);pts.push({pos:pos,dir:direction,segStart:segStart,effect:p.effect,part:p.part,pi:pi,hitType:p.hitType,source:'segment',chordDev:null,line:direction.clone(),stretch:null,rest:!!rest[p.part],contact:p.contact||null,contactGap:Number.isFinite(p.contactGap)?p.contactGap:null});});
     Viewer.chain(pts);
     var anchor=0;for(var i=0;i<pts.length;i++)if(!rest[pts[i].part]){anchor=i;break;}
     pts.anchor=anchor;
@@ -1130,10 +1140,24 @@
       stopLocal:Sl,time:t,length:origin.distanceTo(first.pos),tracer:tracer};
   };
   // The chain rule, as data: every point gets `line` (the direction drawn through it), `source` (chord / segment /
-  // chord-unchecked), `chordDev` (radians) and `stretch` ({from,to,dashed} or null for a first point).
+  // chord-unchecked / bounce-leg), `chordDev` (radians) and `stretch` ({from,to,dashed} or null for a first point; a
+  // bounce leg's also `via`, the bounce it turns at).
   // A point on a part not posed at the hit (p.rest: a wheel at rest, a prefab at its default) and a posed one are in two
   // different frames: the chord between them is no flight, so neither takes its line from it (review of d1b372b) - the
   // stretch is drawn along the posed point's own recorded direction, dashed.
+  // THE BOUNCE LEG (D-137, 09.12.2026, outputs/hit-second-point-direction-2026-12-07.md): a later point whose segment starts
+  // short of its usual half metre (under BOUNCE_REACH before the contact) and whose recorded direction disagrees with the
+  // chord is the leg AFTER a bounce the server did not list as a point: the flight runs straight from the previous contact
+  // to the segment's start S, then along the recorded leg to the point. Taken when the chord prev -> S agrees with prev's
+  // recorded direction (S on prev: the chord prev -> point must). The stretch is {from: prev, via: S (null when S is on the
+  // point), to: point}, solid; the point's line stays its recorded direction (the verdicts unchanged); source 'bounce-leg'.
+  var BOUNCE_REACH=.45;
+  function bounceLeg(p,prev){
+    var S=p.segStart;if(!S||!(S.distanceTo(p.pos)<BOUNCE_REACH))return false;
+    var toS=S.clone().sub(prev.pos);
+    if(toS.length()<.05)return p.pos.clone().sub(prev.pos).angleTo(prev.dir)<=CHORD_TOLERANCE;
+    return toS.angleTo(prev.dir)<=CHORD_TOLERANCE;
+  }
   Viewer.chain=function(pts){
     var ricochet=function(q){return q.effect===1||q.effect===2;},mixed=function(a,b){return !!a.rest!==!!b.rest;};
     for(var i=0;i<pts.length;i++){
@@ -1149,6 +1173,7 @@
       var c=chord.normalize(),dev=c.angleTo(p.dir),devPrev=ricochet(prev)?0:c.angleTo(prev.dir);p.chordDev=Math.max(dev,devPrev);
       var agrees=dev<=CHORD_TOLERANCE&&devPrev<=CHORD_TOLERANCE;
       if(agrees||ricochet(prev)){p.line=c;p.source=agrees?'chord':'chord-unchecked';p.stretch={from:prev.pos.clone(),to:p.pos.clone(),dashed:!agrees};}
+      else if(bounceLeg(p,prev)){p.source='bounce-leg';p.stretch={from:prev.pos.clone(),via:p.segStart.distanceTo(p.pos)<.05?null:p.segStart.clone(),to:p.pos.clone(),dashed:false};}
       else p.stretch={from:p.pos.clone().addScaledVector(p.dir,-span),to:p.pos.clone(),dashed:true};
     }
     return pts;
@@ -1170,7 +1195,9 @@
     // crosses, and the stretch into the anchor is the arrow itself.
     for(var i=0;i<pts.length;i++){var p=pts[i];
       if(i===a){if(!path)this.root.add(this.shotSegment(p.pos.clone().addScaledVector(p.line,-ARROW_LENGTH),p.pos,TRACER,false));}
-      else if(p.stretch&&i>a)this.root.add(this.shotSegment(p.stretch.from,p.stretch.to,TRACER,p.stretch.dashed));}
+      else if(p.stretch&&i>a){var s=p.stretch;
+        if(s.via){this.root.add(this.shotSegment(s.from,s.via,TRACER,s.dashed));this.root.add(this.shotSegment(s.via,s.to,TRACER,s.dashed));}
+        else this.root.add(this.shotSegment(s.from,s.to,TRACER,s.dashed));}}
     // A ricochet that ends the record - the shell left the vehicle: its bounce, for the picture (bounceLeg below).
     if(pts.bounce)this.root.add(this.bounceLeg(pts.bounce.start,pts.bounce.out,undefined,TRACER));
   };
