@@ -383,7 +383,9 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   BEFORE.push('sel-sky', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height');
   const NAMED = ['sw-surround', 'rng-foliage', 'rng-tint', 'sw-flash', 'speed-value', 'sv-aim-circle'];
   const sel = /var settingStore = BullbaSettings\.bind\([\s\S]*?querySelectorAll\('([^']*)'\)/.exec(pb)[1];
-  ok(sel === '#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), ' + NAMED.map((x) => '#' + x).join(', '),
+  // 03.12 (BACKLOG 157): the fog look list's options come only with the looks file, after restore - its choice is kept
+  // in the box's field fogLook instead (playback.js fogLookPick), so the list itself is left out
+  ok(sel === '#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]):not(#sel-fog-look), ' + NAMED.map((x) => '#' + x).join(', '),
     'the store\'s selector: every control inside #settings and the named ones, as before', sel);
   // #settings' own markup: from its opening tag to the matching close (div nesting counted)
   const at = html.indexOf('<div id="settings"');
@@ -405,7 +407,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     ['set-camera', 'Camera and shot view', ['mouse-smoothing', 'sv-shell-clock', 'impact-color', 'rng-sv-gear-bright', 'rng-sv-gear-alpha', 'rng-sv-gear-fill']],
     ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
     ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'rng-water', 'sel-crowns', 'sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside', 'sel-extent']],
-    ['set-surroundings', 'Surroundings', ['sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
+    ['set-surroundings', 'Surroundings', ['sel-fog-look', 'sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
     ['set-panels', 'Panels', ['rng-panel-a', 'rng-flag-a', 'rng-flag-s', 'ui-style', 'sw-cost']],
     ['set-replays', 'Replays', ['replay-limit-on', 'replay-limit']]];
   const blocks = [...inside.matchAll(/<section class="set-block" id="([^"]+)"><h3 class="set-title">([^<]*)[\s\S]*?<\/section>/g)];

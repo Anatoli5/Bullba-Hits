@@ -121,11 +121,19 @@
     uGHor: { value: new T.Vector3() }, uGLow: { value: new T.Vector3() },
     // 29.11 after 1.42 (EXPERIMENTAL, Settings > Surroundings): the sky's brightness (sky.js BRIGHT)
     uSkyB: { value: BullbaSky.BRIGHT.def },
-    // 29.11 after 1.44 (EXPERIMENTAL): the fog on the sphere by the view's elevation (sky.js skyFog) - its density and
-    // its rate (skyK); the game picture's share against the drawn sky
-    uFogD: { value: 0 }, uFogK: { value: 1 }, uSkyMix: { value: BullbaSky.MIX.def },
-    // 30.11 after 1.45: the drawn sky's grey band by the "on the sky" slider (sky.js bandEdges)
-    uBand: { value: new T.Vector2(0.03, 0.45) } };
+    // 29.11 after 1.43 (EXPERIMENTAL): the game picture's share against the drawn sky
+    uSkyMix: { value: BullbaSky.MIX.def } };
+  // 03.12 (BACKLOG 157): the fog's settings - the look drawn (sky.js setLook) and the map's haze (setMap) - in shared
+  // uniform objects, given to every material through three.js's ShaderLib: a built-in material's uniforms are cloned
+  // from its ShaderLib entry when its program is made, and a Float32Array value is passed on by reference, so every
+  // material (the ground, the far relief, the objects, trees, water, markers, lines, sprites, the sky sphere) reads the
+  // same numbers. Done here, before any program is made. Before: packed into three.js's two fog floats (full)
+  var FOG_U = BullbaSky.uniforms();
+  Object.keys(T.ShaderLib).forEach(function (k) { Object.assign(T.ShaderLib[k].uniforms, FOG_U); });
+  Object.assign(T.UniformsLib.fog, FOG_U);
+  // the page needs WebGL 2 (the fog chunk's transpose() since round 5d, the shot view's GLSL 3; measured 03.12 outside the
+  // game: under WebGL 1 every fogged program fails on transpose); the game's browser gives WebGL 2 or no WebGL at all
+  // (C:/Projects/WoT-Base/KNOWLEDGE-client.md, CEF 109)
   // the sliders of Settings > Surroundings; a value out of range or unreadable reads as the default
   function skySlider(id, R) { var x = +$(id).value; return isFinite(x) ? Math.max(R.min, Math.min(R.max, x)) : R.def; }
   // the panorama as a texture: its DXT1 blocks uploaded as they are where S3TC exists (2 MiB for 4096x1024), else
@@ -142,7 +150,7 @@
   function setupHaze() {
     var E = HAZE_ENV[MAP] || mapData.haze || HAZE_ENV.prohorovka, ar = mapData.arena, bx = mapData.box || ar, margin = Math.max(5, Math.min(bx[2] - ar[2], ar[0] - bx[0], bx[3] - ar[3], ar[1] - bx[1]));
     var fade = BullbaSky.fade(margin);   // 29.11: over the last 45 m of the built margin (60 m: 15..60 as before; the chunks' end 200 m: 155..200)
-    // 29.11 (BACKLOG 148): while the far relief is shown (surNear's far flag) the rim fade takes its range instead - the map's
+    // 29.11 (BACKLOG 148): while the far relief is shown (sky.js setMap's far flag) the rim fade takes its range instead - the map's
     // ground runs on into the relief, whose outer edge it hides (far-relief.js fade)
     var farFade = BullbaFarRelief.usable(mapData.far) ? BullbaFarRelief.fade(margin, mapData.far, ar) : fade;
     var game = BullbaSky.usable(mapData.sky) ? mapData.sky : null, GC = BullbaSky.colours('game', game);
@@ -160,37 +168,32 @@
     SKY_FN = ['vec3 skyCol5d( vec3 d, float g ) { float e = d.y;',
       ' if ( g < 0.5 ) return ' + v3(SKY_COL.black) + ';',
       ' if ( g > 1.5 ) return e >= 0.0 ? mix( ' + v3(GC.band) + ', ' + v3(GC.zen) + ', pow( smoothstep( 0.03, 0.45, e ), 0.8 ) ) : mix( ' + v3(GC.band) + ', ' + v3(GC.below) + ', smoothstep( 0.0, 0.10, - e ) );',
-      // above: the grey band (to ~2 deg) lightening into the sky by ~27 deg; below: the band darkening into the grey by ~6 deg down
-      // 30.11 after 1.45: the band's edges uBand by the "on the sky" slider (sky.js bandEdges; 0.03 / 0.45 at its starting
-      // 12) - the sky sphere's uniform; the fog chunk's own colour behind a point takes the starting band (a const below:
-      // no room in its two floats)
-      ' return e >= 0.0 ? mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.zen) + ', pow( smoothstep( uBand.x, uBand.y, e ), 0.8 ) ) : mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.below) + ', smoothstep( 0.0, 0.10, - e ) ); }'].join('\n');
-    // 29.11 after 1.44 (the user: from a camera beyond the border the whole map was in fog, the relief round the camera
-    // not - the cause: sky.js, "the fog"): every material's fog chunk, in the page's own mode (fogNear < 0, its settings
-    // in fogNear / fogFar: BullbaSky.fogNear / fogFar, decoded by surNear / surFar), in this order: the map's own haze
-    // (the Map switch; along the view ray as round 5d, since 29.11 after 1.44 only its part inside the playable box's
-    // column: sky.js hazeOD) into what lies behind - the look's colour by direction at the
-    // sky's brightness; the fog by where the point is (sky.js fogAt: nothing inside the playable box) into its near
-    // colour (the look's horizon colour at the fog's brightness) passing far out into the far one (the same at the sky's
-    // brightness: the sky's horizon as shown); the rim fade - only the end of what is built: the margin's last 45 m, or
-    // the far relief's outer edge while it is shown - into what lies behind
+      // above: the grey band (to ~2 deg) lightening into the sky by ~27 deg; below: the band darkening into the grey by ~6 deg down.
+      // 03.12: the fog takes only its horizon colour (lookHor); the drawn sky itself is sky.js's clean sfDrawn
+      ' return e >= 0.0 ? mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.zen) + ', pow( smoothstep( 0.03, 0.45, e ), 0.8 ) ) : mix( ' + v3(SKY_COL.band) + ', ' + v3(SKY_COL.below) + ', smoothstep( 0.0, 0.10, - e ) ); }'].join('\n');
+    // every material's fog chunk, in the page's own mode (fogNear < 0; since 03.12 its settings in the shared uniforms
+    // FOG_U, sky.js setLook / setMap), in this order: the map's own haze (the Map switch; along the view ray as round 5d,
+    // since 29.11 after 1.44 only its part inside the playable box's column: sky.js hazeOD) into what lies behind (sky.js
+    // sfBehind: the look's colour by direction at the sky's brightness under the sky's haze); the fog by where the point
+    // is (sky.js sfAt, the preview page's curves: nothing inside the playable border) in its layers' colour; the rim fade
+    // - only the end of what is built: the margin's last 45 m, or the far relief's outer edge while it is shown - into
+    // what lies behind
     var tg = mapData.terrain, th = tg && tg.heights ? u16(tg.heights) : null, hs = 0;
     if (th) for (var q = 0; q < th.length; q++) hs += th[q];
     FOG_CFG = { ar: ar, y0: th && th.length ? tg.hmin + hs / th.length / 100 : 0, E: E };   // y0: the map's mean ground height
-    C.fog_pars_fragment += ['', '#ifdef USE_FOG', 'varying vec3 vHazeW;', 'const vec2 uBand = vec2( ' + BullbaSky.bandEdges(BullbaSky.FOG_SKY.def).map(num).join(', ') + ' );', SKY_FN, BullbaSky.LOOK_GLSL, BullbaSky.FOG_GLSL(FOG_CFG),
-      'vec3 surApply( vec3 col, float n, float f ) {',
-      ' float hz, rc, fr, de, fb, sb, mx, st, gr, fh, hk, g; surNear( n - 1.0, hz, rc, fr, de, fb, sb, mx ); surFar( f, st, gr, fh, hk, g );',
+    C.fog_pars_fragment += ['', '#ifdef USE_FOG', 'varying vec3 vHazeW;', SKY_FN, BullbaSky.LOOK_GLSL, BullbaSky.FOG_GLSL(FOG_CFG),
+      'vec3 surApply( vec3 col ) {',
       ' vec3 c = vec3( cameraPosition.x, cameraPosition.y, - cameraPosition.z ), w = vec3( vHazeW.x, vHazeW.y, - vHazeW.z ), p = c + w;',  // game axes (the root mirrors z)
-      ' vec3 behind = lookCol( normalize( w ), g, mx, sb );',
-      ' if ( hz > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w, rc, hk ) ) );',   // 30.11 after 1.45: its reach and strength
-      ' if ( de > 0.0 ) { vec2 a = fogAt( p, de, st, gr, fh ); col = mix( col, mix( lookHor( g, mx, fb ), lookHor( g, mx, sb ), a.y ), a.x ); }',
+      ' vec3 behind = sfBehind( normalize( w ) );',
+      ' if ( uSfMap.x > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w, uSfMap.y, uSfMap.z ) ) );',   // 30.11 after 1.45: its reach and strength
+      ' vec4 a = sfAt( c, w ); col = mix( col, a.yzw, a.x );',
       ' float dOut = fogOut( p.xz );',
-      ' return mix( col, behind, fr > 0.5 ? smoothstep( ' + num(farFade[0]) + ', ' + num(farFade[1]) + ', dOut ) : smoothstep( ' + num(fade[0]) + ', ' + num(fade[1]) + ', dOut ) ); }',
+      ' return mix( col, behind, uSfMap.w > 0.5 ? smoothstep( ' + num(farFade[0]) + ', ' + num(farFade[1]) + ', dOut ) : smoothstep( ' + num(fade[0]) + ', ' + num(fade[1]) + ', dOut ) ); }',
       '#endif', ''].join('\n');
     C.fog_fragment = C.fog_fragment.replace('float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );',
       'float fogFactor = fogNear >= 0.0 ? smoothstep( fogNear, fogFar, vFogDepth ) : 0.0;');
     C.fog_fragment = C.fog_fragment.replace('gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );',
-      'gl_FragColor.rgb = fogNear >= 0.0 ? mix( gl_FragColor.rgb, fogColor, fogFactor ) : surApply( gl_FragColor.rgb, - fogNear, fogFar );');
+      'gl_FragColor.rgb = fogNear >= 0.0 ? mix( gl_FragColor.rgb, fogColor, fogFactor ) : surApply( gl_FragColor.rgb );');
     if (C.fog_fragment.indexOf('surApply') < 0 || C.fog_vertex.indexOf('vHazeW') < 0) console.warn('haze: three.js fog chunks not patched');
     // the sky: a sphere round the camera, drawn first, written in display (sRGB) values like three.js's fog colour, so
     // the band at the horizon is exactly the colour the outer rim fades into
@@ -206,7 +209,7 @@
     sm.onBeforeCompile = function (sh) {
       Object.assign(sh.uniforms, skyU);
       sh.vertexShader = 'varying vec3 vSkyD;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vSkyD = position;');
-      sh.fragmentShader = 'varying vec3 vSkyD;\nuniform vec3 uHor, uZen, uLow, uSunD, uGHor, uGLow;\nuniform sampler2D uSkyTex;\nuniform float uSkyGame, uSkyB, uFogD, uFogK, uSkyMix;\nuniform vec2 uBand;\n' + SKY_FN + '\n' + BullbaSky.GLSL + '\n' +
+      sh.fragmentShader = 'varying vec3 vSkyD;\nuniform vec3 uHor, uZen, uLow, uSunD, uGHor, uGLow;\nuniform sampler2D uSkyTex;\nuniform float uSkyGame, uSkyB, uSkyMix;\n' + SKY_FN + '\n' + BullbaSky.GLSL + '\n' +
         BullbaSky.LOOK_GLSL + '\n' + BullbaSky.FOG_GLSL(FOG_CFG) + '\n' + sh.fragmentShader.replace('#include <colorspace_fragment>', [
         '#include <colorspace_fragment>',
         ' vec3 sd = normalize( vSkyD ); float e = sd.y; vec3 sc;',  // drawn only while the sky is on
@@ -220,16 +223,15 @@
         // fog's elevation rule below covers the same, at the fog's density)
         // 29.11 after 1.43 (EXPERIMENTAL, the user: the drawn sky looks better, it works with the fog): the picture's
         // share - 1 the picture alone, 0 the drawn sky alone, between them the picture's mountains and clouds through it
-        '  sc = mix( skyCol5d( sd, 1.0 ), sc, uSkyMix );',
+        '  sc = mix( sfDrawn( sd ), sc, uSkyMix );',
         ' } else {',
-        '  sc = skyCol5d( sd, 1.0 );',
+        '  sc = sfDrawn( sd );',   // 03.12: the drawn sky clean (sky.js sfDrawn), the haze laid over it
         '  sc += vec3( 1.0, 0.95, 0.85 ) * 0.06 * pow( max( dot( sd, uSunD ), 0.0 ), 8.0 ) * step( 0.0, e );',
         ' }',
-        // the sky's brightness; then 29.11 after 1.44 the fog by the view's elevation (sky.js skyFog: its density below the
-        // horizon, dying off above it) into the far fog's colour - the sky's horizon colour as shown, at the sky's
-        // brightness, the same the fog chunk's far fog takes - so the fog meets the sky at the horizon without a seam
+        // the sky's brightness; then the look's haze band by the view's elevation (sky.js sfSky: its strength at and under
+        // the horizon, dying off above it, in the horizon colour at the haze brightness toward its tint)
         ' sc *= uSkyB;',
-        ' gl_FragColor = vec4( mix( sc, lookHor( uSkyGame > 0.5 ? 2.0 : 1.0, uSkyMix, uSkyB ), skyFog( e, uFogD, uFogK ) ), 1.0 );'].join('\n'));
+        ' gl_FragColor = vec4( sfSky( sc, vec3( sd.x, sd.y, - sd.z ) ), 1.0 );'].join('\n'));
     };
     sm.customProgramCacheKey = function () { return 'sky148'; };
     skyMesh = new T.Mesh(new T.SphereGeometry(3000, 32, 16), sm);
@@ -237,34 +239,73 @@
     skyMesh.onBeforeRender = function (r, s, c) { skyMesh.position.copy(c.position); skyMesh.updateMatrixWorld(); };
     farScene.add(skyMesh);   // 29.11: in the far pass (its radius kept inside that pass's planes: drawView)
   }
-  // fog uniforms (three.js's own): fogNear < 0 selects the page's own fog chunk (surApply; -fogNear and fogFar pack the
-  // settings, sky.js fogNear / fogFar); fogNear >= 0 = round 5's linear fog to black
+  // fog uniforms (three.js's own): fogNear < 0 selects the page's own fog chunk (surApply, its settings in FOG_U);
+  // fogNear >= 0 = round 5's linear fog to black
   // 29.11 after 1.44: the top line's surroundings switch (#sw-surround) - off: the plain look as before 1.42, whatever
   // Settings > Surroundings holds (no sky, no fog, no far relief; the map's own haze and the rim fade into black, or the
-  // linear fog with the haze off; no far pass: fitDepth sees no sky and no far layer); on: the block as set there
+  // linear fog with the haze off; no far pass: fitDepth sees no sky and no far layer); on: the block as set there.
+  // 03.12 (BACKLOG 157): the Surroundings sliders are one look (sky.js sliderLook: the preview page's mode C, drawn as its
+  // "1.46" button), drawn by drawLook - the one entry for any look of the preview page (stage 2: looks from a file)
   function applySky() {
-    var sur = $('sw-surround').checked, natural = BullbaSky.mode(skyChoice, skyTexture ? mapData.sky : null);
-    skyMode = sur ? natural : 'off'; skyOn = skyMode !== 'off';
-    farOn = sur && $('sw-far').checked && farLayers.length > 0;
+    skyReadouts();
+    drawLook(fogLooks.drawn() || BullbaSky.sliderLook({ sky: skyChoice, skyB: skySlider('rng-sky-bright', BullbaSky.BRIGHT), raise: skySlider('rng-sky-hor', BullbaSky.RAISE),
+      mix: skySlider('rng-sky-mix', BullbaSky.MIX), far: $('sw-far').checked, dens: skySlider('rng-fog', BullbaSky.FOG), start: skySlider('rng-fog-start', BullbaSky.FOG_START),
+      grad: skySlider('rng-fog-grad', BullbaSky.FOG_GRAD), height: skySlider('rng-fog-height', BullbaSky.FOG_HEIGHT), fogSky: skySlider('rng-fog-sky', BullbaSky.FOG_SKY),
+      fogB: skySlider('rng-fog-bright', BullbaSky.FOGB) }));
+  }
+  // 03.12 (BACKLOG 157 stage 2): the looks the user marks "To game" on the fog preview page, which rewrites them into ONE
+  // file about 150 ms after a change - mods/configs/local.armor_inspector/looks/fog.js, i.e. ../looks/fog.js from this
+  // page (the user makes the folder himself through the page; the product creates nothing). Read by a script tag with a
+  // cache-buster about once a second while the page is visible, the map is up and the surroundings switch is on; the
+  // tag is removed after each load. No file (every other player): the load fails silently each second (a console
+  // line only), the list stays hidden and nothing changes. The logic (a new stamp, the conversion, the slot chosen) is
+  // sky.js looks(); the list Settings > Surroundings > fog look (#sel-fog-look, hidden while the file holds no look):
+  // sliders first (the default), then a slot per look. The slot chosen is kept in the settings box beside the values
+  // (field fogLook: the list's options come only with the file, after restore); while a file look is drawn, the
+  // controls it replaces - the fog sliders and the sky group - are greyed out; a slot gone from the file draws the
+  // sliders again (the list shows sliders), and comes back by itself when the slot is marked again
+  var fogLooks = BullbaSky.looks(), fogLookTag = null;
+  var FOG_LOOK_SET = ['sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix'];
+  window.BullbaFogLooks = { receive: function (d) { fogLookAnswer(fogLooks.receive(d)); } };
+  function fogLookAnswer(r) {
+    if (r.list || r.redraw) fogLookList();
+    if (r.redraw && skyMesh) applySky();
+  }
+  function fogLookList() {
+    var el = $('sel-fog-look'), ns = fogLooks.slots(), on = !!fogLooks.drawn();
+    while (el.options.length > 1) el.remove(1);
+    ns.forEach(function (n) { var o = document.createElement('option'); o.value = String(n); o.textContent = 'slot ' + n; el.appendChild(o); });
+    el.value = on ? String(fogLooks.wanted()) : '';
+    $('row-fog-look').hidden = !ns.length;
+    FOG_LOOK_SET.forEach(function (id) { $(id).disabled = on; });
+  }
+  function fogLookPick(slot) { fogLookAnswer(fogLooks.pick(slot)); fogLookList(); }
+  function fogLookPoll() {
+    if (fogLookTag || document.hidden || !skyMesh || !$('sw-surround').checked) return;
+    var t = fogLookTag = document.createElement('script');
+    t.src = '../looks/fog.js?t=' + Date.now();
+    t.onload = t.onerror = function () { t.remove(); fogLookTag = null; };
+    document.head.appendChild(t);
+  }
+  setInterval(fogLookPoll, 1000);
+  // a look (the preview page's own object, sky.js "a LOOK") onto the scene: the fog and the sky's haze into the shared
+  // uniforms (sky.js setLook), the sky choice, brightness, horizon height and picture share onto the sky sphere, its far
+  // relief switch; the map's own haze (Settings > Map) is not part of a look
+  function drawLook(look) {
+    var sur = $('sw-surround').checked, o = BullbaSky.setLook(FOG_U, look, { on: sur, sky: skyTexture ? mapData.sky : null });
+    skyMode = o.mode; skyOn = skyMode !== 'off';
+    farOn = sur && o.far && farLayers.length > 0;
     if (skyMesh) skyMesh.visible = skyOn;
     skyU.uSkyGame.value = skyMode === 'game' ? 1 : 0;
-    $('sel-sky').classList.toggle('sky-fallback', skyChoice === 'game' && natural !== 'game');
-    var raise = skySlider('rng-sky-hor', BullbaSky.RAISE), bright = skySlider('rng-sky-bright', BullbaSky.BRIGHT), mix = skySlider('rng-sky-mix', BullbaSky.MIX);
-    var F = { dens: skySlider('rng-fog', BullbaSky.FOG), start: skySlider('rng-fog-start', BullbaSky.FOG_START), grad: skySlider('rng-fog-grad', BullbaSky.FOG_GRAD),
-      height: skySlider('rng-fog-height', BullbaSky.FOG_HEIGHT), sky: skySlider('rng-fog-sky', BullbaSky.FOG_SKY) }, fogB = skySlider('rng-fog-bright', BullbaSky.FOGB);
+    $('sel-sky').classList.toggle('sky-fallback', o.choice === 'game' && o.natural !== 'game');
     // 30.11 after 1.45: the map's haze reach (map only / everywhere) and strength (Settings > Map, under haze)
-    var reach = $('sel-haze-reach').value === 'all', hazeK = skySlider('rng-haze-k', BullbaSky.HAZE_K);
-    skyReadouts();
-    var dens = sur ? F.dens : 0;
-    // 30.11 after 1.45: the sky's haze height by its own slider (sky.js skyK), never by the ground sliders
-    skyU.uSkyB.value = bright; skyU.uSkyMix.value = mix; skyU.uFogD.value = dens; skyU.uFogK.value = BullbaSky.skyK(F.sky); skyU.uBand.value.fromArray(BullbaSky.bandEdges(F.sky));
-    if (skyTexture) skyU.uSkyV.value.x = BullbaSky.eyeV(raise, mapData.sky);
+    BullbaSky.setMap(FOG_U, { haze: hazeOn, reach: $('sel-haze-reach').value === 'all', k: skySlider('rng-haze-k', BullbaSky.HAZE_K), far: farOn });
+    skyU.uSkyB.value = o.skyB; skyU.uSkyMix.value = o.mix;
+    if (skyTexture) skyU.uSkyV.value.x = BullbaSky.eyeV(o.raise, mapData.sky);
     scene.background = skyOn ? null : new T.Color().setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);  // round 12: no sky = black, the pale fill is gone
     scene.fog.color.setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);   // the linear fog's; the own mode takes its colours from the look
-    if (skyOn || hazeOn || dens > 0) {
-      scene.fog.near = BullbaSky.fogNear({ haze: hazeOn, reach: reach, far: farOn, dens: dens, fogB: fogB, skyB: bright, mix: mix });
-      scene.fog.far = BullbaSky.fogFar({ start: F.start, grad: F.grad, height: F.height, hazeK: hazeK, look: skyMode });
-    } else { scene.fog.near = 700; scene.fog.far = 2600; }
+    if (skyOn || hazeOn || (o.fog && (o.fog.ceil > 0 || o.fog.band > 0))) { scene.fog.near = -1; scene.fog.far = 1; }
+    else { scene.fog.near = 700; scene.fog.far = 2600; }
   }
   // the read-outs beside the sliders of Settings > Surroundings and the haze strength (also before the map is built:
   // the HTML holds no value of theirs, SKY_SLIDERS)
@@ -302,7 +343,7 @@
   }
   function setFar(on) {
     $('sw-far').checked = !!on;
-    applySky();   // farOn there; the fog's float carries it (the rim fade's range)
+    applySky();   // farOn there; sky.js setMap carries it (the rim fade's range)
   }
   // ---- depth by distance (29.11): each frame the two passes' planes (far-relief.js split) from the camera, the map's
   // content box, the camera's clearance above the map and the far layers; a far layer moves between the passes here
@@ -3482,6 +3523,7 @@
   $('rng-halo').oninput = $('rng-halo-all').oninput = $('rng-halo-reach').oninput = $('rng-halo-shade').oninput = $('rng-halo-grad').oninput = function () { setHalo($('sw-halo').checked); };
   $('sw-haze').onchange = function () { setHaze(this.checked); };
   $('sel-sky').onchange = function () { setSky(this.value); };
+  $('sel-fog-look').onchange = function () { fogLookPick(this.value); settingStore.save(); };   // kept as the box's field fogLook (extra)
   // 29.11 after 1.44 (EXPERIMENTAL): the top line's surroundings switch; Settings > Surroundings - the sky's horizon
   // height, brightness and picture share, the fog's density, start, gradient, height and brightness (applySky reads them)
   $('sw-surround').onchange = function () { if (skyMesh) applySky(); };
@@ -5453,10 +5495,10 @@
   // end settingsRead
   var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 10,
     read: settingsRead,
-    extra: function () { return surroundSets ? { sets: surroundSets } : {}; },
+    extra: function () { var o = surroundSets ? { sets: surroundSets } : {}; o.fogLook = fogLooks.wanted(); return o; },
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
     // (29.11 after 1.44: the sky choice is inside #settings now; the top line's surroundings switch named instead)
-    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]), #sw-surround, #rng-foliage, #rng-tint, #sw-flash, #speed-value, #sv-aim-circle')),
+    controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]):not(#sel-fog-look), #sw-surround, #rng-foliage, #rng-tint, #sw-flash, #speed-value, #sv-aim-circle')),
     own: settingOwn });
   // Z12: the panel opacity holds from the first paint, the battle list page with no battle too (restore comes after the map)
   (function () { var pa = $('rng-panel-a'); pa.value = settingStore.peek(pa); pa.oninput(); })();
@@ -5565,11 +5607,12 @@
       buildImpostors(mapData.trees.kinds);
       surroundSets = surroundOpen(settingStore);  // 30.11 after 1.45: the Map settings' two sets, before restore applies the stored ones
       settingStore.restore();  // runs every control's handler, the crowns' setCrowns among them
+      fogLookPick(settingStore.field('fogLook'));  // 03.12: the fog look chosen (drawn once the looks file has it)
       // 21.11, once: a remembered foliage of exactly 0.8 is the shot view's forced value saved by the defect above, not a choice
       // (a drawn share since 28.11 after 1.39: that 0.8 see-through reads 0.2 here, the solid 0 it stood for 1)
       try { if (!localStorage.getItem('bullba-foliage-fix') && Math.abs(+$('rng-foliage').value - 0.2) < 1e-6) { setFoliage(1); settingStore.remember($('rng-foliage'), 1); }
         localStorage.setItem('bullba-foliage-fix', '1'); } catch (e) {}
-      $('reset-settings').onclick = function () { settingStore.reset(); BullbaSettings.impact.reset(); surroundSets = { off: surroundStart('off'), on: surroundStart('on') }; };
+      $('reset-settings').onclick = function () { fogLookPick(null); settingStore.reset(); BullbaSettings.impact.reset(); surroundSets = { off: surroundStart('off'), on: surroundStart('on') }; };
       restoreView();  // R5: the state the full-screen switch carried (time, camera, speed, play, follow, panel)
       warmPrograms();  // 23.11: the shaders of what appears later compiled now, not at its first sight
       openShotParam();  // 21.11 (BACKLOG 118): a shot carried by Hits' link or by that state

@@ -2,6 +2,12 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.48 (2026-12-09)
+
+- Hits: a battle rebuilt from its replay alone now shows each hit's shooter, shells and heat map the way a live-recorded battle does.
+- Replays: the fog beyond the map no longer shows creases at the map's corners - it now rounds each corner and lies there as evenly as along the sides.
+- Replays: the drawn sky no longer has a grey band of its own above the horizon: the grey there is now only the fog's haze on the sky (Settings > Surroundings > on the sky). This shows with the sky set to drawn, or with the game sky at a picture share below 1.
+
 ## 1.47 (2026-12-02)
 
 - **Client 2.4.2.1:** the mod is built for World of Tanks PC NA 2.4.2.1 and installs into `mods\2.4.2.1`; your recorded battles are kept.

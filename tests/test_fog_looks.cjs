@@ -1,0 +1,74 @@
+// BACKLOG 157 stage 2 (03.12.2026, the user: the looks he marks "To game" on the fog preview page appear in the replay
+// player by themselves and follow his edits). The preview page rewrites mods/configs/local.armor_inspector/looks/fog.js;
+// the player reads it about once a second (playback.js fogLookPoll) and sky.js looks() decides. Checked here: receive ->
+// the list; the conversion of a file look into the look drawLook takes; the same stamp -> no redraw; an unknown version
+// ignored; the chosen slot gone -> the sliders; the page's wiring (the tag, its removal, the hidden row, the store).
+'use strict';
+const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
+const ROOT = path.join(__dirname, '..');
+let passed = 0;
+function ok(what, fn) { fn(); passed++; console.log('ok - ' + what); }
+const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
+vm.runInThisContext(read('web/playback/sky.js'), { filename: 'sky.js' });
+const S = globalThis.BullbaSky;
+
+// a file as the page's gameText writes it (outputs/preview/fog/page.js gameLook): F's values, or null for no fog
+const F3 = { ceil: 0.9, view: 0, band: 0.93, bandH: 4.5, soft: 0.28, hazeB: 0.55, hazeT: '', hazeTk: 0,
+  layers: [{ on: true, b: 0.55, t: '', k: 0, pts: [[0, 0, 235], [20, 0.27, 235]] }, { on: true, b: 0.55, t: '', k: 0, pts: [[0, 0, 540], [150, 1, 540]] },
+    { on: true, b: 0.55, t: 'a08060', k: 0.3, pts: [[0, 0, 3000], [100, 0, 3000], [460, 0.57, 3000]] }, { on: false, b: 0.8, t: '', k: 0, pts: [[0, 0, 3000], [2000, 0.4, 3000]] }] };
+const file = (stamp, looks) => ({ version: 1, stamp, looks });
+const L3 = { slot: 3, fog: F3, sky: { choice: 'game', bright: 0.6, horizon: 3, share: 0.9 }, far: true };
+const L5 = { slot: 5, fog: null, sky: { choice: 'drawn', bright: 0.65, horizon: 0, share: 1 }, far: false };
+
+ok('a file look -> the look drawLook takes: mode F with its values (null: no fog), the sky group, the far relief', () => {
+  const l = S.fileLook(L3);
+  assert.deepStrictEqual(l, { fog: 'F', sky: 'game', skyB: 0.6, raise: 3, mix: 0.9, far: true, values: { F: F3 } });
+  assert.deepStrictEqual(S.lookFog(l), S.fValues(F3), 'drawn as the F values themselves');
+  assert.strictEqual(S.lookFog(S.fileLook(L5)), null);
+  const U = S.uniforms(), o = S.setLook(U, l, { on: true, sky: { bc1: [1], w: 4, h: 4, row0: [1, 0], row2: [0, 1] } });
+  assert.ok(o.mode === 'game' && o.skyB === 0.6 && o.raise === 3 && o.mix === 0.9 && o.far && U.uSfX.value[2] === 4 && U.uSfL.value[12 + 1] === 0, JSON.stringify(o));
+  assert.ok(!('fromE' in S), 'no mode E in the product: the file always carries F');
+});
+ok('receive -> the list; the same stamp -> nothing; an unknown version or a malformed file ignored', () => {
+  const R = S.looks();
+  assert.deepStrictEqual(R.receive(file(100, [L3, L5])), { list: true, redraw: false }, 'nothing chosen: the list only');
+  assert.deepStrictEqual(R.slots(), [3, 5]); assert.strictEqual(R.drawn(), null, 'the sliders');
+  assert.deepStrictEqual(R.receive(file(100, [L3])), { list: false, redraw: false }, 'the same stamp: not read again');
+  assert.deepStrictEqual(R.receive({ version: 2, stamp: 200, looks: [] }), { list: false, redraw: false }); assert.deepStrictEqual(R.slots(), [3, 5]);
+  [null, {}, { version: 1, stamp: 300 }, { version: 1, stamp: 300, looks: 'x' }].forEach(d => assert.deepStrictEqual(R.receive(d), { list: false, redraw: false }, JSON.stringify(d)));
+  assert.deepStrictEqual(R.receive(file(400, [L5, { slot: 'x' }, L5, L3])), { list: true, redraw: false }, 'a new order: the list again');
+  assert.deepStrictEqual(R.slots(), [5, 3], 'a look without a slot or a repeated slot skipped');
+});
+ok('a chosen slot: drawn; its edits redraw, others\' do not; gone -> the sliders, back -> drawn again', () => {
+  const R = S.looks();
+  assert.deepStrictEqual(R.pick(3), { list: false, redraw: false }, 'chosen before the file arrives: the sliders still');
+  assert.strictEqual(R.wanted(), 3); assert.strictEqual(R.drawn(), null);
+  assert.deepStrictEqual(R.receive(file(1, [L3, L5])), { list: true, redraw: true }, 'the file brings it');
+  assert.deepStrictEqual(R.drawn(), S.fileLook(L3));
+  const L5b = Object.assign({}, L5, { far: true });
+  assert.deepStrictEqual(R.receive(file(2, [L3, L5b])), { list: false, redraw: false }, 'another slot edited: no redraw');
+  const L3b = JSON.parse(JSON.stringify(L3)); L3b.fog.layers[0].pts[1][1] = 0.4;
+  assert.deepStrictEqual(R.receive(file(3, [L3b, L5b])), { list: false, redraw: true }, 'its own edit: redrawn at once');
+  assert.deepStrictEqual(R.receive(file(4, [L3b, L5b])), { list: false, redraw: false }, 'rewritten unchanged (a new stamp): no redraw');
+  assert.deepStrictEqual(R.receive(file(5, [L5b])), { list: true, redraw: true }, 'its slot gone: the sliders');
+  assert.strictEqual(R.drawn(), null); assert.strictEqual(R.wanted(), 3, 'the choice kept');
+  assert.deepStrictEqual(R.receive(file(6, [L3b, L5b])), { list: true, redraw: true }, 'marked again: drawn again');
+  assert.deepStrictEqual(R.pick(''), { list: false, redraw: true }, 'the sliders chosen'); assert.strictEqual(R.wanted(), null);
+  assert.deepStrictEqual(R.pick(null), { list: false, redraw: false });
+});
+ok('the page: the file loaded by a removed script tag about once a second, the row hidden without looks, the choice kept beside the store', () => {
+  const js = read('web/playback/playback.js'), html = read('web/playback.html');
+  assert.ok(/window\.BullbaFogLooks = \{ receive: function \(d\) \{ fogLookAnswer\(fogLooks\.receive\(d\)\); \} \};/.test(js), 'the global the file calls');
+  assert.ok(/t\.src = '\.\.\/looks\/fog\.js\?t=' \+ Date\.now\(\);/.test(js) && /t\.onload = t\.onerror = function \(\) \{ t\.remove\(\); fogLookTag = null; \};/.test(js), 'a cache-buster; the tag removed after each load, an error silent');
+  assert.ok(/if \(fogLookTag \|\| document\.hidden \|\| !skyMesh \|\| !\$\('sw-surround'\)\.checked\) return;/.test(js) && /setInterval\(fogLookPoll, 1000\);/.test(js), 'only while visible, the map up, the surroundings on');
+  assert.ok(/drawLook\(fogLooks\.drawn\(\) \|\| BullbaSky\.sliderLook\(\{/.test(js), 'one path: a file look or the sliders');
+  assert.ok(/<div class="srow" id="row-fog-look" hidden><label title="Fog look \(experimental\)&#10;[^&]+\.&#10;• [^"]*">fog look <select id="sel-fog-look"><option value="" selected>sliders<\/option><\/select><\/label><\/div>/.test(html), 'the row, hidden by default, sliders the default');
+  const sur = html.indexOf('id="set-surroundings"'), row = html.indexOf('id="row-fog-look"');
+  assert.ok(row > sur && row < html.indexOf('id="sel-sky"'), 'the first row of Surroundings');
+  assert.ok(/:not\(#sel-fog-look\)/.test(js) && /o\.fogLook = fogLooks\.wanted\(\);/.test(js) && /fogLookPick\(settingStore\.field\('fogLook'\)\);/.test(js), 'kept as a field (its options come after restore)');
+  assert.ok(/fogLookPick\(null\); settingStore\.reset\(\);/.test(js), 'Reset: the sliders');
+  const set = /var FOG_LOOK_SET = (\[[^\]]*\]);/.exec(js); assert.ok(set, 'FOG_LOOK_SET');
+  JSON.parse(set[1].replace(/'/g, '"')).forEach(id => assert.ok(html.indexOf('id="' + id + '"') > sur, id + ' in Surroundings'));
+  assert.ok(/FOG_LOOK_SET\.forEach\(function \(id\) \{ \$\(id\)\.disabled = on; \}\);/.test(js) && /\$\('row-fog-look'\)\.hidden = !ns\.length;/.test(js), 'greyed while a file look is drawn; the row only with looks');
+});
+console.log('# ' + passed + ' passed');

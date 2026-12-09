@@ -8,18 +8,26 @@
    BullbaSky.uv(d, sky)         -> [u, v] of a direction d in game axes (x east, y up, z north); the shader's skyUv
    BullbaSky.fade(margin)       -> [start, end] metres beyond the border of the rim fade for a built margin
    BullbaSky.eyeV(raise, sky)   -> the picture's v drawn at eye level: its horizon row raised by `raise` degrees
-   BullbaSky.fogAt(cfg, p, F)   -> [amount, far share] of the fog at a point p (game axes); the same as GLSL fogAt
-   BullbaSky.skyFog(F, e)       -> the fog's amount on the sky sphere at the view's elevation sine e (GLSL skyFog);
-                                   of F only dens and sky (the haze's height on the sky in degrees, FOG_SKY)
-   BullbaSky.skyK(deg)          -> the sky rule's rate for that height (the uniform uFogK)
-   BullbaSky.bandEdges(deg)     -> [lower, upper] sines of the drawn sky's grey band for that height (the uniform uBand)
-   BullbaSky.fogNear(o) / unfogNear(n), fogFar(o) / unfogFar(f) -> three.js's fogNear / fogFar in the page's own fog
-                                   mode (fogNear <= -1), which carry the settings to every material (GLSL surNear / surFar)
+   The fog beyond the map (03.12, BACKLOG 157: the preview page's variant F "curves", outputs/preview/fog/fog-variants.js,
+   is the product's one fog; a LOOK is the page's own object - see "the fog" below):
+   BullbaSky.uniforms()         -> the shared uniform objects every fog-using material takes (playback.js puts them into
+                                   three.js's ShaderLib: their values are Float32Arrays, shared by reference)
+   BullbaSky.setLook(U, look, env) -> writes a look into U; env { on: the surroundings switch, sky: the map's panorama
+                                   record or null }; returns what the scene sets outside the uniforms
+                                   { choice, natural, mode, skyB, mix, raise, far, fog (the F values drawn, or null) }
+   BullbaSky.setMap(U, o)       -> the map's own haze { haze, reach, k } and the far relief shown { far } into U
+   BullbaSky.sliderLook(o)      -> the Surroundings sliders as a look (mode C, drawn as the page's "1.46" button: presetF)
+   BullbaSky.fileLook(l)        -> one look of the looks file (looks/fog.js) as a look; looks() the file reader's state
+   BullbaSky.lookFog(look)      -> the F values a look draws (F as it is, C by presetF; off: null)
+   BullbaSky.fogAt(cfg, p, F)   -> { total, b, x } of the fog at a point p (game axes) by place (GLSL sfAt, the view
+                                   range not applied); hazeAt(F, e) the haze band's amount on the sky at elevation sine e
+                                   (GLSL sfSky)
    BullbaSky.hazeOD(E, ar, c, w, all, m) -> the map's own haze along the ray from c to c + w, counted only inside the
                                    playable box ar's column (GLSL hazeOD; hazeSpan(ar, c, w) the ray's part inside, GLSL
                                    hazeSpan), or with `all` along the whole ray (the reach "everywhere", as before 1.45);
                                    m the strength slider (HAZE_K: a factor on the map's own k)
-   BullbaSky.FOG_GLSL(cfg)      -> those GLSL functions with the map's constants baked (the fog chunk and the sky sphere)
+   BullbaSky.FOG_GLSL(cfg)      -> the GLSL (uniforms, fogOut, sfAt, sfDrawn, sfSky, sfBehind, hazeOD) with the map's
+                                   constants baked (the fog chunk and the sky sphere); needs skyCol5d and LOOK_GLSL before
    BullbaSky.LOOK_GLSL          -> lookCol(d, g, mx, b): the look's colour by direction at a brightness; lookHor its
                                    horizon colour
    BullbaSky.GLSL               -> skyUv() for the sky sphere's shader (uniforms uSkyR, uSkyV)
@@ -69,7 +77,7 @@
   // fog); the picture's share against the drawn sky (game look); the fog's density = its strength at full (0..1), start
   // = metres beyond the border where it begins (0..4000; 1.44 began at the border, the user: too close), gradient = how
   // wide the clear-to-full transition is (100..6000 m), height = the thickness of the layer on the ground (10..1000 m),
-  // brightness = the near ground fog's (0..1.5, to black). Steps: the packing below needs them (fogNear / fogFar).
+  // brightness = the near ground fog's (0..1.5, to black). Since 03.12 the sliders are one look of the fog (sliderLook).
   // These objects are the ONE owner of the sliders' ranges, steps and starting values: playback.js writes them into the
   // controls before the settings store binds (SKY_SLIDERS); the HTML carries none of them (its tooltips name the
   // starting values, tests/test_far_backdrop.cjs holds them to these).
@@ -84,55 +92,141 @@
   var OLD_DEFAULTS = { 'rng-fog': 0.9, 'rng-fog-start': 400, 'rng-fog-grad': 1500, 'rng-fog-height': 150, 'rng-fog-bright': 0.7, 'rng-sky-bright': 0.7 };
   // 30.11 after 1.45 (the user: the grey haze on the sky too tall, and no way to set it): the haze's height on the sky,
   // a slider of its own, in degrees above the horizon - the elevation at which the haze has thinned to a third of the
-  // fog's density (skyK). Before, it came out of the three ground sliders (FAR_K (start + gradient) / height: 1.9 at his
-  // values, a third only at 30 degrees). 1..45; 12 a GUESS (he wants less than 30, tunes it in the game). Not packed:
-  // only the sky sphere's shader takes it (its uniform uFogK)
+  // fog's density (since 03.12 the sky band's height of the sliders' look, presetF). Before, it came out of the three
+  // ground sliders (FAR_K (start + gradient) / height: 1.9 at his values, a third only at 30 degrees). 1..45; 12 a GUESS
+  // (he wants less than 30, tunes it in the game)
   var FOG_SKY = { min: 1, max: 45, def: 12, step: 1 };
   // 30.11 after 1.45 (the user): the map's own haze strength - a factor on the map's k (playback.js HAZE_ENV or the
-  // map's own values), 0..3, 1 = the haze as it was; the step 0.2 for the packing's room (fogFar, below)
+  // map's own values), 0..3, 1 = the haze as it was (the step 0.2 once for 1.46's packing in the fog floats)
   var HAZE_K = { min: 0, max: 3, def: 1, step: 0.2 };
   function clampR(x, R) { return x !== '' && x !== null && x !== undefined && isFinite(+x) ? Math.max(R.min, Math.min(R.max, +x)) : R.def; }
-  function steps(R) { return Math.round((R.max - R.min) / R.step) + 1; }
-  function idx(x, R) { return Math.round((clampR(x, R) - R.min) / R.step); }
-  // ---- the fog (29.11 after 1.44). Why 1.44's fog looked as the user saw it (read in the code): its amount was the
-  // optical depth integrated ALONG THE VIEW RAY over the part of the ray outside the playable box (1.44 fogOD: the box
-  // cut by the ray, both outer parts counted). A camera beyond the border has the whole stretch from itself to the box in
-  // that integral, so every ray onto the map - kilometres of fog between - came out fogged, while the relief round the
-  // camera, a short ray away, stayed clear. Now the amount at a point comes from WHERE THE POINT IS, never from the
-  // camera: r = the point's horizontal distance beyond the playable border (<= 0 inside: nothing, from any camera), the
-  // fog rising from 0 at `start` to full at start + gradient, lying on the ground (exp(-(y - y0) / height) above the
-  // map's mean ground height y0, full below it), and farther out (from start + gradient to FAR_K times that) passing into
-  // a general haze that ignores height and takes the sky's colour at the horizon as shown (its brightness and the
-  // game / drawn mix); amount = density x that. The sky sphere (no position) takes a rule by elevation that meets it at the
-  // horizon: the density below, above it dying off (to a third at the sky haze slider's height, 30.11 after 1.45;
-  // before, as a layer of the fog's height seen at the haze's far distance).
-  // FAR_K: a GUESS (reasoned: the general haze complete a few gradients out, inside the far ring's 16-21 km at the defaults)
+  // ---- the fog beyond the map (03.12, BACKLOG 157, the user: his looks from the preview page in the game). ONE formula:
+  // the preview page's variant F "curves" (outputs/preview/fog/fog-variants.js, round 12 - ported here; the product loads
+  // nothing from outputs/). Before, 1.46's fog (start, gradient, height, a far haze by FAR_K) with the L-infinity
+  // distance beyond the border, whose square level lines showed as creases at the corners; its settings packed into
+  // three.js's two fog floats, which were full. Now:
+  // - r = the ROUNDED distance beyond the playable border (the Euclidean distance to the box: round level lines at the
+  //   corners; along a side the same number as before); a ground point inside the border (r <= 0) gets no fog from any
+  //   layer, from any camera - the fog never stands between the camera and the map, and the only hard line it can make
+  //   is on the border itself (a first point above 0);
+  // - up to F_LAYERS layers, each a line of up to F_POINTS points [distance beyond the border, amount 0..1, height
+  //   (H_NONE = no limit)], switchable, each with its brightness and a tint; along a layer the amount and the inverse
+  //   height pass between neighbouring points by smoothstep (no kink, no line on the ground), before the first point its
+  //   values hold, after the last the last's; every layer's first point at the border, each next one at least gap(d)
+  //   beyond its neighbour (cleanLayers);
+  // - a layer's share x = min(amount / ceiling, 1) x exp(-max(y - y0, 0) / height) above the map's mean ground y0 (x the
+  //   view factor when the view range is above 0: the layer's path along the view, D's rule); total = ceiling x
+  //   (1 - prod(1 - x)); the colour: the layers laid in order, each over what lies under it by its own share - a layer's
+  //   colour mix(horizon colour x its brightness, its tint, tint strength);
+  // - the sky: a haze band over whatever the sky shows (strength, height in degrees where it has fallen to a third,
+  //   softness), coloured by the look's horizon colour at the haze brightness toward the haze tint; the drawn sky under
+  //   it clean (zenith colour above the horizon, into the below colour under it - no grey band of its own).
+  // The Surroundings sliders are one look of it (presetF: the page's "1.46" button): along the sides exactly 1.46's fog
+  // (tests/test_fog_curves.cjs, the old formula kept there as the reference).
+  var F_LAYERS = 4, F_POINTS = 12, H_NONE = 3000;
+  var LAYER_B = { min: 0, max: 1.5, def: 0.55 };   // a layer's brightness
+  // the scalars of a look's F values (the page's F sliders: ranges and starting values the page's)
+  var F_SCALARS = [
+    { key: 'band', min: 0, max: 1, def: 0.93 }, { key: 'bandH', min: 1, max: 45, def: 4.5 }, { key: 'soft', min: 0, max: 1, def: 0.28 },
+    { key: 'hazeB', min: 0, max: 1.5, def: 0.55 }, { key: 'ceil', min: 0, max: 1, def: 0.9 }, { key: 'view', min: 0, max: 5000, def: 0 }];
+  // the page's starting layers (its slot "E 2" turned into layers)
+  var F_DEF_LAYERS = [{ on: true, b: 0.55, pts: [[0, 0, 235], [20, 0.27, 235]] }, { on: true, b: 0.55, pts: [[0, 0, 540], [150, 1, 540]] },
+    { on: true, b: 0.55, pts: [[0, 0, H_NONE], [100, 0, H_NONE], [460, 0.57, H_NONE]] }];
+  // FAR_K: 1.46's far haze reached full at FAR_K x (start + gradient) - kept for presetF (a GUESS of 29.11)
   var FAR_K = 4;
+  // the least passage between neighbouring points beyond one at distance d (20 m, or a tenth of the distance)
+  var MIN_GAP = 20, GAP_K = 0.1;
+  function gap(d) { return Math.max(MIN_GAP, GAP_K * Math.max(d, 0)); }
+  // the page's clamp (a value that is not a number: the default)
+  function clampS(x, s) { x = +x; return x === x && isFinite(x) ? Math.max(s.min, Math.min(s.max, x)) : s.def; }
+  // tints: rrggbb display values; a layer's colour = mix(natural, picked, strength)
+  var WHITE = 'ffffff';
+  function tintOf(t) { t = String(t == null ? '' : t).replace(/^#/, '').toLowerCase(); return /^[0-9a-f]{6}$/.test(t) ? t : WHITE; }
+  function tintRgb(t) { t = tintOf(t); return [parseInt(t.slice(0, 2), 16) / 255, parseInt(t.slice(2, 4), 16) / 255, parseInt(t.slice(4, 6), 16) / 255]; }
+  function rgbHex(c) { return c.map(function (v) { var n = Math.round(Math.max(0, Math.min(1, v)) * 255); return (n < 16 ? '0' : '') + n.toString(16); }).join(''); }
+  function strength(k) { k = +k; return isFinite(k) ? Math.max(0, Math.min(1, k)) : 0; }
+  // the page's round 8 multiplied tint t at brightness b -> the colour it produced (with the drawn sky's horizon colour)
+  function oldTint(t, b) { var c = tintRgb(t); return rgbHex(DRAWN.band.map(function (h, i) { return h * b * c[i]; })); }
+  // a layer's or the band's tint made usable: { t (rrggbb, or '' when unset), k }; k null = round 8 data (t without k)
+  function tintFix(t, k, b) {
+    var v = /^[0-9a-f]{6}$/.test(String(t || '').replace(/^#/, '').toLowerCase()) ? tintOf(t) : '';
+    if (k == null) return v && v !== WHITE ? { t: oldTint(v, b), k: 1 } : { t: '', k: 0 };
+    return { t: v, k: strength(k) };
+  }
+  // a layer's brightness: its own, or (older data) the fog brightness fb for a "fog" layer, the haze brightness hb for a "haze" one
+  function layerB(l, fb, hb) {
+    var b = +l.b;
+    if (!(l.b != null && isFinite(b))) b = l.haze ? +hb : +fb;
+    return isFinite(b) ? Math.max(LAYER_B.min, Math.min(LAYER_B.max, b)) : LAYER_B.def;
+  }
+  // layers made usable: at most F_LAYERS layers of 1..F_POINTS points sorted by distance, values in range, the first
+  // point at the border (its amount kept; a line starting beyond it gets one at 0), every next one gap() beyond
+  function cleanLayers(L, fb, hb) {
+    var out = [];
+    (Array.isArray(L) ? L : []).slice(0, F_LAYERS).forEach(function (l) {
+      var pts = (l && Array.isArray(l.pts) ? l.pts : []).map(function (p) {
+        var d = +p[0], a = +p[1], h = +p[2];
+        return [isFinite(d) ? Math.max(0, d) : 0, isFinite(a) ? Math.max(0, Math.min(1, a)) : 0, isFinite(h) ? Math.max(1, Math.min(H_NONE, h)) : H_NONE];
+      }).sort(function (p, q) { return p[0] - q[0]; });
+      if (!pts.length) return;
+      if (pts[0][0] > 0) pts.unshift([0, 0, pts[0][2]]); else pts[0][0] = 0;
+      for (var i = 1; i < pts.length; i++) pts[i][0] = Math.max(pts[i][0], pts[i - 1][0] + gap(pts[i - 1][0]));
+      var lb = layerB(l, fb, hb), tf = tintFix(l.t, l.t != null && l.k == null && !l._new ? null : l.k == null ? 0 : l.k, lb);
+      out.push({ on: l.on !== false, b: lb, t: tf.t, k: tf.k, pts: pts.slice(0, F_POINTS) });
+    });
+    return out;
+  }
+  // a look's F values made usable (as the page's set() reads them): the scalars clamped, the layers cleaned (none given:
+  // the page's starting layers), the band's tint fixed
+  function fValues(v) {
+    v = v || {}; var o = {};
+    F_SCALARS.forEach(function (s) { o[s.key] = clampS(v[s.key], s); });
+    o.layers = cleanLayers(Array.isArray(v.layers) ? v.layers : F_DEF_LAYERS, v.bright, v.hazeB);
+    var hf = tintFix(v.hazeT, v.hazeTk == null ? 0 : v.hazeTk, o.hazeB); o.hazeT = hf.t; o.hazeTk = hf.k;
+    return o;
+  }
+  // 1.46's fog as F (the page's presetF): F { dens, start, grad, height, sky, fogB, skyB } -> layer A (start, 0) - (start +
+  // gradient, density) at the fog's height and brightness, layer B (start + gradient, 0) - (FAR_K (start + gradient),
+  // density) with no height limit at the sky's brightness, ceiling = density, the band = density at the "on the sky"
+  // height with softness 0.5 (exactly 1.46's sky rule exp(-ln 3 tan e / tan height)), haze brightness = the sky's.
+  // A gradient under the least passage is widened to it (the sliders' least gradient, 100 m, is above it)
+  function presetF(F) {
+    var e = F.start + F.grad, g = Math.max(F.grad, gap(F.start)), e2 = F.start + g;
+    var fb = F.fogB == null ? LAYER_B.def : F.fogB, sb = F.skyB == null ? BRIGHT.def : F.skyB;
+    return { layers: cleanLayers([{ on: true, b: fb, pts: [[F.start, 0, F.height], [e2, F.dens, F.height]] }, { on: true, b: sb, pts: [[e2, 0, H_NONE], [FAR_K * e, F.dens, H_NONE]] }]),
+      ceil: F.dens, view: 0, band: F.dens, bandH: F.sky, soft: 0.5, hazeB: sb, hazeT: '', hazeTk: 0 };
+  }
   function sstep(a, b, x) { var t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+  // the rim fade's distance (the end of what is built: the L-infinity distance beyond the border, as the margins are)
   function fogOut(ar, x, z) { return Math.max(ar[0] - x, x - ar[2], ar[1] - z, z - ar[3]); }
-  // F: { dens, start, grad, height } (the sliders' values); cfg: { ar: [x0, z0, x1, z1] the playable box, y0 }
+  // the fog's rounded distance beyond the border (<= 0 inside: 0)
+  function roundOut(ar, x, z) { var dx = Math.max(ar[0] - x, x - ar[2], 0), dz = Math.max(ar[1] - z, z - ar[3], 0); return Math.sqrt(dx * dx + dz * dz); }
+  // a layer's values at r: { a, inv } (inv = 1 / height, 0 = no limit)
+  function fCurve(l, r) {
+    var P = l.pts, a = P[0][1], inv = P[0][2] < H_NONE ? 1 / P[0][2] : 0;
+    for (var i = 0; i < P.length - 1; i++) {
+      var p = P[i], q = P[i + 1], qi = q[2] < H_NONE ? 1 / q[2] : 0, pi = p[2] < H_NONE ? 1 / p[2] : 0;
+      if (r >= q[0]) { a = q[1]; inv = qi; continue; }
+      var t = sstep(p[0], q[0], r); a = p[1] + (q[1] - p[1]) * t; inv = pi + (qi - pi) * t; break;
+    }
+    return { a: a, inv: inv };
+  }
+  // F: a look's F values (fValues / lookFog); cfg: { ar: [x0, z0, x1, z1] the playable box, y0 the map's mean ground
+  // height } -> { total, b (the fog's brightness there: the layers laid in order), x: [per layer] } at p (game axes)
   function fogAt(cfg, p, F) {
-    var r = fogOut(cfg.ar, p[0], p[2]);
-    if (!(F.dens > 0) || r <= F.start) return [0, 0];
-    var e = F.start + F.grad, a = sstep(F.start, e, r), w = sstep(e, FAR_K * e, r), g = Math.exp(-Math.max(p[1] - cfg.y0, 0) / F.height);
-    return [F.dens * a * (g + (1 - g) * w), w];
+    var r = roundOut(cfg.ar, p[0], p[2]), hh = p[1] - cfg.y0, keep = 1, b = -1, x = [], L = cleanLayers(F.layers, F.bright, F.hazeB);
+    L.forEach(function (l) {   // inside the border (r <= 0) no layer gives fog, whatever its first point says
+      var c = fCurve(l, r), v = l.on && F.ceil > 0 && r > 0 ? Math.min(c.a / F.ceil, 1) * Math.exp(-Math.max(hh, 0) * c.inv) : 0;
+      x.push(v); keep *= 1 - v; if (l.on) b = b < 0 ? l.b : b + (l.b - b) * v;
+    });
+    return { total: F.ceil > 0 ? F.ceil * (1 - keep) : 0, b: Math.max(b, 0), x: x };
   }
-  // the sky rule: dens x exp(-K tan(elevation)), K = ln 3 / tan(the slider's degrees): a third of the density at the
-  // slider's height, whatever the ground sliders hold; at and under the horizon the density, where the ground fog's far
-  // haze meets it (as before)
-  function skyK(deg) { return Math.log(3) / Math.tan(clampR(deg, FOG_SKY) * Math.PI / 180); }
-  // 30.11 after 1.45 (the user: the grey-to-blue passage he could not set was the DRAWN sky's): the drawn sky's grey band
-  // follows the same slider - its edges as sines of elevation, [lower, upper], both angles scaled by the slider against
-  // its starting 12 (there: 0.03 and 0.45, the band as before, ~1.7 and ~26.7 degrees), the upper capped at 80 degrees
-  // (the zenith stays blue); the horizon colour itself does not change (GLSL skyCol5d's uBand)
-  var BAND = [Math.asin(0.03) * 180 / Math.PI, Math.asin(0.45) * 180 / Math.PI], BAND_CAP = 80;
-  function bandEdges(deg) {
-    var s = clampR(deg, FOG_SKY) / FOG_SKY.def, sin = function (a) { return Math.sin(Math.min(a, BAND_CAP) * Math.PI / 180); };
-    return s === 1 ? [0.03, 0.45] : [sin(BAND[0] * s), sin(BAND[1] * s)];
-  }
-  function skyFog(F, e) {
-    if (!(F.dens > 0)) return 0;
-    return e <= 0 ? F.dens : F.dens * Math.exp(-skyK(F.sky) * e / Math.max(Math.sqrt(1 - e * e), 1e-3));
+  // the haze band's amount on the sky at the view's elevation sine e: the strength at and under the horizon, above it
+  // strength x exp(-ln 3 (tan e / tan height)^p), p = 4^(1 - 2 softness) - a third at the height at any softness
+  function hazeAt(F, e) {
+    if (e <= 0) return F.band;
+    var te = e / Math.max(Math.sqrt(1 - e * e), 1e-3);
+    return F.band * Math.exp(-Math.log(3) * Math.pow(te / Math.max(Math.tan(F.bandH * Math.PI / 180), 1e-3), Math.pow(4, 1 - 2 * F.soft)));
   }
   // the map's own haze (round 5d, environment.xml Fog values D, H, F, S and a strength k by eye): an exponential height
   // fog along the view ray from the camera - the map's atmosphere, a Map setting of its own, not part of the surroundings.
@@ -158,60 +252,138 @@
     var L = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) || 1e-6, base = k * E.k * E.D * Math.exp(Math.min(3, -E.F * (c[1] + s[0] * w[1] - E.H))), fd = E.F * w[1] * (s[1] - s[0]);
     return base * (Math.abs(fd) > 1e-3 ? (1 - Math.exp(-fd)) / fd : 1) * Math.max(s[1] * L - Math.max(E.S, s[0] * L), 0);
   }
-  // ---- the settings carried to every material in three.js's two fog floats (the page's own mode: fogNear <= -1; the
-  // fog chunk is shared, a uniform of our own would need every material's shader): exact integers below 2^24.
-  // fogNear = -(1 + haze + 2 (reach + 2 (far + 2 (dens + 101 (fogB + 31 (skyB + 31 mix)))))), each a slider's step
-  // index, reach 0 map only / 1 everywhere: at most 16 306 248 states (2 x 2 x 2 x 101 x 31 x 31 x 21) - no more room;
-  // fogFar = start + 41 (grad + 60 (height + 100 (hazeK + 16 look))), look 0 off / black, 1 drawn, 2 game: at most
-  // 11 808 000 (41 x 60 x 100 x 16 x 3). The sky's haze height (FOG_SKY) goes by the sky sphere's own uniform
-  var NEAR = [['haze', null, 2], ['reach', null, 2], ['far', null, 2], ['dens', FOG], ['fogB', FOGB], ['skyB', BRIGHT], ['mix', MIX]];
-  var FAR = [['start', FOG_START], ['grad', FOG_GRAD], ['height', FOG_HEIGHT], ['hazeK', HAZE_K], ['look', null, 3]];
-  function room(L) { return L.reduce(function (n, f) { return n * (f[1] ? steps(f[1]) : f[2]); }, 1); }
-  function pack(L, o) {
-    var v = 0, m = 1;
-    L.forEach(function (f) { var n = f[1] ? steps(f[1]) : f[2], i = f[1] ? idx(o[f[0]], f[1]) : Math.max(0, Math.min(n - 1, Math.round(+o[f[0]] || 0))); v += i * m; m *= n; });
-    return v;
+  // ---- a LOOK (03.12, BACKLOG 157): the preview page's own object, taken as it is -
+  //   { fog: 'F' | 'C' | 'off' (the mode), sky: 'off' | 'drawn' | 'game', skyB, raise, mix (the picture's share),
+  //     far (the far relief switch), values: { F: { layers: [{ on, b, t, k, pts: [[d, a, h], ...] }], ceil, view, band,
+  //     bandH, soft, hazeB, hazeT, hazeTk }, C: { dens, start, grad, height, sky, bright } } }
+  // (the map, its end, Outside and the camera are not part of a look). Mode F draws values.F; C (the Surroundings
+  // sliders, sliderLook) by presetF - the page's "1.46" button; any other mode (off) no fog. The looks file (fileLook)
+  // always carries F's values (the page converts its other modes itself).
+  // The route to the shaders (the two fog floats were full): shared uniform objects - every value a Float32Array, which
+  // three.js's uniform cloning passes on by reference, so one write reaches every material. uSfP[F_LAYERS x F_POINTS]
+  // the points (distance, amount, 1 / height or 0 = no limit), uSfL[F_LAYERS] per layer (point count, on, brightness,
+  // tint strength), uSfT[F_LAYERS] the layers' tints, uSfX (ceiling, view range, layer count), uSfS the sky band (tan of
+  // its height, strength, exponent), uSfH the band's tint (rgb, strength), uSfLook (0 off / 1 drawn / 2 game, the
+  // picture's share, the sky's brightness, the haze brightness), uSfMap (the map's haze on, its reach everywhere, its
+  // strength, the far relief shown)
+  function uniforms() {
+    var u = function (n) { return { value: new Float32Array(n) }; };
+    return { uSfP: u(4 * F_LAYERS * F_POINTS), uSfL: u(4 * F_LAYERS), uSfT: u(3 * F_LAYERS), uSfX: u(4), uSfS: u(4), uSfH: u(4), uSfLook: u(4), uSfMap: u(4) };
   }
-  function unpack(L, v) {
-    var o = {};
-    L.forEach(function (f, j) {
-      var n = f[1] ? steps(f[1]) : f[2], last = j === L.length - 1, k = last ? 0 : Math.floor((v + 0.5) / n), i = last ? v : v - n * k;
-      o[f[0]] = f[1] ? f[1].min + i * f[1].step : i; v = k;
-    });
-    return o;
+  // the F values a look draws, or null (no fog)
+  function lookFog(look) {
+    var v = (look && look.values) || {}, m = look && look.fog;
+    if (m === 'F') return fValues(v.F);
+    if (m === 'C') {
+      var c = v.C || {};
+      return fValues(presetF({ dens: clampR(c.dens, FOG), start: clampR(c.start, FOG_START), grad: clampR(c.grad, FOG_GRAD), height: clampR(c.height, FOG_HEIGHT),
+        sky: clampR(c.sky, FOG_SKY), fogB: clampR(c.bright, FOGB), skyB: clampR(look.skyB, BRIGHT) }));
+    }
+    return null;
   }
-  function lookOf(m) { return m === 'game' ? 2 : m === 'drawn' ? 1 : 0; }
-  function fogNear(o) { return -(1 + pack(NEAR, { haze: o.haze ? 1 : 0, reach: o.reach ? 1 : 0, far: o.far ? 1 : 0, dens: o.dens, fogB: o.fogB, skyB: o.skyB, mix: o.mix == null ? MIX.def : o.mix })); }
-  function unfogNear(n) { var o = unpack(NEAR, -n - 1); o.haze = o.haze === 1; o.reach = o.reach === 1; o.far = o.far === 1; return o; }
-  function fogFar(o) { return pack(FAR, { start: o.start, grad: o.grad, height: o.height, hazeK: o.hazeK, look: lookOf(o.look) }); }
-  function unfogFar(f) { return unpack(FAR, f); }
+  function put(a, i, v) { for (var j = 0; j < v.length; j++) a[i + j] = v[j]; }
+  // a look into U; env { on: the surroundings switch (off: no sky, no fog), sky: the map's panorama record (null: none) }.
+  // The look itself is not changed
+  function setLook(U, look, env) {
+    look = look || {}; env = env || {};
+    var choice = CHOICES.indexOf(look.sky) >= 0 ? look.sky : DEFAULT, natural = mode(choice, env.sky), on = env.on !== false;
+    var m = on ? natural : 'off', F = on ? lookFog(look) : null, L = F ? F.layers : [];
+    var skyB = clampR(look.skyB, BRIGHT), mix = clampR(look.mix, MIX), raise = clampR(look.raise, RAISE);
+    for (var li = 0; li < F_LAYERS; li++) {
+      var l = L[li];
+      put(U.uSfL.value, 4 * li, [l ? l.pts.length : 0, l && l.on ? 1 : 0, l ? l.b : 0, l && l.t ? l.k : 0]);
+      put(U.uSfT.value, 3 * li, tintRgb(l && l.t));
+      for (var pi = 0; pi < F_POINTS; pi++) { var p = l && l.pts[pi]; put(U.uSfP.value, 4 * (li * F_POINTS + pi), [p ? p[0] : 0, p ? p[1] : 0, p && p[2] < H_NONE ? 1 / p[2] : 0, 0]); }
+    }
+    put(U.uSfX.value, 0, [F ? F.ceil : 0, F ? F.view : 0, L.length, 0]);
+    put(U.uSfS.value, 0, F ? [Math.tan(F.bandH * Math.PI / 180), F.band, Math.pow(4, 1 - 2 * F.soft), 0] : [1, 0, 1, 0]);
+    var hc = tintRgb(F && F.hazeT); put(U.uSfH.value, 0, [hc[0], hc[1], hc[2], F && F.hazeT ? F.hazeTk : 0]);
+    put(U.uSfLook.value, 0, [m === 'game' ? 2 : m === 'drawn' ? 1 : 0, mix, skyB, F ? F.hazeB : 0]);
+    return { choice: choice, natural: natural, mode: m, skyB: skyB, mix: mix, raise: raise, far: look.far !== false, fog: F };
+  }
+  // what is not part of a look: the map's own haze (Settings > Map) and whether the far relief is shown (the rim fade's range)
+  function setMap(U, o) { put(U.uSfMap.value, 0, [o.haze ? 1 : 0, o.reach ? 1 : 0, clampR(o.k, HAZE_K), o.far ? 1 : 0]); }
+  // the Surroundings sliders as a look: o { sky (the choice), skyB, raise, mix, far, dens, start, grad, height, fogSky, fogB }
+  function sliderLook(o) {
+    return { fog: 'C', sky: o.sky, skyB: o.skyB, raise: o.raise, mix: o.mix, far: !!o.far,
+      values: { C: { dens: o.dens, start: o.start, grad: o.grad, height: o.height, sky: o.fogSky, bright: o.fogB } } };
+  }
+  // ---- the looks file (03.12, BACKLOG 157 stage 2): the preview page writes the slots the user marks "To game" into
+  // mods/configs/local.armor_inspector/looks/fog.js (the page's gameLook, outputs/preview/fog/page.js, owns its shape):
+  //   (window.BullbaFogLooks || ...).receive({ version: 1, stamp: <ms>, looks: [{ slot, fog: null | F's values,
+  //     sky: { choice, bright, horizon, share }, far }] })
+  // playback.js loads it about once a second; this is the logic. LOOKS_VERSION: the one shape this reader knows
+  var LOOKS_VERSION = 1;
+  // one look of the file -> the look setLook / drawLook take
+  function fileLook(l) {
+    var s = (l && l.sky) || {}, f = l && l.fog && typeof l.fog === 'object' ? l.fog : null;
+    return { fog: f ? 'F' : 'off', sky: s.choice, skyB: s.bright, raise: s.horizon, mix: s.share, far: !!(l && l.far), values: f ? { F: f } : {} };
+  }
+  // the reader's state: the file's looks by slot and the slot chosen (wanted: remembered even while the file lacks it).
+  //   receive(data) -> { list: the list of slots changed, redraw: the look to draw changed } (an unknown version, a
+  //                    stamp already read, a malformed file: nothing changes)
+  //   pick(slot | null) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look to draw, or null
+  //                    (the sliders: nothing chosen, or the chosen slot not in the file)
+  function looks() {
+    var byslot = {}, order = [], stamp = null, wanted = null;
+    function key() { var l = drawn(); return l ? JSON.stringify(l) : ''; }
+    function drawn() { return wanted != null && byslot[wanted] ? byslot[wanted] : null; }
+    return {
+      receive: function (d) {
+        if (!d || d.version !== LOOKS_VERSION || !Array.isArray(d.looks) || d.stamp === stamp) return { list: false, redraw: false };
+        var k0 = key(), o0 = order.join();
+        stamp = d.stamp; byslot = {}; order = [];
+        d.looks.forEach(function (l) { var n = l && Math.round(+l.slot); if (n > 0 && !byslot[n]) { byslot[n] = fileLook(l); order.push(n); } });
+        return { list: order.join() !== o0, redraw: key() !== k0 };
+      },
+      pick: function (slot) { var k0 = key(); wanted = slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot); return { list: false, redraw: key() !== k0 }; },
+      slots: function () { return order.slice(); },
+      wanted: function () { return wanted; },
+      drawn: drawn };
+  }
   function num(x) { var t = String(+x); return t.indexOf('.') < 0 && t.indexOf('e') < 0 ? t + '.0' : t; }
-  // GLSL of an unpack; the out names prefixed p (a bare `mix` would hide the built-in). The digit (30.11 after 1.46):
-  // k = floor(q / n), corrected by its remainder r = q - n k (exact: integers below 2^24), so a division a GPU rounds
-  // either way still gives the right digit. Before: floor((q + 0.5) / n) - exact only below 2^23, where a float32 still
-  // holds the .5; 1.46's reach took fogNear above it (picture share >= 0.55), and there q + 0.5 of an odd q rounds up to
-  // q + 1: the haze bit read off and the reach inverted (tests/test_far_backdrop.cjs, float32 arithmetic)
-  function unpackGLSL(name, L) {
-    var args = L.map(function (f) { return 'out float p' + f[0]; }).join(', '), body = [' float q = x, k, r;'];
-    L.forEach(function (f, j) {
-      var n = f[1] ? steps(f[1]) : f[2], N = num(n), d = j === L.length - 1 ? 'q' : 'r';
-      if (j < L.length - 1) body.push(' k = floor( q / ' + N + ' ); r = q - ' + N + ' * k; if ( r < 0.0 ) { k -= 1.0; r += ' + N + '; } else if ( r >= ' + N + ' ) { k += 1.0; r -= ' + N + '; }');
-      body.push(' p' + f[0] + ' = ' + (f[1] ? num(f[1].min) + ' + ( ' + d + ' ) * ' + num(f[1].step) : '( ' + d + ' )') + ';' + (j < L.length - 1 ? ' q = k;' : ''));
-    });
-    return 'void ' + name + '( float x, ' + args + ' ) {\n' + body.join('\n') + ' }';
-  }
   var LOOK_GLSL = ['vec3 lookCol( vec3 d, float g, float mx, float b ) { return ( g > 1.5 ? mix( skyCol5d( d, 1.0 ), skyCol5d( d, 2.0 ), mx ) : skyCol5d( d, g ) ) * b; }',
     'vec3 lookHor( float g, float mx, float b ) { return lookCol( vec3( 1.0, 0.0, 0.0 ), g, mx, b ); }'].join('\n');
-  // the fog, the sky rule, the haze and the two unpacks with the map's constants (playback.js setupHaze)
+  // the fog (fogAt: sfAt), the sky's haze (hazeAt: sfSky), the drawn sky clean (sfDrawn), what lies behind a point
+  // (sfBehind: the look's colour by direction under the haze), the rim fade's distance (fogOut) and the map's haze, with
+  // the map's constants (playback.js setupHaze). Arrays indexed by loop indices only
   function FOG_GLSL(cfg) {
-    var E = cfg.E, ar = cfg.ar, K = num(FAR_K);
-    return [unpackGLSL('surNear', NEAR), unpackGLSL('surFar', FAR),
+    var E = cfg.E || { D: 0, H: 0, F: 0, S: 0, k: 0 }, ar = cfg.ar, y0 = num(cfg.y0), N = F_LAYERS * F_POINTS, v3 = function (c) { return 'vec3( ' + c.map(num).join(', ') + ' )'; };
+    return ['uniform vec4 uSfP[ ' + N + ' ]; uniform vec4 uSfL[ ' + F_LAYERS + ' ]; uniform vec3 uSfT[ ' + F_LAYERS + ' ]; uniform vec4 uSfX, uSfS, uSfH, uSfLook, uSfMap;',
       'float fogOut( vec2 g ) { return max( max( ' + num(ar[0]) + ' - g.x, g.x - ' + num(ar[2]) + ' ), max( ' + num(ar[1]) + ' - g.y, g.y - ' + num(ar[3]) + ' ) ); }',
-      'vec2 fogAt( vec3 p, float de, float st, float gr, float h ) {',
-      ' float r = fogOut( p.xz ); if ( de <= 0.0 || r <= st ) return vec2( 0.0 );',
-      ' float e = st + gr, a = smoothstep( st, e, r ), w = smoothstep( e, ' + K + ' * e, r ), g = exp( - max( p.y - ' + num(cfg.y0) + ', 0.0 ) / h );',
-      ' return vec2( de * a * mix( g, 1.0, w ), w ); }',
-      'float skyFog( float e, float de, float k ) { return de <= 0.0 ? 0.0 : e <= 0.0 ? de : de * exp( - k * e / max( sqrt( 1.0 - e * e ), 1e-3 ) ); }',
+      'float sfRoundOut( vec2 g ) { vec2 d = max( vec2( max( ' + num(ar[0]) + ' - g.x, g.x - ' + num(ar[2]) + ' ), max( ' + num(ar[1]) + ' - g.y, g.y - ' + num(ar[3]) + ' ) ), 0.0 ); return length( d ); }',
+      // (amount, the layers' colour) at the point c + w (c the camera, game axes)
+      'vec4 sfAt( vec3 c, vec3 w ) {',
+      ' vec3 p = c + w; float r = sfRoundOut( p.xz );',
+      ' if ( uSfX.x <= 0.0 || r <= 0.0 ) return vec4( 0.0 );',   // none inside the border
+      ' float hh = p.y - ' + y0 + ', L = length( w ), sy = abs( w.y ), keep = 1.0, first = 1.0; vec3 bb = vec3( 0.0 ), hz = lookHor( uSfLook.x, uSfLook.y, 1.0 );',
+      ' for ( int l = 0; l < ' + F_LAYERS + '; l ++ ) {',
+      '  if ( float( l ) >= uSfX.z ) break;',
+      '  vec4 ly = uSfL[ l ];',
+      '  if ( ly.y < 0.5 || ly.x < 0.5 ) continue;',
+      '  vec2 cv = uSfP[ l * ' + F_POINTS + ' ].yz;',   // (amount, 1 / height) along the layer's line
+      '  for ( int i = 0; i < ' + (F_POINTS - 1) + '; i ++ ) {',
+      '   if ( float( i ) + 1.5 > ly.x ) break;',
+      '   vec4 a = uSfP[ l * ' + F_POINTS + ' + i ], b = uSfP[ l * ' + F_POINTS + ' + i + 1 ];',
+      '   if ( r >= b.x ) { cv = b.yz; continue; }',
+      '   cv = mix( a.yz, b.yz, smoothstep( a.x, b.x, r ) ); break;',
+      '  }',
+      '  float x = min( cv.x / uSfX.x, 1.0 ) * exp( - max( hh, 0.0 ) * cv.y );',
+      '  if ( uSfX.y > 0.0 && cv.y > 0.0 ) { float col = exp( - max( hh, 0.0 ) * cv.y ) / cv.y + max( - hh, 0.0 ); x *= 1.0 - exp( - min( col * L / max( sy, 1e-4 * L ), L ) / uSfX.y ); }',
+      '  vec3 lc = mix( hz * ly.z, uSfT[ l ], ly.w ); keep *= 1.0 - x; bb = first > 0.5 ? lc : mix( bb, lc, x ); first = 0.0;',
+      ' }',
+      ' return vec4( uSfX.x * ( 1.0 - keep ), bb ); }',
+      // the drawn sky clean: the zenith colour above the horizon, into the below colour under it (the haze is laid over it)
+      'vec3 sfDrawn( vec3 d ) { return d.y >= 0.0 ? ' + v3(DRAWN.zen) + ' : mix( ' + v3(DRAWN.zen) + ', ' + v3(DRAWN.below) + ', smoothstep( 0.0, 0.10, - d.y ) ); }',
+      // the sky's colour sc in direction d (normalised) under the haze band: its natural colour toward the picked one
+      'vec3 sfSky( vec3 sc, vec3 d ) {',
+      ' float te = d.y / max( sqrt( 1.0 - d.y * d.y ), 1e-3 );',
+      ' float sb = d.y <= 0.0 ? uSfS.y : uSfS.y * exp( - 1.0986123 * pow( te / max( uSfS.x, 1e-3 ), uSfS.z ) );',
+      ' return mix( sc, mix( lookHor( uSfLook.x, uSfLook.y, uSfLook.w ), uSfH.rgb, uSfH.w ), sb ); }',
+      // what lies behind in direction d: the look's colour with the clean drawn sky at the sky's brightness, then the haze
+      'vec3 sfBehind( vec3 d ) {',
+      ' vec3 lk = uSfLook.x < 0.5 ? skyCol5d( d, 0.0 ) : uSfLook.x > 1.5 ? mix( sfDrawn( d ), skyCol5d( d, 2.0 ), uSfLook.y ) : sfDrawn( d );',
+      ' return sfSky( lk * uSfLook.z, d ); }',
       'vec2 hazeSpan( vec3 c, vec3 w ) { vec2 d = vec2( abs( w.x ) < 1e-6 ? 1e-6 : w.x, abs( w.z ) < 1e-6 ? 1e-6 : w.z );',
       ' vec2 a = ( vec2( ' + num(ar[0]) + ', ' + num(ar[1]) + ' ) - c.xz ) / d, b = ( vec2( ' + num(ar[2]) + ', ' + num(ar[3]) + ' ) - c.xz ) / d, lo = min( a, b ), hi = max( a, b );',
       ' return vec2( max( 0.0, max( lo.x, lo.y ) ), min( 1.0, min( hi.x, hi.y ) ) ); }',
@@ -228,6 +400,9 @@
   G.BullbaSky = { DRAWN: DRAWN, BLACK: BLACK, CHOICES: CHOICES, DEFAULT: DEFAULT, usable: usable, mode: mode, colours: colours, uv: uv, fade: fade, GLSL: GLSL,
     HORIZON_V: HORIZON_V, RAISE: RAISE, BRIGHT: BRIGHT, MIX: MIX, eyeV: eyeV, LOOK_GLSL: LOOK_GLSL,
     FOG: FOG, FOG_START: FOG_START, FOG_GRAD: FOG_GRAD, FOG_HEIGHT: FOG_HEIGHT, FOGB: FOGB, FOG_SKY: FOG_SKY, HAZE_K: HAZE_K, OLD_DEFAULTS: OLD_DEFAULTS,
-    ROOM: { near: room(NEAR), far: room(FAR) }, FAR_K: FAR_K, clamp: clampR,
-    fogAt: fogAt, skyFog: skyFog, skyK: skyK, bandEdges: bandEdges, hazeSpan: hazeSpan, hazeOD: hazeOD, fogNear: fogNear, unfogNear: unfogNear, fogFar: fogFar, unfogFar: unfogFar, FOG_GLSL: FOG_GLSL };
+    FAR_K: FAR_K, clamp: clampR, hazeSpan: hazeSpan, hazeOD: hazeOD, FOG_GLSL: FOG_GLSL,
+    F_LAYERS: F_LAYERS, F_POINTS: F_POINTS, H_NONE: H_NONE, LAYER_B: LAYER_B, F_SCALARS: F_SCALARS, MIN_GAP: MIN_GAP, GAP_K: GAP_K, gap: gap,
+    tintRgb: tintRgb, tintFix: tintFix, cleanLayers: cleanLayers, fValues: fValues, presetF: presetF, roundOut: roundOut, fogOut: fogOut, fCurve: fCurve,
+    fogAt: fogAt, hazeAt: hazeAt, uniforms: uniforms, lookFog: lookFog, setLook: setLook, setMap: setMap, sliderLook: sliderLook,
+    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, looks: looks };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

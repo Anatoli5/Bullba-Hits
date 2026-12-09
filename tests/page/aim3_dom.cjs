@@ -11133,10 +11133,11 @@ function soundChecks() {
 
   // ONE OWNER, told at every change of the load (static). Each function of app.js that writes the load's state - the
   // reload, the magazine, the round loading back, the heat, the emulation being live - tells the sound itself or goes
-  // through one of the two owners of a reset (aimLoadFull, gunHeatReset), which tell; except the five that only carry
-  // the state on with the time or inside a shot (fireShot tells for them).
+  // through one of the two owners of a reset (aimLoadFull, gunHeatReset), which tell; except the seven that only carry
+  // the state on with the time or inside a shot (fireShot tells for them; magazineSettle and magazineShot are its
+  // magazine step, taken out of it 03.12 so tests/test_magazine_reload.cjs can drive it).
   const WRITES = /\b(aimReload|aimRefill|aimClip|aimClipSize|gunHeat|aimLive)\s*=[^=]|\bgunHeat\.(t|at|locked)\s*=[^=]/;
-  const CARRY = ['refillSettle', 'refillShot', 'heatNow', 'heatShot', 'reloadJustFinished'];
+  const CARRY = ['refillSettle', 'refillShot', 'magazineSettle', 'magazineShot', 'heatNow', 'heatShot', 'reloadJustFinished'];
   const writers = {};
   let fn = '';
   appSrc.split('\n').forEach(function (line) {

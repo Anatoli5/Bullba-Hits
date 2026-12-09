@@ -4317,8 +4317,7 @@
     var times = autoreloadTimes(a, rl);   // an autoloader under real reload, or null
     // Real reload (✸ sub-switch): a clip emptied earlier has been reloaded in full by now - the caller let this
     // round through only once that reload was over - so it starts again from a full clip.
-    if (times) refillSettle(now);
-    else if (aimClipSize > 1 && real && aimClip <= 0) aimClip = aimClipSize;
+    magazineSettle(times, real, now);
     // ✸: the round's place in the gun's burst (a pull starts one of what the magazine holds); the gap after it.
     // A single-shot gun that fires a burst - the Black Rock in its Burst mode, the one such gun of the client - fires the
     // whole burst: its magazine of one does not cap it (BACKLOG 37).
@@ -4340,25 +4339,8 @@
     // No reload in the record: the cooldown is unknown, so a hold fires once and waits for the release
     // instead of emptying a magazine at the frame rate.
     if (!rl) { aimReload = null; aimClipDry = true; }
-    else if (times) {
-      // An autoloader under real reload (the rule is with the ✸ code below): the round leaves the magazine and
-      // one starts loading back - the one already loading starts over - and the next round waits for the gap
-      // between rounds or, with the magazine empty, for that load, whose progress the ring then shows. An
-      // improved autoloader rested long enough loads that round faster (boostAt).
-      var cut = boostAt(a, rl.interval, now);
-      aimClip = Math.max(0, aimClip - 1);
-      refillShot(times, now, cut);
-      aimReload = aimClip > 0 ? {at: now, until: now + gap, clip: true}
-        : {at: aimRefill.at, until: Math.max(aimRefill.until, now + gap), clip: false};
-    } else if (aimClipSize > 1) {
-      aimClip = Math.max(0, aimClip - 1);
-      if (aimClip > 0) aimReload = {at: now, until: now + gap, clip: true};
-      // The last round of the clip. By default an empty clip simply stops the burst: the clip reload is NOT
-      // emulated (user, 20.09 - it would only annoy), letting go and pressing again starts from a full clip.
-      // Under real reload the whole reload runs instead, as in the game, and a held burst goes on after it.
-      else if (real) aimReload = {at: now, until: now + rl.reload, clip: false};
-      else { aimClipDry = true; aimReload = null; }
-    } else aimReload = more ? {at: now, until: now + gap, clip: true} : {at: now, until: now + rl.reload, clip: false};
+    else if (aimClipSize > 1) magazineShot(a, rl, times, gap, real, now);
+    else aimReload = more ? {at: now, until: now + gap, clip: true} : {at: now, until: now + rl.reload, clip: false};
     aimSoundTell(true);   // the load as this round left it: every readiness ahead is scheduled, the next round's first
     return true;
   }
@@ -4545,6 +4527,37 @@
     if (!aimRefill) return f;
     var wait = aimRefill.at + (Number(interval) || 0) + (Number(r.boostStartTime) || 0);
     return now >= wait && now >= aimRefill.until - (Number(r.boostResidueTime) || 0) ? f : 1;
+  }
+  // THE MAGAZINE AT A SHOT - the one owner of what a round does to the load of a gun of more than one round (fireShot calls
+  // the two in this order; tests/test_magazine_reload.cjs drives the same two). `times`: the autoloader's per-round times
+  // under real reload (autoreloadTimes), or null; `real`: realReload(); `gap`: the wait to the next round of this pull.
+  // Before the round: the magazine brought up to `now` - an autoloader's rounds come in on their own timers; a drum
+  // emptied under real reload has been reloaded in full by now (the caller let this round through only once that reload
+  // was over), so it starts again from a full clip.
+  function magazineSettle(times, real, now) {
+    if (times) refillSettle(now);
+    else if (aimClipSize > 1 && real && aimClip <= 0) aimClip = aimClipSize;
+  }
+  // The round leaves the magazine.
+  function magazineShot(a, rl, times, gap, real, now) {
+    if (times) {
+      // An autoloader under real reload: the round leaves the magazine and one starts loading back - the one already
+      // loading starts over - and the next round waits for the gap between rounds or, with the magazine empty, for that
+      // load, whose progress the ring then shows. An improved autoloader rested long enough loads that round faster (boostAt).
+      var cut = boostAt(a, rl.interval, now);
+      aimClip = Math.max(0, aimClip - 1);
+      refillShot(times, now, cut);
+      aimReload = aimClip > 0 ? {at: now, until: now + gap, clip: true}
+        : {at: aimRefill.at, until: Math.max(aimRefill.until, now + gap), clip: false};
+      return;
+    }
+    aimClip = Math.max(0, aimClip - 1);
+    if (aimClip > 0) aimReload = {at: now, until: now + gap, clip: true};
+    // The last round of the clip. By default an empty clip simply stops the burst: the clip reload is NOT
+    // emulated (user, 20.09 - it would only annoy), letting go and pressing again starts from a full clip.
+    // Under real reload the whole reload runs instead, as in the game, and a held burst goes on after it.
+    else if (real) aimReload = {at: now, until: now + rl.reload, clip: false};
+    else { aimClipDry = true; aimReload = null; }
   }
   // THE HEAT of the five Ares guns (outputs/gun-overheat-2026-09-22.md; the record carries the gun's own
   // numbers since the build after 0.7.26: aim.temperatureGun and aim.overheatGun). The client's rule:

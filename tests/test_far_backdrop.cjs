@@ -7,7 +7,7 @@
 //  - the map builder on Fjords as the mod copies it now (local fixture, tests/far_backdrop_fixture.py; skipped when
 //    absent): the extent 'chunks' keeps the objects and trees between 560 and 700 m, the default does not; the two are
 //    stored under different keys; the game's sky decodes to 4096x1024; without sky.dds the page draws the drawn sky.
-//  - the far relief (29.11, the outland's near cascade, Settings > outside > far relief): the fog float's switch, the
+//  - the far relief (29.11, the outland's near cascade, Settings > outside > far relief): the fog's switch, the
 //    page's module (web/playback/far-relief.js), the switch in Settings, the builder's mesh on the three maps the mod
 //    copies (local fixtures: Fjords, and Prokhorovka / Pilsen when tests/far_backdrop_fixture.py made them) - its hole
 //    under the map, its rim below the map's ground, its size; a map without the file has none.
@@ -66,81 +66,49 @@ ok('horizon: the picture\'s measured row (v 0.743) at eye level, the slider rais
   const v = S.eyeV(9, SKY), t = S.uv([Math.cos(9 * Math.PI / 180), Math.sin(9 * Math.PI / 180), 0], Object.assign({}, SKY, { v0: v }));
   assert.ok(near(t[1], 0.743), String(t));
 });
-// 29.11 after 1.44 (the user: from a camera beyond the border the whole map was in fog, the relief round the camera
-// not; a bright far band with the sky dark): the fog by where the point is - its settings carried in three.js's two fog
-// floats (sky.js fogNear / fogFar), its amount by the point's place (fogAt), the sky's by the view's elevation (skyFog)
-ok('the fog\'s two floats carry every setting exactly: haze, far, density, both brightnesses, share; start, gradient, height, look', () => {
-  const near = (a, b) => Math.abs(a - b) < 1e-9;
-  [false, true].forEach(h => [false, true].forEach(rc => [false, true].forEach(far => [0, 0.37, 1].forEach(d => [0, 0.7, 1.5].forEach(b => [0, 0.35, 1].forEach(mx => {
-    const n = S.fogNear({ haze: h, reach: rc, far, dens: d, fogB: b, skyB: 1.5 - b, mix: mx }), u = S.unfogNear(n);
-    assert.ok(n <= -1 && Number.isInteger(n) && -n < 16777216, 'an exact integer: ' + n);
-    assert.ok(u.haze === h && u.reach === rc && u.far === far && near(u.dens, d) && near(u.fogB, b) && near(u.skyB, 1.5 - b) && near(u.mix, mx), JSON.stringify(u));
-  }))))));
-  [['off', 0], ['drawn', 1], ['game', 2]].forEach(([m, g]) => [[0, 100, 10, 0], [400, 1500, 150, 1], [4000, 6000, 1000, 3], [0, 100, 210, 1.4]].forEach(([st, gr, h, k]) => {
-    const f = S.fogFar({ start: st, grad: gr, height: h, hazeK: k, look: m }), u = S.unfogFar(f);
-    assert.ok(f >= 0 && Number.isInteger(f) && f < 16777216 && u.start === st && u.grad === gr && u.height === h && near(u.hazeK, k) && u.look === g, f + ' ' + JSON.stringify(u));
-  }));
-  // 30.11 after 1.45: the reach and the haze strength added - both floats still exact (below 2^24 = 16 777 216)
-  assert.ok(S.ROOM.near === 16306248 && S.ROOM.far === 11808000 && S.ROOM.near < 16777216 && S.ROOM.far < 16777216, JSON.stringify(S.ROOM));
-  assert.ok(near(S.unfogFar(S.fogFar({ start: 0, grad: 100, height: 10 })).hazeK, S.HAZE_K.def), 'no strength given: the starting 1');
-  const d = S.unfogNear(S.fogNear({ dens: 7, fogB: 'x', skyB: -1 })), e = S.unfogFar(S.fogFar({ start: 9e9, grad: 0, height: 'x' }));
-  assert.ok(near(d.dens, 1) && near(d.fogB, S.FOGB.def) && near(d.skyB, 0) && near(d.mix, S.MIX.def) && e.start === 4000 && e.grad === 100 && e.height === S.FOG_HEIGHT.def && d.reach === false, 'out of range clamped, unreadable the default');
-  // the shader decodes them the same way (the same digits, the robust floor)
-  const g = S.FOG_GLSL({ ar: [-500, -500, 500, 500], y0: 0, E: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1 } });
-  assert.ok(/void surNear\( float x, out float phaze, out float preach, out float pfar, out float pdens, out float pfogB, out float pskyB, out float pmix \)/.test(g) &&
-    /void surFar\( float x, out float pstart, out float pgrad, out float pheight, out float phazeK, out float plook \)/.test(g) &&
-    / k = floor\( q \/ 101\.0 \); r = q - 101\.0 \* k; if \( r < 0\.0 \) \{ k -= 1\.0; r \+= 101\.0; \} else if \( r >= 101\.0 \) \{ k \+= 1\.0; r -= 101\.0; \}/.test(g) &&
-    / k = floor\( q \/ 16\.0 \);/.test(g) && !/q \+ 0\.5/.test(g), g.slice(0, 300));
+// 03.12 (BACKLOG 157): the fog's settings reach every material in shared uniform objects (sky.js uniforms / setLook /
+// setMap) - before, packed into three.js's two fog floats (full; their exactness tests went with them)
+ok('the fog\'s shared uniforms: Float32Arrays a look and the map\'s haze are written into, in place', () => {
+  const U = S.uniforms(), keep = {};
+  Object.keys(U).forEach(k => { assert.ok(U[k].value instanceof Float32Array, k); keep[k] = U[k].value; });
+  assert.strictEqual(U.uSfP.value.length, 4 * S.F_LAYERS * S.F_POINTS);
+  const o = S.setLook(U, S.sliderLook({ sky: 'drawn', skyB: 0.65, raise: 0, mix: 1, far: true, dens: 0.91, start: 0, grad: 100, height: 210, fogSky: 12, fogB: 0.55 }), { on: true, sky: null });
+  Object.keys(U).forEach(k => assert.strictEqual(U[k].value, keep[k], k + ': the same array (materials hold it by reference)'));
+  assert.ok(o.mode === 'drawn' && Array.from(U.uSfLook.value).map(v => +v.toFixed(4)).join() === '1,1,0.65,0.65', Array.from(U.uSfLook.value));
+  assert.ok(Math.abs(U.uSfX.value[0] - 0.91) < 1e-6 && U.uSfX.value[2] === 2 && U.uSfL.value[0] === 2 && U.uSfL.value[1] === 1, 'two layers, the ceiling the density');
+  S.setLook(U, S.sliderLook({ sky: 'drawn', dens: 0.91, start: 0, grad: 100, height: 210, fogSky: 12, fogB: 0.55 }), { on: false });
+  assert.ok(U.uSfX.value[0] === 0 && U.uSfS.value[1] === 0 && U.uSfLook.value[0] === 0, 'the surroundings off: no fog, no haze, no sky');
+  S.setMap(U, { haze: true, reach: false, k: 9, far: true });
+  assert.deepStrictEqual(Array.from(U.uSfMap.value), [1, 0, 3, 1], 'the map\'s haze, its reach, its strength clamped, the far relief');
   assert.ok(/vec3 lookHor\( float g, float mx, float b \)/.test(S.LOOK_GLSL) && /vec3 lookCol\( vec3 d, float g, float mx, float b \)/.test(S.LOOK_GLSL));
-});
-// 30.11 after 1.46 (found reading the code for the user's "the fog vanished once" on 1.46): 1.46's reach took fogNear
-// above 2^23 (picture share >= 0.55), where a float32 no longer holds q + 0.5 - the old digit floor((q + 0.5) / n) read an
-// odd q (the haze on) as q + 1: the haze off, the reach inverted. The shader's digits in float32 arithmetic (Math.fround
-// after every operation, as the GPU's highp float): the old way wrong on his values, the new one right on them and on
-// a sample of the whole range of both floats
-ok('the shader\'s digits in float32: exact over the whole range of both floats (the old .5 rounding failed above 2^23)', () => {
-  const f = Math.fround;
-  const NEAR = [2, 2, 2, 101, 31, 31, 21], FAR = [41, 60, 100, 16, 3];
-  const oldWay = (x, ns) => { let q = f(x); return ns.map((n, j) => { if (j === ns.length - 1) return q; const k = Math.floor(f(f(q + 0.5) / n)), d = f(q - f(n * k)); q = k; return d; }); };
-  const newWay = (x, ns) => { let q = f(x); return ns.map((n, j) => { if (j === ns.length - 1) return q; let k = Math.floor(f(q / n)), r = f(q - f(n * k)); if (r < 0) { k -= 1; r = f(r + n); } else if (r >= n) { k += 1; r = f(r - n); } q = k; return r; }); };
-  const exact = (x, ns) => ns.map((n, j) => { if (j === ns.length - 1) return x; const d = x % n; x = (x - d) / n; return d; });
-  // his values on 1.46: haze on, map only, the far relief off, 0.91 / 0.55 / 0.65, picture share 1
-  const x = -S.fogNear({ haze: true, reach: false, far: false, dens: 0.91, fogB: 0.55, skyB: 0.65, mix: 1 }) - 1;
-  assert.ok(x > 8388608 && x < 16777216, 'above 2^23: ' + x);
-  assert.notDeepStrictEqual(oldWay(x, NEAR), exact(x, NEAR), 'the old way reads his haze wrong');
-  assert.deepStrictEqual(oldWay(x, NEAR).slice(0, 2), [-1, 1], 'the haze bit -1 (off), the reach 1 (everywhere)');
-  assert.deepStrictEqual(newWay(x, NEAR), exact(x, NEAR), 'the new way reads it right');
-  [[NEAR, S.ROOM.near], [FAR, S.ROOM.far]].forEach(([ns, room]) => {
-    assert.strictEqual(ns.reduce((a, b) => a * b, 1), room, 'the sizes are sky.js\'s');
-    let bad = 0;
-    for (let i = 0; i < 400000; i++) { const v = i < 2000 ? room - 1 - i : Math.floor(Math.random() * room); if (JSON.stringify(newWay(v, ns)) !== JSON.stringify(exact(v, ns))) bad++; }
-    assert.strictEqual(bad, 0, 'no value read wrong of ' + room);
-  });
+  assert.ok(!('fogNear' in S) && !('fogFar' in S) && !('ROOM' in S) && !('skyFog' in S), 'the packing and 1.46\'s formula gone from sky.js');
 });
 ok('the fog by where the point is: nothing inside the box from any camera; from its start to full over the gradient; on the ground; far out a haze', () => {
-  const cfg = { ar: [-500, -500, 500, 500], y0: 0 }, F = { dens: 0.9, start: 400, grad: 1500, height: 150, sky: 12 };
+  const cfg = { ar: [-500, -500, 500, 500], y0: 0 }, F = S.lookFog(S.sliderLook({ dens: 0.9, start: 400, grad: 1500, height: 150, fogSky: 12, fogB: 0.55, skyB: 0.65 }));
+  const at = p => S.fogAt(cfg, p, F).total;
   // inside the box (and on the built margin nearer than the start): nothing - the function takes no camera at all
   assert.strictEqual(S.fogAt.length, 3, 'no camera among its inputs');
-  [[0, 0, 0], [499, -50, 499], [-500, 300, 0], [860, 0, 0], [900, 0, 900]].forEach(p => assert.deepStrictEqual(S.fogAt(cfg, p, F), [0, 0], String(p)));
-  // the user's case: a camera far beyond the border looks at the map - the map's points stay clear; the relief beside the
-  // camera is fogged by its own place
-  assert.ok(S.fogAt(cfg, [4000, 0, 0], F)[0] > 0.8, 'the relief 3.5 km out: in fog');
-  const a = S.fogAt(cfg, [1000, 0, 0], F)[0], b = S.fogAt(cfg, [1650, 0, 0], F)[0], c = S.fogAt(cfg, [2400, 0, 0], F)[0];
+  [[0, 0, 0], [499, -50, 499], [-500, 300, 0], [860, 0, 0], [780, 0, 780]].forEach(p => assert.strictEqual(at(p), 0, String(p)));
+  assert.ok(at([4000, 0, 0]) > 0.8, 'the relief 3.5 km out: in fog');
+  const a = at([1000, 0, 0]), b = at([1650, 0, 0]), c = at([2400, 0, 0]);
   assert.ok(a > 0 && a < b && b < c && Math.abs(c - 0.9) < 1e-9, 'start 400 m, full (the density) at 1900 m beyond: ' + [a, b, c]);
-  // lying on the ground: thinner with height above the map's mean ground, full below it
-  const lo = S.fogAt(cfg, [2400, -80, 0], F)[0], mid = S.fogAt(cfg, [2400, 150, 0], F)[0], hi = S.fogAt(cfg, [2400, 450, 0], F)[0];
+  const lo = at([2400, -80, 0]), mid = at([2400, 150, 0]), hi = at([2400, 450, 0]);
   assert.ok(Math.abs(lo - 0.9) < 1e-9 && Math.abs(mid - 0.9 / Math.E) < 1e-6 && hi < mid, [lo, mid, hi].join(' '));
-  // far out (from start + gradient to FAR_K times that) the general haze: height no longer matters, colour the far one
-  const w0 = S.fogAt(cfg, [2400, 450, 0], F)[1], far = S.fogAt(cfg, [500 + S.FAR_K * 1900, 900, 0], F);
-  assert.ok(w0 === 0 && far[1] === 1 && Math.abs(far[0] - 0.9) < 1e-9, w0 + ' ' + far);
-  assert.deepStrictEqual(S.fogAt(cfg, [9000, 0, 0], Object.assign({}, F, { dens: 0 })), [0, 0], 'density 0: no fog');
-  // the sky sphere: the density at and under the horizon (where the far fog meets it), dying off above
-  assert.ok(S.skyFog(F, -0.3) === 0.9 && S.skyFog(F, 0) === 0.9 && S.skyFog(F, 0.01) < 0.9 && S.skyFog(F, 0.01) > S.skyFog(F, 0.05) && S.skyFog(F, 0.6) < 0.9 / 9, 'by elevation');
-  assert.ok(S.skyFog(Object.assign({}, F, { dens: 0 }), -1) === 0);
+  // far out (from start + gradient to FAR_K times that) the general haze: height no longer matters, its colour the sky's
+  const far = S.fogAt(cfg, [500 + S.FAR_K * 1900, 900, 0], F);
+  assert.ok(Math.abs(far.total - 0.9) < 1e-9 && Math.abs(far.b - 0.65) < 1e-9 && Math.abs(S.fogAt(cfg, [2400, 450, 0], F).b - 0.55) < 1e-9, JSON.stringify(far));
+  assert.strictEqual(S.fogAt(cfg, [9000, 0, 0], S.lookFog(S.sliderLook({ dens: 0, start: 0, grad: 100, height: 210 }))).total, 0, 'density 0: no fog');
+  // 03.12: the corners rounded - a point on the corner's diagonal is as fogged as one on a side at its Euclidean distance
+  const d = 1000 / Math.SQRT2;
+  assert.ok(Math.abs(at([500 + d, 0, 500 + d]) - at([1500, 0, 0])) < 1e-12 && at([500 + d, 0, 500 + d]) < at([500 + d, 0, 0]) + 1, 'round level lines');
+  // the sky's haze: the density at and under the horizon (where the far fog meets it), dying off above
+  assert.ok(S.hazeAt(F, -0.3) === 0.9 && S.hazeAt(F, 0) === 0.9 && S.hazeAt(F, 0.01) < 0.9 && S.hazeAt(F, 0.01) > S.hazeAt(F, 0.05) && S.hazeAt(F, 0.6) < 0.9 / 9, 'by elevation');
   // the GLSL holds the same structure with the map's constants; no ray-integrated fog left
   const g = S.FOG_GLSL(Object.assign({ E: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1 } }, cfg));
-  assert.ok(/vec2 fogAt\( vec3 p, float de, float st, float gr, float h \)/.test(g) && /float skyFog\( float e, float de, float k \)/.test(g) && g.indexOf('-500.0') > 0 &&
-    g.indexOf(S.FAR_K.toFixed(1) + ' * e') > 0 && !/fogOD|fogSeg/.test(g), g);
+  assert.ok(/vec4 sfAt\( vec3 c, vec3 w \)/.test(g) && /vec3 sfSky\( vec3 sc, vec3 d \)/.test(g) && /vec3 sfBehind\( vec3 d \)/.test(g) && g.indexOf('-500.0') > 0 &&
+    /if \( uSfX\.x <= 0\.0 \|\| r <= 0\.0 \) return vec4\( 0\.0 \);/.test(g) && /uniform vec4 uSfP\[ 48 \];/.test(g) && !/fogOD|fogSeg|fogAt\(|skyFog/.test(g), g);
+  // the arrays indexed by loop indices only (l, i): no index from a function's argument
+  assert.ok((g.match(/uSf[PLT]\[ [^\]]+ \]/g) || []).every(x => /^uSf[PLT]\[ (48|4|l|l \* 12( \+ i( \+ 1)?)?) \]$/.test(x)), (g.match(/uSf[PLT]\[ [^\]]+ \]/g) || []).join(' '));
   assert.ok(!('fogOD' in S) && !('look' in S) && !('HAZE' in S), 'the 1.44 fog and the horizon haze gone from sky.js');
 });
 ok('the map\'s own haze: along the view ray as round 5d (its strength k), from the start distance on, only inside the playable box\'s column', () => {
@@ -169,34 +137,26 @@ const html = read('web/playback.html'), js = read('web/playback/playback.js');
 // height 210 the old rule's rate was 4 x 100 / 210 = 1.9, a third only at 30 degrees): the haze's height on the sky is a
 // slider of its own, in degrees - the elevation at which the haze has thinned to a third of the density
 ok('the sky\'s haze: a third of the density at the slider\'s degrees, whatever the ground sliders; full at the horizon', () => {
-  const sin = d => Math.sin(d * Math.PI / 180), his = { dens: 0.91, start: 0, grad: 100, height: 210 };
+  const sin = d => Math.sin(d * Math.PI / 180), his = { dens: 0.91, start: 0, grad: 100, height: 210 }, FF = o => S.lookFog(S.sliderLook(o));
   assert.ok(Math.abs(4 * 100 / 210 - 1.9) < 0.01 && Math.abs(Math.log(3) / Math.tan(30 * Math.PI / 180) - 1.9) < 0.01, 'his case before: a third at about 30 degrees');
   [1, 5, 12, 30, 45].forEach(deg => {
-    const F = Object.assign({}, his, { sky: deg });
-    assert.ok(Math.abs(S.skyFog(F, sin(deg)) - 0.91 / 3) < 1e-9, deg + ': a third there ' + S.skyFog(F, sin(deg)));
-    assert.ok(S.skyFog(F, 0) === 0.91 && S.skyFog(F, -0.2) === 0.91, deg + ': the full density at and under the horizon (the ground fog meets it)');
-    // the ground sliders no longer change it
+    const F = FF(Object.assign({}, his, { fogSky: deg }));
+    assert.ok(Math.abs(S.hazeAt(F, sin(deg)) - 0.91 / 3) < 1e-9, deg + ': a third there ' + S.hazeAt(F, sin(deg)));
+    assert.ok(S.hazeAt(F, 0) === 0.91 && S.hazeAt(F, -0.2) === 0.91, deg + ': the full density at and under the horizon (the ground fog meets it)');
+    // exactly 1.46's rule dens x exp(-ln 3 tan e / tan(deg)) at the sliders' softness 0.5
+    [0.05, 0.2, 0.6].forEach(e => assert.ok(Math.abs(S.hazeAt(F, e) - 0.91 * Math.exp(-Math.log(3) / Math.tan(deg * Math.PI / 180) * e / Math.sqrt(1 - e * e))) < 1e-12, deg + ' ' + e));
     [{ start: 4000 }, { grad: 6000 }, { height: 10 }, { start: 400, grad: 1500, height: 150 }].forEach(g =>
-      assert.strictEqual(S.skyFog(Object.assign({}, F, g), sin(deg / 2)), S.skyFog(F, sin(deg / 2)), deg + ' ' + JSON.stringify(g)));
+      assert.strictEqual(S.hazeAt(FF(Object.assign({}, his, { fogSky: deg }, g)), sin(deg / 2)), S.hazeAt(F, sin(deg / 2)), deg + ' ' + JSON.stringify(g)));
   });
-  const lo = Object.assign({}, his, { sky: 12 }), hi = Object.assign({}, his, { sky: 30 });
-  assert.ok(S.skyFog(lo, sin(20)) < S.skyFog(hi, sin(20)) / 2, 'lower: more of the sky clear at 20 degrees');
+  assert.ok(S.hazeAt(FF(Object.assign({}, his, { fogSky: 12 })), sin(20)) < S.hazeAt(FF(Object.assign({}, his, { fogSky: 30 })), sin(20)) / 2, 'lower: more of the sky clear at 20 degrees');
   assert.deepStrictEqual([S.FOG_SKY.min, S.FOG_SKY.max, S.FOG_SKY.def, S.FOG_SKY.step], [1, 45, 12, 1]);
-  assert.ok(S.skyK(99) === S.skyK(45) && S.skyK('x') === S.skyK(12), 'clamped, unreadable the starting 12');
-  // the drawn sky's grey band follows the same slider: as before at 12, pressed down / lifted proportionally (by angle),
-  // its upper edge capped below the zenith, never a hard line (lower < upper)
-  const deg = x => Math.asin(x) * 180 / Math.PI;
-  assert.deepStrictEqual(S.bandEdges(12), [0.03, 0.45], 'at the starting 12: the band as before');
-  assert.deepStrictEqual(S.bandEdges('x'), [0.03, 0.45]);
-  [1, 3, 6, 24].forEach(d => { const b = S.bandEdges(d); assert.ok(Math.abs(deg(b[1]) - deg(0.45) * d / 12) < 1e-9 && Math.abs(deg(b[0]) - deg(0.03) * d / 12) < 1e-9, d + ': ' + b); });
-  assert.ok(Math.abs(deg(S.bandEdges(45)[1]) - 80) < 1e-9 && S.bandEdges(99)[1] === S.bandEdges(45)[1], 'capped at 80 degrees');
-  for (let d = 1; d <= 45; d++) { const b = S.bandEdges(d); assert.ok(b[0] > 0 && b[1] - b[0] > 0.03, d + ': ' + b); if (d > 1) assert.ok(b[1] >= S.bandEdges(d - 1)[1]); }
-  assert.ok(/smoothstep\( uBand\.x, uBand\.y, e \)/.test(js) && /uniform vec2 uBand;/.test(js) && /skyU\.uBand\.value\.fromArray\(BullbaSky\.bandEdges\(F\.sky\)\);/.test(js) &&
-    /'const vec2 uBand = vec2\( ' \+ BullbaSky\.bandEdges\(BullbaSky\.FOG_SKY\.def\)/.test(js), 'the sphere by the slider; the fog chunk the starting band');
+  assert.ok(FF(Object.assign({}, his, { fogSky: 99 })).bandH === 45 && FF(Object.assign({}, his, { fogSky: 'x' })).bandH === 12, 'clamped, unreadable the starting 12');
+  // 1.46's drawn sky band (bandEdges) is gone: the product's drawn sky is clean under the haze
+  assert.ok(!('bandEdges' in S));
+  assert.ok(!/uBand/.test(js) && /sc = mix\( sfDrawn\( sd \), sc, uSkyMix \);/.test(js), 'the sphere\'s drawn sky clean (sky.js sfDrawn)');
   assert.ok(/smoothstep\( 0\.03, 0\.45, e \)/.test(js), 'the game colours\' band unchanged (the picture keeps its own haze)');
-  // the ground fog by the point's place takes no part of it
   const cfg = { ar: [-500, -500, 500, 500], y0: 0 };
-  assert.deepStrictEqual(S.fogAt(cfg, [2400, 100, 0], Object.assign({}, lo)), S.fogAt(cfg, [2400, 100, 0], Object.assign({}, hi)), 'the ground fog the same');
+  assert.deepStrictEqual(S.fogAt(cfg, [2400, 100, 0], FF(Object.assign({}, his, { fogSky: 12 }))), S.fogAt(cfg, [2400, 100, 0], FF(Object.assign({}, his, { fogSky: 30 }))), 'the ground fog the same');
 });
 ok('the starting values are the user\'s tuned 1.45 fog; the switch, the sky choice and the far relief stay off', () => {
   assert.deepStrictEqual([S.FOG.def, S.FOG_START.def, S.FOG_GRAD.def, S.FOG_HEIGHT.def, S.FOGB.def, S.BRIGHT.def, S.RAISE.def, S.MIX.def], [0.91, 0, 100, 210, 0.55, 0.65, 0, 1]);
@@ -231,7 +191,7 @@ ok('the map\'s haze: "everywhere" counts the whole ray as 1.44 did, more than "m
   assert.ok(/<div class="srow sub"><label title="Haze reach&#10;[^"&]+\.&#10;• [^"]*">reach <select id="sel-haze-reach"><option value="map" selected>map only<\/option><option value="all">everywhere<\/option><\/select>/.test(html), 'reach: map only by default');
   assert.ok(/everywhere: [^"]*a camera far out past the border sees the map through/.test(html), 'its drawback said in a tooltip point');
   assert.ok(/\$\('sel-haze-reach'\)\.disabled = \$\('rng-haze-k'\)\.disabled = !hazeOn;/.test(js), 'disabled while the haze is off');
-  assert.ok(/var reach = \$\('sel-haze-reach'\)\.value === 'all', hazeK = skySlider\('rng-haze-k', BullbaSky\.HAZE_K\);/.test(js));
+  assert.ok(/BullbaSky\.setMap\(FOG_U, \{ haze: hazeOn, reach: \$\('sel-haze-reach'\)\.value === 'all', k: skySlider\('rng-haze-k', BullbaSky\.HAZE_K\), far: farOn \}\);/.test(js));
 });
 
 // ---------------------------------------------------------------- the page's controls and the settings store
@@ -257,20 +217,19 @@ ok('Settings > Surroundings: the sky\'s and the fog\'s sliders with sky.js\'s ra
   });
   assert.strictEqual(S.BRIGHT.min, 0, 'the sky\'s brightness down to 0 (the user on 1.44: to match a black fog)');
   assert.ok(!/rng-sky-haze|sky-haze-v/.test(html) && !/\$\('rng-sky-haze'\)|uSkyHz/.test(js), 'the horizon haze slider gone (the fog\'s elevation rule covers it)');
-  // every material: the fog chunk's own mode - the map's haze, the fog by the point's place, the rim fade
-  assert.ok(/surApply\( gl_FragColor\.rgb, - fogNear, fogFar \)/.test(js) &&     /surNear\( n - 1\.0, hz, rc, fr, de, fb, sb, mx \); surFar\( f, st, gr, fh, hk, g \);/.test(js), 'the chunk decodes the two floats');
-  assert.ok(/vec2 a = fogAt\( p, de, st, gr, fh \); col = mix\( col, mix\( lookHor\( g, mx, fb \), lookHor\( g, mx, sb \), a\.y \), a\.x \);/.test(js),
-    'near fog at the fog\'s brightness, far fog at the sky\'s: the sky\'s horizon colour as shown');
-  assert.ok(/vec3 behind = lookCol\( normalize\( w \), g, mx, sb \);/.test(js) && /col = mix\( col, behind, 1\.0 - exp\( - hazeOD\( c, w, rc, hk \) \) \)/.test(js), 'the haze into what lies behind at the sky\'s brightness');
-  assert.ok(/if \( de > 0\.0 \) \{ vec2 a = fogAt/.test(js), 'no fog work with the density 0 (the switch off)');
-  // the sky sphere: the elevation rule into the same far colour
-  assert.ok(/sc \*= uSkyB;/.test(js) && /mix\( sc, lookHor\( uSkyGame > 0\.5 \? 2\.0 : 1\.0, uSkyMix, uSkyB \), skyFog\( e, uFogD, uFogK \) \)/.test(js), 'the sphere into the far fog\'s colour by elevation');
-  assert.ok(/sc = mix\( skyCol5d\( sd, 1\.0 \), sc, uSkyMix \);/.test(js), 'the picture\'s share against the drawn sky');
+  // every material: the fog chunk's own mode - the map's haze, the fog by the point's place, the rim fade - its settings
+  // in the shared uniforms given to every material through three.js's ShaderLib (03.12)
+  assert.ok(/surApply\( gl_FragColor\.rgb \)/.test(js) && /var FOG_U = BullbaSky\.uniforms\(\);/.test(js) &&
+    /Object\.keys\(T\.ShaderLib\)\.forEach\(function \(k\) \{ Object\.assign\(T\.ShaderLib\[k\]\.uniforms, FOG_U\); \}\);/.test(js), 'the chunk reads the shared uniforms');
+  assert.ok(js.indexOf('var FOG_U = BullbaSky.uniforms();') < js.indexOf('function setupHaze()'), 'given before any program is made');
+  assert.ok(/vec4 a = sfAt\( c, w \); col = mix\( col, a\.yzw, a\.x \);/.test(js), 'the fog in its layers\' colour');
+  assert.ok(/vec3 behind = sfBehind\( normalize\( w \) \);/.test(js) && /if \( uSfMap\.x > 0\.5 \) col = mix\( col, behind, 1\.0 - exp\( - hazeOD\( c, w, uSfMap\.y, uSfMap\.z \) \) \)/.test(js), 'the haze into what lies behind');
+  // the sky sphere: the look's haze band
+  assert.ok(/sc \*= uSkyB;/.test(js) && /gl_FragColor = vec4\( sfSky\( sc, vec3\( sd\.x, sd\.y, - sd\.z \) \), 1\.0 \);/.test(js), 'the sphere under the haze band');
   assert.strictEqual((js.match(/BullbaSky\.FOG_GLSL\(FOG_CFG\)/g) || []).length, 2, 'the one fog in both shaders');
-  assert.ok(!/fogOD|fogDens\(|skyLook|hazeFactor/.test(js), 'no ray-integrated fog left in the page');
-  assert.ok(/scene\.fog\.near = BullbaSky\.fogNear\(\{ haze: hazeOn, reach: reach, far: farOn, dens: dens, fogB: fogB, skyB: bright, mix: mix \}\)/.test(js) &&
-    /scene\.fog\.far = BullbaSky\.fogFar\(\{ start: F\.start, grad: F\.grad, height: F\.height, hazeK: hazeK, look: skyMode \}\)/.test(js));
-  assert.ok(/skyU\.uFogK\.value = BullbaSky\.skyK\(F\.sky\);/.test(js) && /sky: skySlider\('rng-fog-sky', BullbaSky\.FOG_SKY\)/.test(js), 'the sky\'s haze height by its own slider');
+  assert.ok(!/fogOD|fogDens\(|skyLook|hazeFactor|fogNear\(|fogFar\(|surNear|skyFog/.test(js), 'no packed floats, no 1.46 formula left in the page');
+  assert.ok(/var sur = \$\('sw-surround'\)\.checked, o = BullbaSky\.setLook\(FOG_U, look, \{ on: sur, sky: skyTexture \? mapData\.sky : null \}\);/.test(js) &&
+    /drawLook\(fogLooks\.drawn\(\) \|\| BullbaSky\.sliderLook\(\{ sky: skyChoice,/.test(js) && /fogSky: skySlider\('rng-fog-sky', BullbaSky\.FOG_SKY\)/.test(js), 'the sliders one look, drawn by the one entry');
   ['rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-mix', 'rng-sky-bright'].forEach(id => {
     const m = new RegExp('<label title="([^"]*)">[^<]*<input type="range" id="' + id + '"').exec(html); assert.ok(m, id);
     assert.ok(/^[^&]+&#10;[^&]+\.&#10;• /.test(m[1]) && /experimental/i.test(m[1]), id + ': title, one sentence, points, experimental');
@@ -297,7 +256,7 @@ ok('top line: the surroundings switch, off by default; the sky choice off / draw
   assert.ok(/#sw-surround, #rng-foliage/.test(js) && !/#sel-sky, #rng-foliage/.test(js), 'the store keeps the switch (the choice inside #settings)');
   assert.ok(/\$\('sw-surround'\)\.onchange = function \(\) \{ if \(skyMesh\) applySky\(\); \};/.test(js), 'handled');
   // off: no sky, no fog, no far relief - and so no far pass (fitDepth: no sky, no layer on)
-  assert.ok(/skyMode = sur \? natural : 'off'; skyOn = skyMode !== 'off';/.test(js) && /farOn = sur && \$\('sw-far'\)\.checked && farLayers\.length > 0;/.test(js) && /var dens = sur \? F\.dens : 0;/.test(js), 'the switch gates all three');
+  assert.ok(/skyMode = o\.mode; skyOn = skyMode !== 'off';/.test(js) && /farOn = sur && o\.far && farLayers\.length > 0;/.test(js) && /on: sur/.test(js), 'the switch gates all three');
   assert.ok(/sky: !!\(skyMesh && skyOn\)/.test(js) && /on: farOn \}/.test(js), 'the depth split sees only what is shown');
   // 29.11 after 1.44 (the user): the "?" no longer lists the top line's elements - in help mode each explains itself on a click
   assert.ok(/<label title="Surroundings[^"]*"><input type="checkbox" id="sw-surround">/.test(html), 'help mode explains it on a click (its own words)');
@@ -324,7 +283,7 @@ ok('Settings: the far relief switch in Surroundings under the sky choice, off by
   assert.ok(html.indexOf('playback/far-relief.js') > 0 && html.indexOf('playback/far-relief.js') < html.indexOf('playback/playback.js'), 'far-relief.js before playback.js');
   assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far\);/.test(js), 'built after the ground');
   assert.ok(/far: A\.far \|\| null/.test(js), 'the arena record\'s far relief reaches the map data');
-  assert.ok(/fr > 0\.5 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
+  assert.ok(/uSfMap\.w > 0\.5 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
 });
 ok('far-relief.js: usable records, the fade to the cascade\'s nearest edge, linear colours, the mesh hidden and shadowless', () => {
   vm.runInThisContext(read('web/playback/far-relief.js'), { filename: 'far-relief.js' });
