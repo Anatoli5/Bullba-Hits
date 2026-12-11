@@ -71,4 +71,12 @@ ok('the page: the file loaded by a removed script tag about once a second, the r
   JSON.parse(set[1].replace(/'/g, '"')).forEach(id => assert.ok(html.indexOf('id="' + id + '"') > sur, id + ' in Surroundings'));
   assert.ok(/FOG_LOOK_SET\.forEach\(function \(id\) \{ \$\(id\)\.disabled = on; \}\);/.test(js) && /\$\('row-fog-look'\)\.hidden = !ns\.length;/.test(js), 'greyed while a file look is drawn; the row only with looks');
 });
+// The user's case, 1.48 (09.12): with no looks file at all the row "fog look" stood in Settings with "sliders" alone -
+// the row's `hidden` was overridden by the rows' own `display:flex`. A hidden row of Settings must not be displayed.
+ok('the page: a hidden Settings row is not displayed (the fog look row without a file)', () => {
+  const html = read('web/playback.html');
+  const flex = /#settings \.srow \{[^}]*display:flex/.test(html), off = /#settings \.srow\[hidden\] \{ display:none; \}/.test(html);
+  assert.ok(!flex || off, 'the rows are display:flex, so `hidden` needs its own rule: #settings .srow[hidden] { display:none; }');
+  assert.ok(html.indexOf('#settings .srow[hidden]') > html.indexOf('#settings .srow {'), 'the rule stands after the rows\' own, so it wins');
+});
 console.log('# ' + passed + ' passed');

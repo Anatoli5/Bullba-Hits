@@ -22,6 +22,12 @@
 //          page input, their sums, the perks' summed deviations and sums, the mass of the fitted devices in kg and
 //          the catalogue rows of the fitted devices; absent = nothing fitted
 //   crew   crewFactors(): the factor of every role and `camouflage`, the Concealment factor
+//   state  the factor sets of the vehicle's mode button in force (BACKLOG 163: the rocket booster, an ability, the
+//          stance, the fury...), multiplied into one set by the page's own xiApply - the very factors the aim circle,
+//          the movement and the reload take: the emulator's keys (ballistics.js NO_MODS), `power` (the booster's
+//          engine factor) and the stance's km/h as speedForwardAdd / speedBackwardAdd in m/s; absent = the button off.
+//          A row the sets give no factor for stays as it is; a factor of 0 (the gyro's stabilisation, the pillbox's
+//          speed) is kept
 //
 // Units are the client's (radians, m/s, W, kg); what is shown is the garage's (degrees, km/h, hp, t, %).
 (function (root) {
@@ -190,6 +196,10 @@
     function amp(k) { return 1 + (Number(perk[k]) || 0); }
     function padd(k) { return Number(perkAdd[k]) || 0; }
     function own(k) { var v = a ? Number(a[k]) : NaN; return v > 0 && isFinite(v) ? v : 1; }
+    // The mode button's factor of key k in force (input.state), 1 without one; the km/h it adds to a speed cap.
+    var st = input.state || null;
+    function sf(k) { var v = st && st[k] !== null && st[k] !== undefined && st[k] !== '' ? Number(st[k]) : NaN; return isFinite(v) && v >= 0 ? v : 1; }
+    function sKmh(k) { return st ? (Number(st[k]) || 0) * KMH : 0; }
     var g = crew.gunner || 1, l = crew.loader || 1, d = crew.driver || 1, c = crew.commander || 1;
     var out = {kind: loading(a), missing: {}};
     var turret = t && pair && Array.isArray(t.turrets) ? t.turrets[pair.turret] || null : null;
@@ -199,7 +209,7 @@
     var shell = input.shell || (input.shells && input.shells[0]) || null;
     var alpha = shell ? num(shell.alpha) : null;
     out.avgDamage = alpha > 0 ? rp(alpha) : null;
-    var rl = a && R && R.reloadSeconds ? R.reloadSeconds(a, {reload: mul('reloadTimeFactor') / l}) : null;
+    var rl = a && R && R.reloadSeconds ? R.reloadSeconds(a, {reload: mul('reloadTimeFactor') / l * sf('reload'), magazineReload: sf('magazineReload')}) : null;
     var spm = null, spmMin = null;
     if (rl) {
       // T in the garage's own order: the devices and the crew (inside reloadSeconds), the mechanics' extra reload,
@@ -279,20 +289,20 @@
     if (a && a.dispersion > 0) {
       // Rounded to four places BEFORE Armorer (params 1172); the stabilisation terms are the client's own units
       // turned into the ones players know: per km/h and per degree a second (KNOWLEDGE section 17, AMX 50 B).
-      out.shotDispersionAngle = dr(a.dispersion * own('multFactor') * mul('multFactor') / g * 100, 4) * amp('multFactor');
-      var additive = own('additiveFactor') * mul('additiveFactor');
-      out.stabMovement = num(a.movementFactor) !== null ? a.movementFactor * KMH_TO_MS * additive * mul('movementFactor') * amp('movementFactor') : null;
-      out.stabRotation = num(a.rotationFactor) !== null ? a.rotationFactor / DEG * additive * mul('rotationFactor') * amp('rotationFactor') : null;
-      out.stabTurret = num(a.turretRotationFactor) !== null ? a.turretRotationFactor / DEG * additive * mul('turretRotationFactor') * amp('turretRotationFactor') : null;
+      out.shotDispersionAngle = dr(a.dispersion * own('multFactor') * mul('multFactor') * sf('mult') / g * 100, 4) * amp('multFactor');
+      var additive = own('additiveFactor') * mul('additiveFactor') * sf('additive');
+      out.stabMovement = num(a.movementFactor) !== null ? a.movementFactor * KMH_TO_MS * additive * mul('movementFactor') * sf('movement') * amp('movementFactor') : null;
+      out.stabRotation = num(a.rotationFactor) !== null ? a.rotationFactor / DEG * additive * mul('rotationFactor') * sf('rotation') * amp('rotationFactor') : null;
+      out.stabTurret = num(a.turretRotationFactor) !== null ? a.turretRotationFactor / DEG * additive * mul('turretRotationFactor') * sf('turret') * amp('turretRotationFactor') : null;
       // x the field modification's miscAttrs afterShot (23.09, the agent fieldmods; 1 without one).
-      out.stabAfterShot = num(a.afterShotFactor) !== null ? a.afterShotFactor * additive * mul('afterShotFactor') : null;
+      out.stabAfterShot = num(a.afterShotFactor) !== null ? a.afterShotFactor * additive * mul('afterShotFactor') * sf('afterShot') : null;
     }
-    if (a && a.aimingTime > 0) out.aimingTime = a.aimingTime * own('aimingTimeFactor') * mul('aimingTimeFactor') / g * amp('aimingTimeFactor');
+    if (a && a.aimingTime > 0) out.aimingTime = a.aimingTime * own('aimingTimeFactor') * mul('aimingTimeFactor') * sf('aimingTime') / g * amp('aimingTimeFactor');
 
     // ---- Mobility ------------------------------------------------------------------------------------------
     // The client's own order, radians first and degrees(x) = x * (180 / pi) last: 25 deg x 1.043 is 26.074999... and
     // rounds to 26.07, where x * 180 / pi would give 26.075 and 26.08 (IS-7, ttx-formulas section 10).
-    if (a && a.turretRotationSpeed > 0) out.turretRotationSpeed = dr(a.turretRotationSpeed * (g * mul('turretRotationSpeed')) * DEG, 2) * amp('turretRotationSpeed');
+    if (a && a.turretRotationSpeed > 0) out.turretRotationSpeed = dr(a.turretRotationSpeed * (g * mul('turretRotationSpeed')) * sf('turretSpeed') * DEG, 2) * amp('turretRotationSpeed');
     // The garage divides the chassis's nominal turn by the mean terrain factor, which is how the driver (1/f) and
     // the grousers become a faster hull (params 231-249, 1481). A wheeled vehicle that cannot turn on the spot has
     // no such figure; the garage shows the steering lock of its wheels instead (params 251).
@@ -304,13 +314,14 @@
     if (modes.wheeled && !modes.onSpotRotation) {
       out.chassisRotationSpeed = null;
       out.maxSteeringLockAngle = modules.chassis ? num(modules.chassis.maxSteeringLockAngle) : null;
-    } else if (a && a.hullRotationSpeed > 0) out.chassisRotationSpeed = a.hullRotationSpeed * mul('hullRotationSpeed') * DEG / avgTrf * amp('hullRotationSpeed');
+    } else if (a && a.hullRotationSpeed > 0) out.chassisRotationSpeed = a.hullRotationSpeed * mul('hullRotationSpeed') * sf('hullSpeed') * DEG / avgTrf * amp('hullRotationSpeed');
     // params __speedLimits 1205-1225: the devices' km/h inside the rounding, Engineer's outside it; the
     // vehicle/maxSpeed factor is not applied by the garage.
-    if (a && a.speedForward > 0) out.speedLimits = [dr(a.speedForward * KMH + add('speedForward'), 2) + padd('speedForward'),
-      a.speedBackward > 0 ? dr(a.speedBackward * KMH + add('speedBackward'), 2) + padd('speedBackward') : null];
+    // The mode button's caps in battle (input.state; ballistics.js motionLimits): its km/h added, then its factors on the cap.
+    if (a && a.speedForward > 0) out.speedLimits = [(dr(a.speedForward * KMH + add('speedForward'), 2) + padd('speedForward') + sKmh('speedForwardAdd')) * sf('speed') * sf('forwardSpeed'),
+      a.speedBackward > 0 ? (dr(a.speedBackward * KMH + add('speedBackward'), 2) + padd('speedBackward') + sKmh('speedBackwardAdd')) * sf('speed') * sf('backwardSpeed') : null];
     var power = modules.engine ? num(modules.engine.power) : null;
-    out.enginePower = power > 0 ? rp(power * mul('enginePower') / HP_W) : null;   // Engineer: no power figure in this client
+    out.enginePower = power > 0 ? rp(power * mul('enginePower') * sf('power') / HP_W) : null;   // Engineer: no power figure in this client
     out.vehicleWeight = pair && pair.weight > 0 ? (Number(pair.weight) + (Number(fx.weight) || 0)) / 1000 : null;
     out.enginePowerPerTon = out.enginePower && out.vehicleWeight ? dr(out.enginePower / out.vehicleWeight, 2) : null;
     var tr = modules.chassis && Array.isArray(modules.chassis.terrainResistance) ? modules.chassis.terrainResistance.map(Number) : null;

@@ -2,6 +2,11 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.50 (2026-12-10)
+
+- Hits: the characteristics panel now follows the vehicle's mode button: with an ability, stance or mode on (the rocket booster, for one), the figures it changes show their changed values and are marked; off, the plain figures return.
+- Replays: the "fog look" row in Settings > Surroundings no longer shows when there is no looks file.
+
 ## 1.49 (2026-12-09)
 
 - Hits: a shot that bounces inside the vehicle and stops at a second plate is now drawn as one connected tracer: the second stretch leaves from the first contact and turns at the bounce, instead of a separate dashed line that started beside the first contact.

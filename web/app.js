@@ -5805,6 +5805,16 @@
     });
     return mods;
   }
+  // The factor sets in force for the characteristics panel (BACKLOG 163): the same sets the circle and the reload take,
+  // multiplied by xiApply into one set of the emulator's keys - handed to BullbaTtx.values() as `state` - with a signature
+  // the panel's memo and repaint read; null with the button off, for the collision model (no button) and in plain view
+  // for a mechanic of the battle alone (xiNow).
+  function xiPanelState() {
+    if (ttxSide === TTX_TARGET) return null;
+    var mods = xiApply({}), keys = Object.keys(mods).sort();
+    if (!keys.length) return null;
+    return {mods: mods, kind: xiMech ? xiMech.spec.kind : '', sig: keys.map(function (k) { return k + '=' + mods[k]; }).join(',')};
+  }
   // The mode the emulated vehicle is in: 1 in the second mode and in the Strv 107-12's pillbox, 0 in travel - the
   // switch starts from the recorded state, so until the first press this is the recorded mode. aimOfHit then takes the
   // other descriptor's block (modeAimOf). undefined - the recorded mode decides, as without ✸ - for every other vehicle
@@ -6168,6 +6178,13 @@
       var ownKey = own ? 'own|' + ttxType + '|' + i + '|' + ttxModeOn() : '';
       if (ownKey !== xiPaintKey) { xiPaintKey = ownKey; xiTitleKey = ''; if (own) ttxPaintOwnMode(b, pair); }
       return;
+    }
+    // The panel follows the sets in force (BACKLOG 163): painted again when they change - a press, the end of an ability,
+    // a stack, a level of fury - never per frame. The signature is taken before the paint, so the paint's own call here
+    // finds nothing to do.
+    if (ttxData && TTX && ttxSide !== TTX_TARGET) {
+      var xs = xiPanelState(), sig = xs ? xs.sig : '';
+      if (sig !== ttxXiSig) { ttxXiSig = sig; ttxPaint(); }
     }
     var now = aimSeconds(), look = xiLook(m, now);
     var key = [m.spec.glyph, look.on, look.busy, look.glow, look.skip, look.passive, funOn()].join('|');
@@ -8852,6 +8869,8 @@
   var TTX = window.BullbaTtx || null;
   var ttxCache = {}, ttxOrder = [], ttxPending = {}, ttxAsked = {}, ttxTried = {}, ttxData = null, ttxType = '';
   var ttxShell = '', ttxMemo = {}, ttxMemoKey = '', ttxFolded = false, ttxRows = {};
+  // The signature of the mode button's factor sets the shooter's panel was last painted with (xiPanelState, paintXi).
+  var ttxXiSig = '';
   // TWO INSTANCES OF THE ONE PANEL (user 11.11: "the same panel for the target too"): the shooter's in the bottom-right
   // corner and the target's - the vehicle of the Collision model - in the top-right one (ttxCloneTarget makes its markup
   // from the shooter's, every id with -target). Every function of the panel paints the instance in `ttxSide`: its
@@ -9208,17 +9227,18 @@
   // is counted from its own bare block in the file. The stock is always the file's (spec 1.4).
   // `mode` 1: the pair's second mode (23.09) - the same values() on the second block and the vehicle's second figures
   // (ttxModeInput); the emulator's own block stands in for the build only when the emulator is in that very mode.
-  function ttxValues(build, index, mode) {
+  // `xs` (BACKLOG 163): the mode button's factor sets in force (xiPanelState), or null - the plain figures.
+  function ttxValues(build, index, mode, xs) {
     var a = aimBlockData(), key = [ttxType, aimRev, shooterRev, ttxShell].join('|');
     if (key !== ttxMemoKey || ttxMemo.a !== a || ttxMemo.t !== ttxData) { ttxMemo = {a: a, t: ttxData}; ttxMemoKey = key; }
-    var slot = (build ? 'b' : 's') + (mode ? 'm' : '') + index;
+    var slot = (build ? 'b' : 's') + (mode ? 'm' : '') + index + (xs ? '|' + xs.sig : '');
     if (ttxMemo[slot]) return ttxMemo[slot];
     var t = ttxData, pair = t.configs[index];
     if (mode) { var mi = ttxModeInput(t, index); t = mi.t; pair = mi.pair; }
     var target = ttxSide === TTX_TARGET, live = !target && build && index === ttxEmuIndex() && (mode ? 1 : 0) === aimModeNow() ? a : null;
     var fx = target ? ttxStockFx(pair) : shooterEffects(!build), shells = ttxShellsOf(t, pair);
     var v = TTX.values({ttx: t, pair: pair, aim: live || pair.aim || null, shells: shells, shell: ttxShellOf(shells),
-                        fx: fx.e, crew: fx.crew, paint: build && !!shooterConfig.paint});
+                        fx: fx.e, crew: fx.crew, paint: build && !!shooterConfig.paint, state: xs ? xs.mods : null});
     v.source = live ? 'live' : 'file';
     ttxMemo[slot] = v;
     return v;
@@ -9323,23 +9343,25 @@
   }
   // What one paint shows, gathered once: both sets of figures and both sets of strings.
   function ttxContext(index) {
-    var pair = ttxData.configs[index], build = ttxBuildOn(), mode = ttxHasMode(pair) ? ttxModeOn() : 0;
-    var stock = ttxValues(false, index, mode), cur = build ? ttxValues(true, index, mode) : stock;
+    var pair = ttxData.configs[index], build = ttxBuildOn(), mode = ttxHasMode(pair) ? ttxModeOn() : 0, xs = xiPanelState();
+    if (ttxSide !== TTX_TARGET) ttxXiSig = xs ? xs.sig : '';
+    var stock = ttxValues(false, index, mode, xs), cur = build ? ttxValues(true, index, mode, xs) : stock;
     var shownS = TTX.display(stock);
-    var ctx = {build: build, mode: mode, stock: stock, cur: cur, shownS: shownS, shownB: build ? TTX.display(cur) : shownS, pair: pair};
-    // In the second mode a figure is coloured against the FIRST mode of the same view (stock or build): the rows it
-    // changes are marked the way the build is marked against the stock. The tooltips' items name the modes: 'Siege,
-    // stock', 'Siege, this build' and the first mode's 'Travel, this build'.
-    if (mode) {
-      ctx.first = ttxValues(build, index, 0); ctx.shownF = TTX.display(ctx.first);
-      var w = ttxModeWords(pair);
+    var ctx = {build: build, mode: mode, state: !!(mode || xs), stock: stock, cur: cur, shownS: shownS, shownB: build ? TTX.display(cur) : shownS, pair: pair};
+    // In the second mode, or with the button's ability in force (BACKLOG 163: its factor sets, xiPanelState - one rule for
+    // every kind), a figure is coloured against the FIRST state of the same view (stock or build): the rows it changes
+    // are marked the way the build is marked against the stock. The tooltips' items name the states: 'Siege, stock',
+    // 'Siege, this build' and the first mode's 'Travel, this build'; 'Rocket booster on, stock' and '... off, stock'.
+    if (ctx.state) {
+      ctx.first = ttxValues(build, index, 0, null); ctx.shownF = TTX.display(ctx.first);
+      var w = mode ? ttxModeWords(pair) : [(XI_LABEL[xs.kind] || 'Ability') + ' off', (XI_LABEL[xs.kind] || 'Ability') + ' on'];
       ctx.modeKey = ttxCap(w[1]) + ', '; ctx.firstKey = ttxCap(w[0]) + (build ? ', this build' : ', stock');
     }
     // The reload line's parts (web/ttx.js reloadLine), once a paint for both views: this view's, the stock's and the
     // first mode's, which its colours and tooltips are read against.
     ctx.line = TTX.reloadLine(cur, ctx.shownB);
     ctx.lineS = build ? TTX.reloadLine(stock, shownS) : ctx.line;
-    if (mode) ctx.lineF = TTX.reloadLine(ctx.first, ctx.shownF);
+    if (ctx.state) ctx.lineF = TTX.reloadLine(ctx.first, ctx.shownF);
     return ctx;
   }
   function ttxCap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
@@ -9351,14 +9373,14 @@
     return tipJoin([spec[1] + (spec[2] ? ', ' + spec[2] : ''), spec[3], ttxAbout(key, ctx.cur) || null,
       '• ' + (m ? m + 'stock' : 'Stock') + ': ' + sText,
       ctx.build ? '• ' + (m ? m + 'this build' : 'This build') + ': ' + bText : null,
-      ctx.mode ? '• ' + ctx.firstKey + ': ' + fText : null, ''].concat(ttxExtra(key, ctx.cur, ctx.build, ctx.shownB, ctx.pair)));
+      ctx.state ? '• ' + ctx.firstKey + ': ' + fText : null, ''].concat(ttxExtra(key, ctx.cur, ctx.build, ctx.shownB, ctx.pair)));
   }
   // One row painted from the context: the figure, its colour against the stock (or the first mode), the tooltip.
   function ttxPaintRow(row, key, ctx) {
-    var cmp = ctx.mode ? TTX.compare(ctx.first, ctx.cur, key, ctx.shownF, ctx.shownB)
+    var cmp = ctx.state ? TTX.compare(ctx.first, ctx.cur, key, ctx.shownF, ctx.shownB)
       : ctx.build ? TTX.compare(ctx.stock, ctx.cur, key, ctx.shownS, ctx.shownB) : '';
     ttxPaintAs(row, key, TTX_ROWS[key] ? TTX_ROWS[key][0] : key, ttxText(key, ctx.shownB, ctx.cur), ttxText(key, ctx.shownS, ctx.stock),
-               ctx.mode ? ttxText(key, ctx.shownF, ctx.first) : '', cmp, ctx);
+               ctx.state ? ttxText(key, ctx.shownF, ctx.first) : '', cmp, ctx);
   }
   // Every row of both views is written here - a row of the grid or a part of the reload line: the figure, its colour
   // and the tooltip with the stock, this build and the first mode's figure.
@@ -9396,7 +9418,7 @@
   }
   function ttxPartOf(parts, key) { for (var i = 0; parts && i < parts.length; i++) if (parts[i].key === key) return parts[i]; return null; }
   function ttxPaintLine(line, ctx) {
-    var parts = ctx.line, base = ctx.mode ? ctx.lineF : ctx.build ? ctx.lineS : null;
+    var parts = ctx.line, base = ctx.state ? ctx.lineF : ctx.build ? ctx.lineS : null;
     var sig = parts.map(function (p) { return p.side + ':' + p.key; }).join(',');
     if (sig !== line.ttxSig) {
       line.ttxSig = sig;
@@ -9412,7 +9434,7 @@
       }
     }
     parts.forEach(function (p) {
-      var s = ttxPartOf(ctx.lineS, p.key), f = ctx.mode ? ttxPartOf(ctx.lineF, p.key) : null;
+      var s = ttxPartOf(ctx.lineS, p.key), f = ctx.state ? ttxPartOf(ctx.lineF, p.key) : null;
       ttxPaintAs(line.ttxParts[p.key], p.key, p.glyph, p.text, s ? s.text : '—', f ? f.text : '—', base ? TTX.lineCompare(ttxPartOf(base, p.key), p) : '', ctx);
     });
   }
@@ -9517,7 +9539,7 @@
     if (body && !target) ttxSetTitle(body, ttxBuildTitle(ctx));
     if (!target) {
       ttxPaintTurrets(index, rec);   // the Turret row of Config follows the same pair
-      paintXi();   // the one mode button (27.09): its state and the panel's figures (ctx.mode) are one
+      paintXi();   // the one mode button (27.09): its state and the panel's figures (ctx.state) are one
     } else ttxPaintTargetMode(ctx.pair);
     ttxPaintPair(index, rec);
     if (ttxLine) ttxPaintLine(ttxLine, ctx);
