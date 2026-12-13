@@ -2,6 +2,17 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.51 (2026-12-13)
+
+- Replays: in a vehicle's shots list an arrow now leaves its own direction alone - tap ↙ and only incoming stays, tap it again and both are back.
+- Replays: a shot's scene in the shot view now pauses with Space and steps with the time bar's wheel while the camera flies along the shot, a shot that hit nothing included; the scene plays on until the shell has landed and the camera has arrived, then stops.
+- Replays: an Onslaught battle now shows the mode's capture points on the map - a circle of each point's real place and size with the game's own marker of its action (artillery strike or recon) above it. While a point is captured an arc fills in the capturing team's colour; a recharging point dims and counts down its seconds. An artillery strike shows its circle on the ground in the team's colour from the call until it lands, and a recon use marks the vehicle that called it when the replay names it.
+- Replays: in a shot's scene the thick dashed circle (where the server's gun pointed as the shell left) now stands where Bullba Hits draws it: the shell's point lies in it as far from its centre as in Hits, from the shot to the end of the scene and wherever the camera is - a shot into the ground or a wall included, where the circle used to drift far off the shell's end.
+- Hits and Replays: the thick dashed circle is now drawn only where the record tells which server aim update the shell left by, and from that update: a burst's later rounds take the update just after the shot (their shells fell outside the old circle). Where the record does not tell - the gun turned between the update before the shot and the one after it, the vehicle moved on in that tick, a salvo, or a dispersion too small to draw - no thick circle is drawn, and the ⚠ beside the circle tile says why (it used to mark such a circle "one tick uncertain").
+- Hits: turning the turret or the gun with the mouse now draws one turret where you have turned it - the grid lines of the old position (most visibly a second barrel) no longer stay on screen while you drag.
+- Hits: the mods list button now opens on your last battle's hits when the vehicle selected in the hangar is the one you played it in; with another vehicle selected (or no battle yet) it opens on the vehicle list as before.
+- Hits: the target's spall-protection switches (liner, field modification, driver skill) now show exactly while an HE shell is drawn in the damage display and stay through any number of picks - they no longer appear for another shell and vanish after one pick. Folded into a button, it now reads "Target" instead of "Modifiers".
+
 ## 1.50 (2026-12-10)
 
 - Hits: the characteristics panel now follows the vehicle's mode button: with an ability, stance or mode on (the rocket booster, for one), the figures it changes show their changed values and are marked; off, the plain figures return.

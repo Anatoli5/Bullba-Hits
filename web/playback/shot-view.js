@@ -38,8 +38,9 @@
    travels forward on the shell's line, ending far enough from the contact to frame the collision target; on a recorded
    arc (22.11) looking along the arc's tangent from the first frame, its position gliding from the aiming eye (29.11,
    D-130: the arc starts at the recorded start - the gun view's eye - so no cut), at the eased pace or - Settings'
-   experimental "camera at the shell's speed" (#sv-shell-clock) - at the shell's own clock. A short
-   flight's camera presentation may finish after the battle stops at impact. Before release, another shooter's lens is
+   experimental "camera at the shell's speed" (#sv-shell-clock) - at the shell's own clock. The eye's
+   travel and the shell's line run on the page's one clock (12.12, D-140), so the episode plays past the recorded hit until
+   both are done (sceneEnd) and pauses and steps as the battle does. Before release, another shooter's lens is
    a simulated framing chosen once from the client's zoom steps; own recorded pre-shot camera is preserved. The lens
    returns smoothly to the viewer's normal field of view during the trip. There the wheel moves it
    along that line towards the target and back (lineWheel: the page's own zoom steps, never past LINE_NEAR m short of the
@@ -67,7 +68,8 @@
    The shooter: while the eye is inside it (INSIDE: its hull, turret or gun box grown by INSIDE metres) it is veiled - not
    drawn, its shadow kept; flown out of it, it is drawn again.
    The episode: the battle from 2 s before the shot, at x1, stopped at the hit (the row's hit event; a shot with no hit:
-   its tracer's end) with the hit line shown from then on; played on, the mode leaves by itself AFTER s past the stop, so
+   its tracer's end) - or, while the shell still flies or the eye still travels then, at their end (sceneEnd, D-140) -
+   with the hit line shown from the hit on; played on, the mode leaves by itself AFTER s past the stop, so
    the heat map's cost does not run on into the battle. Replay episode: the same, the camera left as the user put it.
    Leave (or Esc): the mode's exit (exit()) - the lens, the user's speed, the target's look, the shooter as before.
    FOLIAGE (T2): for the whole mode the page's foliage slider is forced to FOLIAGE (o.foliage; the user's value back on
@@ -78,7 +80,7 @@
    the game draws its own: the player's own from the battle's 0x1a / 0x39 series (battle.js aim, server) - the client
    circle (size recorded, centre at the cursor point: approximate), the server circle (recorded, dashed), and from the
    shot the circle the shell left from (the thick ring, the 0x39 update at the shell's origin: replay_aim.py's disc
-   rule); another vehicle Hits' estimate (its tracer's replayAimEstimate: the size at the shot, centred on the gun as
+   rule; since 12.12, D-141, Bullba Hits' own circle in the world: discRing); another vehicle Hits' estimate (its tracer's replayAimEstimate: the size at the shot, centred on the gun as
    drawn, dashed). Foreign size is reconstructed on the existing size-model grid from the browser's tracks and descriptor
    inputs; where available the Hits release circle anchors its scale and axis. At the hit Hits' own circles take over.
    No foreign mouse position is invented: only the gun tag identifies that estimated centre. The game's sight (own centre
@@ -431,17 +433,15 @@
     }
     return out;
   }
-  // THE SHELL'S OWN CLOCK IN THE EPISODE (23.11, NOTEBOOK A1): the seconds since the shot at the battle's clock t. The
-  // episode stops the battle at the recorded hit (`stop`), but the replay's times come in 0.1 s server ticks and the hit is
-  // recorded before the shell's computed flight ends (his SPG shot of 2.88 s stopped at 2.7 s; a close shot's tracer and
-  // hit in one tick stopped at 0 - no line): from the stop on the shell flies on, on the wall clock since the episode
-  // stopped there (`stoppedAt`, ms; `now` the wall clock), to the contact - whatever the camera does. At or past the stop
-  // with no episode stop noted (a scrub to the hit): the shell has arrived (Infinity).
-  function shellTau(t, shotT, stop, stoppedAt, now) {
-    var tau = t - shotT;
-    if (stop != null && t >= stop - 1e-6) tau = stoppedAt != null ? tau + Math.max(0, now - stoppedAt) / 1000 : Infinity;
-    return tau;
-  }
+  // THE EPISODE'S END ON THE PAGE'S CLOCK (12.12, D-140; was the wall clock past the stop, 23.11 NOTEBOOK A1): the replay's
+  // times come in 0.1 s server ticks and the hit is recorded before the shell's computed flight ends (his SPG shot of
+  // 2.88 s stopped at 2.7 s; a close shot's tracer and hit in one tick stopped at 0), and the eye's travel along the line
+  // lasts at least 0.6 s. The shell's line, its dot and the eye all run on the page's one clock t (the shell's own time is
+  // t - the shot), so the episode plays on past the recorded stop (`stop`) until the shell has arrived (`flight` s after
+  // the shot at `shotT`) and the eye has ended its travel (`travel` s): Space pauses it and the time bar's wheel steps it
+  // as the battle. The user's case (12.12): his miss into the scenery, tracer and end in one tick - the whole flight and
+  // the eye's travel ran on the wall clock after the page had paused itself, so Space started the clock instead.
+  function episodeEnd(stop, shotT, flight, travel) { return Math.max(stop, shotT + Math.max(flight || 0, travel || 0)); }
   // THE EYE'S GLIDE AT RELEASE (29.11, D-130): the eye on the shot's line (`eye`, its start `start`) plus the offset of the
   // aiming eye at release (`from`) from the line's start, faded out by the travel's smoothstep (1 at release, 0 at its
   // end): the eye leaves from where the aiming camera stood. -> [x, y, z]
@@ -451,7 +451,7 @@
   }
   var ARTY = { DIST: ARTY_DIST, MIN_PITCH: ARTY_MIN_PITCH, USABLE: ARTY_USABLE, MARK_N: MARK_N, tangentAt: tangentAt, arcD: arcD, arcU: arcU,
     lineFrame: lineFrame, easedFrame: easedFrame, artyFrame: artyFrame, flyToGround: flyToGround, fallAt: fallAt, rayHit: rayHit, fallMark: fallMark, segBox: segBox,
-    shellTau: shellTau, glideEye: glideEye };
+    episodeEnd: episodeEnd, glideEye: glideEye };
 
   // THE SERVER CIRCLE FROM THE SERVER'S GUN UPDATE (23.11, NOTEBOOK Z5). The dashed ring was taken only from packet 0x1a's
   // fields 3-10, and those hold the server reticle only while the game keeps it updated (battle.js markerRows' flag); at
@@ -1009,7 +1009,7 @@
       takeCamera();
       if (!S.fp) { S.fp = true; S.lastPose = null; S.glide = null; S.flip = true; altStop(); pose.fov = S.saved ? S.saved.fov : o.camera.fov; }
       else S.flip = !S.flip;
-      S.manualLine = true; S.lookLine = true; S.stopAt = null;
+      S.manualLine = true; S.lookLine = true;
       syncTop();
     }
     // the wheel on the line: n clicks (> 0 away from the target), the page's own zoom steps on the distance to the hit
@@ -1021,7 +1021,7 @@
       // Z7: past the muzzle straight back along the launch direction, up to backReach (S.backMax, prepareLens)
       d = Math.max(near, Math.min(L.stub ? L.len : S.backMax || L.len, d));
       S.u = 1 - d / L.len;
-      S.endU = S.u; S.manualLine = true; S.stopAt = null;
+      S.endU = S.u; S.manualLine = true;
     }
     // Fit uses the real perspective metric, tan(FOV/2), as the client's
     // setFovByMultiplier does. A zoom step scales that metric, not FOV degrees.
@@ -1050,21 +1050,37 @@
         reconShow();
       }
     }
-    // Travel starts at release. Only a too-short flight's camera presentation
-    // continues on the wall clock after the episode stops; the battle stays at hit.
+    // the shell's flight the line is drawn over (s): the arc's duration, else the recorded tracer's flight; none for a stub
+    function lineFlight(L) {
+      var sh = L.shotIndex != null && o.battle && o.battle.shots ? o.battle.shots[L.shotIndex] : null;
+      return L.path ? L.path.duration : sh ? Math.max(.05, sh[10] - sh[0]) : 0;
+    }
+    // the eye's travel along the line from the shot (s). 22.11: its pace on a recorded arc - Settings' "camera at the
+    // shell's speed" (experimental, taken once a release): on - the shell's own clock (its duration); off (default) - 1.28's
+    // eased glide, smoothstep over max(0.6 s, the flight) along the arc's length; the straight fallback always the latter
+    function travelTime(L) {
+      if (S.shellPace == null) S.shellPace = !!(L.path && shellClock());
+      var flight = L.path ? L.path.duration : Math.max(0, (S.stop == null ? L.t : S.stop) - L.t);
+      return S.shellPace && flight > 1e-6 ? flight : Math.max(.6, flight);
+    }
+    // THE SCENE'S END (12.12, D-140): the moment the episode stands still on the page's clock - the recorded stop, or later
+    // while the shell is still flying or the eye still travelling (episodeEnd); a stub has neither. null: no stop.
+    function sceneEnd() {
+      var L = S.line;
+      if (S.stop == null) return null;
+      if (!L || L.stub) return S.stop;
+      return episodeEnd(S.stop, L.t, lineFlight(L), travelTime(L));
+    }
+    // Travel starts at release and runs on the page's clock t (12.12, D-140: it ran on the wall clock past the recorded
+    // stop, so neither Space nor the time bar's step held it); the episode plays on until it ends (sceneEnd).
     function linePose(t) {
       var L = S.line;
       prepareLens();
-      if (S.travelLast != null && t < S.travelLast - 1e-6) { S.stopAt = null; S.glide = null; S.shellPace = null; }
+      if (S.travelLast != null && t < S.travelLast - 1e-6) { S.glide = null; S.shellPace = null; }
       S.travelLast = t;
-      // 22.11: the eye's pace on a recorded arc - Settings' "camera at the shell's speed" (experimental, taken once a
-      // release): on - the shell's own clock (its duration); off (default) - 1.28's eased glide, smoothstep over
-      // max(0.6 s, the flight) along the arc's length; the straight fallback always the latter
-      if (S.shellPace == null) S.shellPace = !!(L.path && shellClock());
-      var flight = L.path?L.path.duration:Math.max(0, (S.stop == null ? L.t : S.stop) - L.t), duration = S.shellPace && flight > 1e-6 ? flight : Math.max(.6, flight);
-      if (!L.stub && S.stop != null && t >= S.stop - 1e-6 && S.stopAt == null && !S.manualLine) S.stopAt = wallNow();
-      // the eye's clock: the shell's (shellTau) from the eye's own stop moment (S.stopAt: reset when the user takes the line)
-      var elapsed = Math.max(0, shellTau(t, L.t, S.stop, S.stopAt, wallNow()));
+      var flight = L.path?L.path.duration:Math.max(0, (S.stop == null ? L.t : S.stop) - L.t), duration = travelTime(L);
+      // the eye's clock: the shell's own time since the shot, on the page's clock
+      var elapsed = Math.max(0, t - L.t);
       var f = L.stub || S.manualLine ? 1 : Math.max(0, Math.min(1, elapsed / duration)), smooth = f * f * (3 - 2 * f);
       var endU = S.endU == null ? 0 : S.endU;
       // 22.11 (outputs/arty-shot-view-2026-11-22.md §3): on a recorded arc the eye travels at the pace above (until endU,
@@ -1118,7 +1134,7 @@
       var V = S.view;
       pose.focus = null;
       S.t = t;
-      if (S.line && t < S.line.t && S.travelLast != null && !S.lookLine) { S.glide = null; S.shellPace = null; S.travelLast = null; S.stopAt = null; S.manualLine = false; }
+      if (S.line && t < S.line.t && S.travelLast != null && !S.lookLine) { S.glide = null; S.shellPace = null; S.travelLast = null; S.manualLine = false; }
       if (S.fp && S.line && (S.line.stub || S.lookLine || t >= S.line.t)) return linePose(t);
       if (S.fp && V && V.kind !== 'none') {
         var ok = false, fov = S.saved ? S.saved.fov : o.camera.fov;
@@ -1140,7 +1156,7 @@
     function release() {
       if (!S.fp) return;
       S.fp = false; S.lastPose = null; S.flip = false; syncTop();
-      S.stopAt = null; S.manualLine = true;
+      S.manualLine = true;
       var c = o.camera, k = S.saved;
       if (k) { c.fov = k.fov; c.zoom = k.zoom; c.updateProjectionMatrix(); }
       c.updateMatrixWorld();
@@ -1194,7 +1210,7 @@
       S.series = null; S.reconFraming = null; S.serverFromGun = false; S.backMax = null; S.zoomFov = null; S.endU = null; S.manualLine = false; S.travelAt = null; S.travelLast = null;
       S.targetVariant=null;
       S.lookLine = false;
-      S.stopAt = S.arrivedAt = null; S.glided = false; S.lineEngine = null; S.lineJob = null; S.lineFig = null;
+      S.glided = false; S.lineEngine = null; S.lineJob = null; S.lineFig = null;
       pose.fov = S.saved ? S.saved.fov : o.camera.fov;
       title.textContent = 'Shot view · ' + o.name(row.shooter,row.t) + ' → ' + (S.target == null ? 'no hit' : o.name(S.target,S.hitT||row.t)) + ' · ' + o.clock(row.t);
       say(S.view.words.charAt(0).toUpperCase() + S.view.words.slice(1)); bar.hidden = false; shown(unpin, false); syncTop(); paintShells();
@@ -1541,23 +1557,56 @@
       out[12] = A[a + 12];
       return true;
     }
-    // the disc: the 0x39 update the shell left from (replay_aim.py Track.disc): among the DISC_BACK + 1 before the tracer
-    // the last whose gun stands within ORIGIN_GAP of the shell's start, else the nearest of those and the one after.
-    // Found once per row: {g: gun (scene), n: axis (scene), angle}
-    function discGap(Sv, k, s) { return Math.hypot(Sv[k * 8 + 1] - s[0], Sv[k * 8 + 2] - s[1], Sv[k * 8 + 3] - s[2]); }
+    // the disc: which 0x39 update the shell left by is Bullba Hits' choice (ArmorShotContext.pickUpdate, BACKLOG 173, 13.12):
+    // from the replay's last update strictly before the shot's packet (DISC_BEFORE) and the first after it, the shell's
+    // start, whether the shot is a later round of a burst (the shooter's previous shell under BURST_ROUND s before, packet
+    // clocks) and the shells of the same packet (a salvo); null update where the record does not tell (no thick ring).
+    // The packet clock is the shot's tPacket (field 20): spreadTicks moves a burst's later rounds into their tick.
+    // Found once per row: {g: gun (scene), n: axis (scene), angle, update: {vector, dispersionAngle} or null, why}; angle is
+    // the picked update's, else the one before's (the artillery mark's size).
     function discOf() {
       if (S.disc !== undefined) return S.disc;
       S.disc = null;
-      var B = o.battle, Sv = B && B.server, n = (B && B.ns) || 0, s = S.row.shot && S.row.shot.start;
-      if (!Sv || n < 1 || !s) return null;
-      var lo = 0, hi = n - 1, k0 = -1, tt = S.row.t - DISC_BEFORE, k, pick = -1;
+      var B = o.battle, Sv = B && B.server, n = (B && B.ns) || 0, s = S.row.shot && S.row.shot.start, C = root.ArmorShotContext;
+      var sh = S.row.shot && B && B.shots ? B.shots[S.row.shot.index] : null;
+      if (!Sv || n < 1 || !s || !C || !C.pickUpdate) return null;
+      var tp = sh && Number.isFinite(sh[20]) ? sh[20] : S.row.t;
+      var lo = 0, hi = n - 1, k0 = -1, tt = tp - DISC_BEFORE;
       while (lo <= hi) { var mid = (lo + hi) >> 1; if (Sv[mid * 8] <= tt) { k0 = mid; lo = mid + 1; } else hi = mid - 1; }
-      for (k = k0; k >= 0 && k >= k0 - DISC_BACK; k--) if (discGap(Sv, k, s) <= ORIGIN_GAP) { pick = k; break; }
-      if (pick < 0) for (k = Math.max(0, k0 - DISC_BACK); k < Math.min(n, k0 + 2); k++) if (pick < 0 || discGap(Sv, k, s) < discGap(Sv, pick, s)) pick = k;
-      if (pick < 0) return null;
-      var q = pick * 8;
-      S.disc = { g: new T.Vector3(Sv[q + 1], Sv[q + 2], -Sv[q + 3]), n: new T.Vector3(Sv[q + 4], Sv[q + 5], -Sv[q + 6]).normalize(), angle: Sv[q + 7] };
+      function upd(k) { if (k < 0 || k >= n) return null; var q = k * 8;
+        return { origin: [Sv[q + 1], Sv[q + 2], Sv[q + 3]], vector: [Sv[q + 4], Sv[q + 5], Sv[q + 6]], dispersionAngle: Sv[q + 7] }; }
+      var salvo = 0, later = false;
+      if (sh) B.shots.forEach(function (x) {
+        if (x[1] !== sh[1] || x[2]) return;
+        var d = tp - (Number.isFinite(x[20]) ? x[20] : x[0]);
+        if (Math.abs(d) < 1e-3) salvo++;
+        else if (d > 0 && d < C.BURST_ROUND) later = true;
+      });
+      var before = upd(k0), pick = C.pickUpdate(before, upd(k0 + 1), s, later, salvo > 1 ? salvo : 0);
+      var u = pick && pick.update ? pick.update : before;
+      if (!u) return null;
+      S.disc = { g: new T.Vector3(u.origin[0], u.origin[1], -u.origin[2]), n: new T.Vector3(u.vector[0], u.vector[1], -u.vector[2]).normalize(), angle: u.dispersionAngle,
+        update: pick && pick.update ? { vector: u.vector, dispersionAngle: u.dispersionAngle } : null, why: pick ? pick.why : null };
       return S.disc;
+    }
+    // THE THICK RING IN THE WORLD (12.12.2026, D-141; BACKLOG 170 - the user saw the shell's point outside it, worst on shots
+    // into the ground or a wall): Bullba Hits' own circle (ArmorShotContext.serverDisc, the one owner of its geometry): in the
+    // plane through the shell's end square to the server's axis, centred so that the end stands q radii from the centre (q:
+    // the launch velocity against the update's vector), radius = the dispersion angle x the distance - a circle in the world,
+    // so it holds from any eye: at release, along the flight and at the end, for a hit and for a shot that hit nothing (the
+    // tracer's end). Before 1.51 a screen ring of a fixed angle around the straight axis: the gravity drop and the eye's travel
+    // along the arc took the end out of it (at the last frame of a shot that hit nothing 4 977 of 5 426 ends outside).
+    // Found once per row from discOf's update: {center, right, up (scene), radius} or null (no tracer, no update, no circle).
+    function discRing(D) {
+      if (D.ring !== undefined) return D.ring;
+      D.ring = null;
+      var s = S.row.shot, sh = s && o.battle.shots ? o.battle.shots[s.index] : null, C = root.ArmorShotContext;
+      if (!sh || !s.start || !s.end || !C || !C.serverDisc) return null;
+      var c = C.serverDisc(D.update, s.start, [sh[6], sh[7], sh[8]], s.end);
+      if (!c) return null;
+      function scene(p) { return new T.Vector3(p[0], p[1], -p[2]); }
+      D.ring = { center: scene(c.center), right: scene(c.right), up: scene(c.up), radius: c.radius, q: c.q };
+      return D.ring;
     }
     // screen space: a scene point onto the HUD (device pixels) into scr; false behind the eye
     var P3 = new T.Vector3(), Q3 = new T.Vector3(), R3 = new T.Vector3(), scr = { x: 0, y: 0, d: 0 }, hudW = 0, hudH = 0, focal = 1, DPR = 1;
@@ -1576,10 +1625,11 @@
       g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.stroke();
     }
     var circlePoint = new T.Vector3(), circleRight = new T.Vector3(), circleUp = new T.Vector3(), circleAxis = new T.Vector3();
-    function worldRing(center, right, up, radius, colour, dash) {
+    // width (px) and alpha: optional, 1.5 and 0.9 by default (the thick ring passes Hits' look)
+    function worldRing(center, right, up, radius, colour, dash, width, alpha) {
       if (!(radius > 0)) return;
       var g = hud2d, connected = false;
-      g.globalAlpha = .9; g.strokeStyle = colour; g.lineWidth = 1.5 * DPR; g.setLineDash(dash); g.beginPath();
+      g.globalAlpha = alpha > 0 ? alpha : .9; g.strokeStyle = colour; g.lineWidth = (width > 0 ? width : 1.5) * DPR; g.setLineDash(dash); g.beginPath();
       for (var i = 0; i <= 64; i++) {
         var a = i * Math.PI / 32;
         circlePoint.copy(center).addScaledVector(right, Math.cos(a) * radius).addScaledVector(up, Math.sin(a) * radius);
@@ -1705,13 +1755,12 @@
         // the centre mark at the cursor point, where the game drew it
         Q3.set(AS[1], AS[2], -AS[3]);
         if (toScreen(Q3)) { cx = scr.x; cy = scr.y; }
-        // from the shot: the circle the shell left from
-        var D = flying && !hitsRings ? discOf() : null;
-        if (D) {
-          Q3.copy(D.n).multiplyScalar(lineDepth()).add(D.g);
+        // from the shot: the circle the shell left from, in the world (discRing, D-141)
+        var D = flying && !hitsRings ? discOf() : null, DR = D ? discRing(D) : null;
+        if (DR) {
           var v = S.viewer, look = v && v.ringLook;
-          if (toScreen(Q3)) ring(scr.x, scr.y, Math.tan(D.angle) * focal, look ? discColour(look.color) : AIM_COLOUR, look && look.width > 0 ? look.width : 4,
-            Math.max(0.4, v && v.discOpacity > 0 ? v.discOpacity : 0), DASH_DISC);
+          worldRing(DR.center, DR.right, DR.up, DR.radius, look ? discColour(look.color) : AIM_COLOUR, DASH_DISC, look && look.width > 0 ? look.width : 4,
+            Math.max(0.4, v && v.discOpacity > 0 ? v.discOpacity : 0));
         }
       } else if (!own && S.estimate && !S.estimate.why) {
         var E = S.estimate;
@@ -1814,7 +1863,7 @@
       if (!S.row) return;
       var was = keep ? takeCamera() : null;
       if (was) { S.fp = was.fp; S.lock = was.lock; S.flip = was.flip; S.manualLine = was.manualLine; S.lookLine = was.lookLine; S.lastPose = null; S.glide = null; syncTop(); }
-      altStop(); S.stopAt = S.arrivedAt = null; S.glided = false;
+      altStop(); S.glided = false;
       if (keep && S.fp && S.line && S.t >= S.line.t && S.manualLine) S.endU = Math.max(0, S.u);   // the flight ends on the line, not behind the gun
       S.manualLine = false; S.travelLast = null;
       if (keep && S.lookLine) S.manualLine = true;
@@ -1824,16 +1873,18 @@
       S.glide = null;
       o.speed(SPEED); o.play(true);
     }
-    // the replay's clock moved from t0 to t1 in a frame: the episode stops at the hit; played on past it, the mode leaves
-    // by itself AFTER s later (its exit: the heat map off, the user's speed and lens back)
+    // the replay's clock moved from t0 to t1 in a frame of play (playback.js frameBody asks only while it plays, so a
+    // paused page neither ends nor leaves the episode): the episode stops at its end (sceneEnd: the hit, or the shell's
+    // arrival and the eye's travel past it - 12.12, D-140); played on past it, the mode leaves by itself AFTER s later
+    // (its exit: the heat map off, the user's speed and lens back)
     function clamp(t0, t1) {
-      if (!S.row || S.stop == null) return t1;
-      if (S.armed && t1 >= S.stop - 1e-6 && t0 <= S.stop) {   // the same moment shellTau counts as the stop
-        S.armed = false; o.play(false);
-        S.stopAt = S.arrivedAt = wallNow();
-        return S.stop;
+      var end = S.row ? sceneEnd() : null;
+      if (end == null) return t1;
+      if (S.armed && t1 >= end - 1e-6) {
+        S.armed = false;
+        if (t0 <= end + 1e-6) { o.play(false); return end; }   // a step past the end while paused: no stop behind the clock
       }
-      if (!S.armed && t1 >= S.stop + AFTER) close(false);
+      if (!S.armed && t1 >= end + AFTER) close(false);
       return t1;
     }
     // ---- this page's frame: paint before its render, overlay after it --------------------------------------------------
@@ -1921,8 +1972,9 @@
     function flightOn(t) { return !!(S.row && S.line && S.line.len > LINE_MIN && (S.line.stub || t >= S.line.t - 1e-6)); }
     function drawsShot(index, t) { return !!(S.row && S.row.shot && S.row.shot.index === index && flightOn(t)); }
     // 23.11 (NOTEBOOK Z18): the line grows from the muzzle to the shell's place now, as the replay's tracers do - the same
-    // procedure (battle.js growTracer), its end the shell on the shell's own clock (shellTau: on past the episode's stop at
-    // the recorded hit until the arc's duration - NOTEBOOK A1; the straight fallback the recorded tracer's flight), back on
+    // procedure (battle.js growTracer), its end the shell on the shell's own clock (t - the shot on the page's clock; the
+    // episode plays past the recorded hit until the arc's duration - NOTEBOOK A1, D-140; the straight fallback the recorded
+    // tracer's flight), back on
     // a rewind or Replay episode. The user's rule (23.11): the line's end
     // and the shell's dot always follow the shell's real clock, never the camera's pace - with "camera at the shell's
     // speed" the eye rides the end; with the eased glide (default) the eye lags it early in the flight, never passes it
@@ -1930,9 +1982,8 @@
     function flightLine() {
       if (!flightOn(S.t)) return;
       var L = S.line, d = flightGeo.getAttribute('lineDistance'), dash = Math.max(0.15, Math.min(5, L.len / 60));
-      var PB = root.PlaybackBattle, sh = L.shotIndex != null && o.battle && o.battle.shots ? o.battle.shots[L.shotIndex] : null;
-      var flight = L.path ? L.path.duration : sh ? Math.max(.05, sh[10] - sh[0]) : 0;
-      var tau = L.stub ? Infinity : shellTau(S.t, L.t, S.stop, S.arrivedAt, wallNow());
+      var PB = root.PlaybackBattle, flight = lineFlight(L);
+      var tau = L.stub ? Infinity : S.t - L.t;   // the shell's own time on the page's clock (D-140; the episode plays to its arrival)
       var at = L.path ? function (f) { var p = L.path.point(f); return [p[0], p[1], -p[2]]; }
         : function (f) { return [L.a.x + (L.b.x - L.a.x) * f, L.a.y + (L.b.y - L.a.y) * f, L.a.z + (L.b.z - L.a.z) * f]; };
       var gr = PB.growTracer(at, flight, tau, L.path ? 96 : 1, flightPos);
@@ -2014,7 +2065,7 @@
       S.token++;
       altStop();
       if (S.lineJob || was === 'hits') root.ArmorBallistics.release('circles');   // Hits' emulation off (app.js aimEstStop)
-      S.lineJob = null; S.lineEngine = null; S.lineFig = null; S.stopAt = null; S.glided = false;
+      S.lineJob = null; S.lineEngine = null; S.lineFig = null; S.glided = false;
       release(); S.lock = false; S.view = null;   // the camera handed to the battle view's orbit where the shooter's eye was
       if (r) o.look(r, null);
       if (sh && S.veiled) o.veil(sh, false);
@@ -2031,10 +2082,11 @@
     }
     // THE SHOOTER AT THE SHOT (1.20): the clock playback.js poses vehicle `id` at, at the replay's clock t - the shooter's
     // own at the shot (the tracer's clock less its drawing delay, as the tracer's muzzle is taken: playback.js
-    // computeMuzzles) from the shot until the hit's stop; null: the replay's
+    // computeMuzzles) from the shot until the episode's end (sceneEnd: the hit's stop, or the shell's arrival and the eye's
+    // travel past it - D-140); null: the replay's
     function heldPose(id, t) {
-      var r = S.row;
-      if (!r || id !== r.shooter || !r.shot || S.stop == null || t < r.t - 1e-6 || t > S.stop + 1e-6) return null;
+      var r = S.row, end = r && r.shot ? sceneEnd() : null;
+      if (!r || id !== r.shooter || !r.shot || end == null || t < r.t - 1e-6 || t > end + 1e-6) return null;
       return r.t - (o.delay ? o.delay(id) : 0);
     }
     // THE TARGET AT THE HIT (20.11, outputs/shot-reconstruction-2026-11-20.md): from the hit's clock until the mode leaves,

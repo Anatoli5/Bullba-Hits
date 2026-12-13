@@ -63,6 +63,9 @@ class Block(unittest.TestCase):
         self.assertAlmostEqual(b['clientMarker']['diameter'], 2.2 * S.dispersion(19) * S.RANGE, places=4)
         self.assertEqual((b['shotUpdate']['tick'], b['shotUpdate']['from']), (100019, 'origin'))
         self.assertAlmostEqual(b['shotUpdate']['dispersionAngle'], S.dispersion(19), places=6)
+        # BACKLOG 173 (13.12): the pair the page picks from - tick 19 strictly before the tracer, tick 20 (clock 3.0) after
+        self.assertEqual((b['shotUpdates']['before']['tick'], b['shotUpdates']['after']['tick']), (100019, 100020))
+        self.assertAlmostEqual(b['shotUpdates']['after']['dispersionAngle'], S.dispersion(20), places=6)
         self.assertIn('dispersionAngles', b['absent'])
         self.assertTrue(b['limits'])
 
@@ -141,7 +144,8 @@ class Comparison(unittest.TestCase):
         self.assertLess(c['clientMarker']['centreRadii'], 1e-6)
         self.assertAlmostEqual(c['clientMarker']['sizeRatio'], 1.0, places=6)
         self.assertTrue(c['disc']['same'])
-        self.assertEqual(c['disc']['snapshotFrom'], 'last')
+        self.assertTrue(c['disc']['before']['same'])
+        self.assertIsNone(c['disc']['after'])   # no gunAfterShot in this live record
         # the receipt of each part: the tracer's, moved by the gameTime difference
         b = t[ra.KEY]
         self.assertAlmostEqual(b['serverMarker']['receivedAt'], 5000.0 + b['serverMarker']['gameTime'] - t['gameTime'], places=6)
@@ -157,8 +161,9 @@ class Comparison(unittest.TestCase):
         self.assertAlmostEqual(c['centreMetres'], angle * math.hypot(1.0, S.RANGE), places=3)
 
     def test_the_snapshot_disc_from_the_update_after_the_shot(self):
-        """A stale last update (its origin 1 m behind the shell's): the page takes the gunAfterShot update at the shell's
-        origin, and that is what the replay's disc is compared with."""
+        """The thick circle's two candidates side by side (13.12): the live record's last update is another one (1 m
+        behind, twice the angle) - 'before' differs; its gunAfterShot holds the replay's update after the tracer - 'after'
+        is the same."""
         stale = None
         shots, _ = self.published()
         t = next(s for s in shots if s.get('event') == 'tracer')
@@ -170,10 +175,12 @@ class Comparison(unittest.TestCase):
         live = copy.deepcopy(t)
         live.pop(ra.KEY)
         live['aimAtTracer']['lastServerGunUpdate'] = stale
-        after = {'type':'shot', 'event':'gunAfterShot', 'id':'s6', 'tracerId':'s5', 'updates':[good], 'gameTime':live['gameTime']}
+        replay_after = next(r for r in records if r.get('event') == 'tracer')[ra.KEY]['shotUpdates']['after']
+        after = {'type':'shot', 'event':'gunAfterShot', 'id':'s6', 'tracerId':'s5', 'gameTime':live['gameTime'],
+                 'updates':[{k:replay_after[k] for k in ('origin', 'vector', 'dispersionAngle', 'gameTime')}]}
         battle, _ = rb.build(records, {'hits':[], 'shotEvents':[live, after], 'critEvents':[]}, 'x')
         c = next(s for s in battle['shotEvents'] if s.get('event') == 'tracer')[ra.KEY]['comparison']['disc']
-        self.assertEqual((c['same'], c['snapshotFrom'], c['snapshotStale']), (True, 'after', False))
+        self.assertEqual((c['same'], c['before']['same'], c['after']['same']), (False, False, True))
 
     def test_a_shot_without_a_snapshot_keeps_the_block_alone(self):
         records = rrec.convert(S.battle_events(S.stream(), [S.tracer_event(3.0, S.gun(19), 7)]))[0]

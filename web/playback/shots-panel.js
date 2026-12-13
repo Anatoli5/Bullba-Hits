@@ -322,12 +322,12 @@
     var b = o.battle, box = R.node('div', undefined, 'shots-panel'), list = R.node('div', undefined, 'sp-list');
     // U1 (20.11): Bullba Hits' direction filter over its hit list (web/index.html #hit-direction, app.js renderHits) - the
     // same glyphs and meaning: the hits on this vehicle (row.view 'incoming'), its shots and hits ('outgoing'). 29.11 after
-    // 1.43 (the user): two toggles of their own, each on or off, both on at first (= every row; no 'All' button); turning
-    // the last one off closes the list. The filter outlives show(): another vehicle's panel keeps it.
+    // 1.43 (the user): two toggles of their own, both on at first (= every row; no 'All' button); 12.12 (the user): a tap
+    // leaves the tapped direction alone, a second tap on it brings both back. The filter outlives show(): another vehicle's panel keeps it.
     var tools = R.node('div', undefined, 'sp-tools'), group = R.node('div', undefined, 'filters');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Hit direction');
-    [['incoming', '↙', 'Incoming\nShows or hides the hits on this vehicle in the replay.\n• Gold: shown\n• Both directions off: the list closes', 'Hits on this vehicle'],
-      ['outgoing', '↗', 'Outgoing\nShows or hides this vehicle’s shots and hits in the replay.\n• Gold: shown\n• Both directions off: the list closes', 'Hits by this vehicle']].forEach(function (f) {
+    [['incoming', '↙', 'Incoming\nLeaves only the hits on this vehicle in the list.\n• Gold: shown\n• Pressed again: both directions back', 'Hits on this vehicle'],
+      ['outgoing', '↗', 'Outgoing\nLeaves only this vehicle’s shots and hits in the list.\n• Gold: shown\n• Pressed again: both directions back', 'Hits by this vehicle']].forEach(function (f) {
       var bt = R.node('button', f[1]); bt.type = 'button'; bt.setAttribute('data-filter', f[0]); bt.setAttribute('aria-pressed', 'true');
       bt.title = f[2]; bt.setAttribute('aria-label', f[3]);
       bt.onclick = function () { toggleDir(f[0]); };
@@ -339,11 +339,10 @@
     function paintDirs() {
       Array.prototype.forEach.call(group.querySelectorAll('button'), function (x) { x.setAttribute('aria-pressed', String(!!state.dirs[x.getAttribute('data-filter')])); });
     }
-    // one toggle pressed: its direction shown or hidden; none left on - the list closes and both are on again for the next
-    // opening (a list opened with nothing to show would be empty; a guess at what he wants, not his word)
+    // an arrow tapped (12.12, the user; before it each arrow switched its own direction on and off): the tapped direction
+    // stays alone, the other goes off; the arrow that is alone on, tapped again, brings both back (dirsAfterTap: pure)
     function toggleDir(d) {
-      state.dirs[d] = !state.dirs[d];
-      if (!state.dirs.incoming && !state.dirs.outgoing) { state.dirs.incoming = state.dirs.outgoing = true; paintDirs(); hide(); return; }
+      state.dirs = dirsAfterTap(state.dirs, d);
       paintDirs();
       if (!box.hidden) render();
     }
@@ -512,6 +511,12 @@
   // The row an opened list scrolls to (29.11 after 1.44, the user): of the rows shown, the newest lit one (its chip's
   // moment `at`, the latest; an entry there only for the shot under the pointer - hover - does not count); with none lit,
   // the row whose moment is nearest t (the earlier of two as near). null: no row. Pure: tests/test_shots_panel_width.cjs
+  // the direction arrows after a tap on d ('incoming' / 'outgoing'): d alone; d already alone - both. Never none.
+  function dirsAfterTap(dirs, d) {
+    var other = d === 'incoming' ? 'outgoing' : 'incoming';
+    if (dirs[d] && !dirs[other]) return { incoming: true, outgoing: true };
+    return { incoming: d === 'incoming', outgoing: d === 'outgoing' };
+  }
   function revealKey(shown, lit, t) {
     var keys = {}, best = null, bestAt = -Infinity, i;
     (shown || []).forEach(function (r) { keys[r.key] = true; });
@@ -542,6 +547,6 @@
     return b;
   }
 
-  var api = { pair: pair, chips: chips, heat: heat, chipFigure: chipFigure, light: light, FADE: FADE, CHIPS: CHIPS, rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, closeOutside: closeOutside, revealKey: revealKey, revealScroll: revealScroll, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
+  var api = { dirsAfterTap: dirsAfterTap, pair: pair, chips: chips, heat: heat, chipFigure: chipFigure, light: light, FADE: FADE, CHIPS: CHIPS, rows: rows, linkHits: linkHits, objectsOf: objectsOf, objectInputs: objectInputs, shownHit: shownHit, other: other, gutterOf: gutterOf, closeOutside: closeOutside, revealKey: revealKey, revealScroll: revealScroll, positionAt: positionAt, frame: frame, places: places, create: create, button: button, BEFORE: BEFORE };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaShotsPanel = api;
 })(typeof window !== 'undefined' ? window : this);

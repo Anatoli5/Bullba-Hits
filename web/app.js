@@ -721,7 +721,8 @@
     syncFilters();
     // The page opens on the battles and their hits (user, 14.09: a newcomer must not think the viewer is empty);
     // a fragment naming a vehicle opens the Vehicles mode - the game's mods list button names the hangar's vehicle
-    // (user, 25.09), the context menu the vehicle clicked. The filters are remembered, the mode is not.
+    // (user, 25.09), the context menu the vehicle clicked; the button's hangar vehicle that played the newest battle opens
+    // that battle's hits instead (BACKLOG 178, openPage). The filters are remembered, the mode is not.
   }
   document.querySelectorAll('#sidebar-mode [data-mode]').forEach(function(b){
     b.onclick=host.guard('Side panel mode',function(){setMode(b.getAttribute('data-mode'));});});
@@ -946,8 +947,9 @@
     modsType=type;modsRecorded=t&&t.linerFactor>0?t.linerFactor:0;
     if(type&&!modsState[type])modsState[type]=modsDefaults(modsRecorded);
     targetMods.setDefaults(modsState[type]||modsDefaults(0));
-    targetMods.element.title='Target’s spall protection\nHE damage without penetration is divided by C.'+
-      '\n• C: liner × field mod. × (1 + 0.15 × driver skill)'+
+    targetMods.element.title='Target’s spall protection\nThese switches change the HE damage the target takes without a penetration.'+
+      '\n• Shown: while an HE shell is drawn in the damage display'+
+      '\n• That damage: divided by C = liner × field mod. × (1 + 0.15 × driver skill)'+
       (modsRecorded>0?'\n• Recorded: ×'+modsRecorded.toFixed(2)+' — the liner, maybe the field mod., never the skill':'\n• Recorded: none — the switches start unlined')+
       '\n• Kept: per vehicle type until the page reloads';
   }
@@ -6793,11 +6795,16 @@
     if(disc){
       out.push('• ◯ Thick dashes: where the server’s gun pointed as the shell left; the shell falls inside it');
       out.push('• This shell: '+disc.q.toFixed(2)+' of the thick circle’s radius from its centre');
-      if(disc.from==='replay')out.push('• Thick: the server’s update the shell left by, read from the replay');
-      if(disc.from==='after')out.push('• Thick: the server’s next update; the last one before the tracer was a tick old');
-      else if(disc.stale)out.push('• Thick: one tick uncertain (⚠ beside this tile)');
+      // BACKLOG 173 (13.12): the update is ArmorShotContext.serverShot's pick - the one before the shot or the one after it
+      var picked=shotContext&&shotContext.serverShot;
+      if(picked&&picked.source==='replay')out.push('• Thick: the server’s update the shell left by, read from the replay');
+      if(disc.from==='after')out.push('• Thick: the server’s update just after the shot - the one this shell left by');
       if(ring)out.push('• Outside the thin, inside the thick: the aim was right, the delay moved the shot');
-    }else if(ring&&!(viewer&&viewer.discAim))out.push('• No thick ring: the record does not hold the server’s aim at the shot');
+    }else if(ring&&!(viewer&&viewer.discAim)){
+      var withheld=viewer&&viewer.discWithheld;
+      out.push(withheld&&withheld.why?'• No thick ring: the record does not tell which aim update this shell left by (⚠ beside this tile)'
+        :'• No thick ring: the record does not hold the server’s aim at the shot');
+    }
     out.push('• All at the impact point; only the Cyan circle moves');
     var check=ringCheck(ring,disc);
     return out.join('\n')+(check?'\n\n'+check:'');
@@ -6816,26 +6823,24 @@
     if(disc&&cmp.disc)lines.push('• Thick: '+(cmp.disc.same?'the same update in both':'a different update in the snapshot'));
     return lines.length?'The replay against the battle’s snapshot\n'+lines.join('\n'):'';
   }
-  // The ⚠ beside the circle tile (user, 24.09): the shot ring of this own shot is one server tick uncertain - the shell
-  // left by an aim update the record does not hold (ArmorShotContext.serverShot, stale). Shown with the ring only:
-  // not with the recorded rings away (a pinned point, the first emulated shot), not with the shot ring switched off.
-  // One attribute write per real change; the words are composed once per hit, not per call.
+  // The ⚠ beside the circle tile (user, 24.09; since 13.12.2026, BACKLOG 173): this own shot has NO thick ring because the
+  // record does not tell which server aim update the shell left by (ArmorShotContext.serverShot: update null, `why`; the viewer keeps it as discWithheld). Until
+  // 13.12 such a shot got the older update's ring marked "one tick uncertain" (4 to 5 such shells in 10 fell outside it);
+  // now none is drawn and the ⚠ says why. Shown with the ring only: not with the recorded rings away (a pinned point, the
+  // first emulated shot), not with the shot ring switched off. One attribute write per real change; the words are
+  // composed once per hit, not per call. The figures are the 13.12 measurement (outputs/thick-circle-outside-2026-12-12.md §9).
   var discNoteShown=null,discNoteFor=null;   // null: the first call writes the state, whatever the markup said
   function paintDiscNote(ringShown){
     var e=$('shot-disc-stale');if(!e)return;
-    var d=viewer&&viewer.discAim,show=!!(ringShown&&d&&d.stale&&viewer.discOn);
-    // The words per case (review 24.09): a salvo's gap is measured from the middle of its barrels, so it never reads
-    // as the vehicle's move; and a record that kept the updates after the shot, none of them matching, is not
-    // promised what the next battles get. The figures leave out the 4 salvos the old rule took for stale ones.
-    if(show&&discNoteFor!==d){discNoteFor=d;
-      e.title='Shot ring: one tick uncertain\nThe server fired this shot one tick after the last aim update the record holds.'+
-        (d.salvo?'\n\n• Known: that update stands '+d.gap.toFixed(2)+' m from the middle of this salvo’s '+d.salvo+' barrels; the ring starts at the shell’s real origin'
-          :'\n\n• Known: the vehicle moved '+d.gap.toFixed(2)+' m in that tick; the ring starts at the shell’s real origin')+
-        '\n• Not known: how far the gun turned in that tick; the thick ring keeps the older aim as is'+
-        '\n• How far off: 4 to 5 such shells in 10 land outside their ring (22 recorded shots): half of those within 2 radii, the rest up to 6'+
-        (d.from==='replay'?'\n\nThe replay holds no update at this shell’s origin either, so it stays uncertain.'
-          :d.afterRecorded?'\n\nThe updates recorded after this shot do not match its origin either, so it stays uncertain.'
-          :'\n\nBattles recorded by newer builds keep the next update, which usually makes the ring exact.');}
+    var s=viewer&&viewer.discWithheld,show=!!(ringShown&&s&&!viewer.discAim&&viewer.discOn);
+    if(show&&discNoteFor!==s){discNoteFor=s;
+      var why=s.why==='turned'?'• The server’s gun turned '+(Number.isFinite(s.turn)?s.turn.toFixed(2):'?')+' of the circle’s radius between its update before this shot and the one after it'+
+          '\n• Recorded single shots like this left by the earlier update in most cases, by the later one about 1 in 25'
+        :s.why==='moved'?'• Neither the update before this shot nor the one after it stands at the shell’s origin (the gun moved '+s.gap.toFixed(2)+' m in that tick)'
+        :s.why==='salvo'?'• '+s.salvo+' shells left at this one instant: on recorded salvos 1 shell in 5 fell outside the circle'
+        :s.why==='tiny'?'• The server’s dispersion angle here is under 0.0001 rad (siege mode): on recorded shots like this 4 of 27 fell outside a circle that small'
+        :'• This battle was made from the replay by an older version, which kept one update per shot; battles made from now on keep the update before the shot and the one after it';
+      e.title='Shot ring: no thick circle\nThe record does not tell which aim update this shell left by.\n\n'+why;}
     if(show!==discNoteShown){discNoteShown=show;e.hidden=!show;}
   }
   // The game's oddities of this hit (shot-line-true, user 24.09; outputs/wg-mechanics-check-2026-09-24.md §4, §6, §10), two
@@ -6979,8 +6984,11 @@
     // The alpha may be left empty - that is "no alpha", not a mistake - but a number outside 1..5000 is one.
     $('alpha').setAttribute('aria-invalid',String(!!alphaField&&!(alpha>0&&alpha<=5000)));
     $('probe-chance').textContent='—';$('probe-chance').style.color='';$('probe-extra').replaceChildren();$('probe-details').replaceChildren(node('span','Hover over the armour','placeholder'));
+    staleEstimate();if(viewer)viewer.configure(shell,mapMode,$('palette').value,mode);
+    // The Target switches ask the viewer which shell is drawn: after configure, so they answer the shell set here, not the
+    // one before it (BACKLOG 177, D-143: shown for an AP shell, gone at the first pick, never back).
     modsVisible();
-    staleEstimate();if(viewer)viewer.configure(shell,mapMode,$('palette').value,mode);shotStats();updateAim();
+    shotStats();updateAim();
     paintFun();   // the health bar is painted on the chance scale, so a palette or Display change repaints it
     ttxShellChanged();   // the characteristics panel's DPM and shell row follow the shell - only when it changed
   }
@@ -10458,7 +10466,19 @@
   host.done();
   // The catalogue is read once at start when the fragment names a vehicle, whatever the remembered mode is.
   restoreSidebar();
-  refresh();applyFragment(true);
+  openPage();
+  // The first open (BACKLOG 178): the mods list button's 'hangar=1' fragment waits for the battle index - the hangar's
+  // vehicle being the newest battle's own opens that battle's hits (the Hits list, as a page opened on no vehicle),
+  // any other opens the Vehicles list on it as before (BullbaShotRoute.opening owns the rule). Every other fragment
+  // goes as it always went. The same index read refresh() makes is shared (local-data.js read: one per key at a time).
+  function openPage(){
+    var params=fragment();
+    if(!BullbaShotRoute.waitsIndex(params)){refresh();applyFragment(true);return;}
+    ArmorInspectorData.index().then(function(index){return index&&index.battles;},function(){return null;}).then(function(battles){
+      if(BullbaShotRoute.opening(params,battles,typeId)==='battles'){lastFragment=String(params.vehicle);refresh();return;}
+      refresh();applyFragment(true);
+    });
+  }
   // One console line per fragment that reached this page without a reload (game.log in the game): whether the game's
   // window re-navigated to a new fragment keeps the page or loads it again (BACKLOG 94) is read from it.
   window.addEventListener('hashchange',function(){if(window.console)console.info('Bullba Hits page: new fragment without a reload ('+String(fragment().vehicle||'no vehicle')+')');applyFragment(false);});

@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.50'
+VERSION = '1.51'
 RESOURCE = re.compile(r'^(?:[A-Za-z0-9_-]+/)?vehicles/[A-Za-z0-9_/-]+\.(?:model|havok)\Z')
 IDENTIFIER = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
 # The interface icons of the aim configuration (equipment, perks, shells) ship with the page in web/icons
@@ -112,7 +112,10 @@ CRIT_ICON_FILES = tuple('web/icons/crits/%s.png' % name for name in (
     'artillery_eq', 'artillery_eq_enemy', 'airstrike_eq', 'airstrike_eq_enemy', 'airstrike_enemy',
     'artillery', 'artillery_enemy', 'mine_field', 'by_mine_field', 'spawned_bot', 'by_spawned_bot', 'by_smoke',
     'berserker', 'corroding_shot', 'corroding_shot_enemy', 'fire_circle', 'fire_circle_enemy', 'cling_brander',
-    'cling_brander_enemy', 'thunder_strike', 'thunder_strike_enemy', 'he_rocket', 'he_rocket_enemy'))
+    'cling_brander_enemy', 'thunder_strike', 'thunder_strike_enemy', 'he_rocket', 'he_rocket_enemy')) + tuple(
+    # 13.12 (BACKLOG 142): the game's 3D marker of an Onslaught point of interest - its disc and the kind's icon (PoiType 1
+    # artillery, 2 recon, 3 illumination flare), cut out of vehicleMarkerAtlas.dds by the same tool; the replay player's markers
+    'web/icons/poi/%s.png' % name for name in ('poiMarkerBack', 'poiMarkerIcon_1', 'poiMarkerIcon_2', 'poiMarkerIcon_3'))
 # web/modifiers.js is the Target modifier group beside the Collision model tile; the page has loaded it
 # since 0.7.12 but the package never carried it, so the group silently stayed away (found 20.09).
 # web/vehicle-modes.js (S3, 22.09) is the table of vehicle types this client lists for its event modes,

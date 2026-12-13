@@ -10,7 +10,10 @@
    effects(collector, battle, defs, info, docs) -> adds hits, marks, muzzles to the battle. */
 (function () {
   'use strict';
-  var FORMAT = 12;                // 12, 29.11 (outputs/tracer-gun-agreement-2026-11-29.md): each shot's gunIndex (shotFields
+  var FORMAT = 13;                // 13, 12.12-13.12 (BACKLOG 142, outputs/onslaught-points-2026-12-12.md): Onslaught's points
+                                  // of interest - place, kind and radius (battle.points), their state over time
+                                  // (pointStates) and the actions used (pointUses)
+                                  // 12, 29.11 (outputs/tracer-gun-agreement-2026-11-29.md): each shot's gunIndex (shotFields
                                   // 19) - which barrel of a twin gun fired it (its shotOffsets entry: battle.js aimAt)
                                   // 11, 28.11 (BACKLOG 132, outputs/shot-objects-2026-11-28.md): each shot's explosion list
                                   // (explodeProjectile damagedDestructibles, decoded: shotFields 18 'objects') - the map
@@ -158,6 +161,8 @@
     this.area = new Map(); this.destroyed = []; this.hits = []; this.shooting = []; this.stickers = []; this.camera = [];
     this.marker = []; this.server = [];
     this.netName = new Map(); this.scenario = [];   // 21.11: the map scenarios' state entities (NetworkEntity) and starts
+    this.empty = new Map(); this.poi = new Map();     // 12.12: EmptyEntity create places, PoiComponent states by owner (poiPoints)
+    this.poiRows = []; this.poiUses = []; this.poiTeamUses = []; this.poiCc = new Map();   // 13.12: the points' state changes, the actions used, CaptureControl cid -> point
   }
   function list(m, k) { var v = m.get(k); if (!v) m.set(k, v = []); return v; }
   Collector.prototype.feed = function (ev) {
@@ -188,6 +193,46 @@
       ev.value.forEach(function (tup) {
         self.destroyed.push([r3n(t), 0, self.area.has(ev.id) ? self.area.get(ev.id) : null, ev.name, tup.map(function (x) { return Math.trunc(num(x)); })]);
       });
+    } else if (k === 'entity_create' && ent === 'EmptyEntity') {
+      // 12.12 (BACKLOG 142): an Onslaught point of interest is an EmptyEntity carrying a PoiComponent; its place in the create
+      // packet as a vehicle's (x pos[1], y pos[2], z dir[0]) - measured: 43 of 43 points of 10 replays equal the map's UDO
+      if (ev.pos && ev.dir && ev.pos.length > 2 && ev.dir.length > 0) this.empty.set(ev.id, [ev.pos[1], ev.pos[2], ev.dir[0]]);
+    } else if (k === 'component' && ev.component === 'PoiComponent' && ev.state) {
+      var ps = ev.state;
+      this.poi.set(ev.owner, { type: num(ps.type), radius: num(ps.radius), status: num((ps.status || {}).statusID) || 1,
+        end: num((ps.status || {}).endTime), progress: num(ps.progress) || 0, invader: num(ps.invader) || 0 });
+      this.poiState(t, ev.owner);
+    } else if (k === 'component_property' && ev.component === 'PoiComponent' && this.poi.has(ev.owner)) {
+      // 13.12: status {statusID 1 active / 2 capturing / 3 cooldown, startTime, endTime - server time}, progress 0..100,
+      // invader (the capturing vehicle, 0 none) - each change one row of the point's whole state (poiStates)
+      var pp = this.poi.get(ev.owner), known = true;
+      if (ev.name === 'status' && ev.value) { pp.status = num(ev.value.statusID); pp.end = num(ev.value.endTime); }
+      else if (ev.name === 'progress') pp.progress = num(ev.value);
+      else if (ev.name === 'invader') pp.invader = num(ev.value);
+      else known = false;
+      if (known) this.poiState(t, ev.owner);
+    } else if ((k === 'component' || k === 'component_removed') && ev.component === 'CaptureControl') {
+      // 13.12: a vehicle's CaptureControl 'poiCaptureControl<point>' lives while it captures that point - its capturer when
+      // the point's invader is not sent (measured: on his Czech battle of 10.12 the enemy's capture has a CaptureControl
+      // and no invader); neither when the capturer is out of the recorder's view (Cliff 10.12)
+      var cc = k === 'component' ? /^poiCaptureControl(\d+)$/.exec(ev.label || '') : null;
+      var cp = cc ? +cc[1] : this.poiCc.get(ev.cid);
+      if (cp != null && this.poi.has(cp)) {
+        if (cc) this.poiCc.set(ev.cid, cp); else this.poiCc.delete(ev.cid);
+        this.poi.get(cp).capturer = cc ? ev.owner : 0;
+        this.poiState(t, cp);
+      }
+    } else if (k === 'entity_create' && !ev.props && typeof ev.raw === 'string' && POI_EQUIPMENT[poiApplication(ev.raw).equipment]) {
+      // 13.12: comp7_core's ApplicationPoint (no .def in the client's list, the decoder hands its create blob raw): an
+      // action used at a place - vehicleID, equipmentID, launchTime (server), [level]. Measured: 14 of 14 artillery uses of
+      // his 10 Onslaught replays have one, damage (attackReasonID 13, artillery_eq) 3.0 s after it = the equipment's delay
+      var ap = poiApplication(ev.raw);
+      this.poiUses.push([r3n(t), POI_EQUIPMENT[ap.equipment], ap.vehicle, r3n(ev.pos[1]), r3n(ev.pos[2]), r3n(ev.dir[0])]);
+    } else if (k === 'method' && ent === 'TeamInfo' && ev.methodId === 3 && typeof ev.raw === 'string' && ev.raw.length === 12) {
+      // 13.12: PoiTeamInfoComponent.onPoiEquipmentUsed(INT32 vehicle, UINT16 equipment) - a dynamic component of the
+      // recording team's TeamInfo, its method 3 (raw: not mapped by the decoder); vehicle -1 when not named
+      var mb = hexBytes(ev.raw), mv = new DataView(mb.buffer), eq = mv.getUint16(4, true);
+      if (POI_EQUIPMENT[eq]) this.poiTeamUses.push([r3n(t), POI_EQUIPMENT[eq], mv.getInt32(0, true)]);
     } else if (k === 'entity_create' && ent === 'NetworkEntity') {
       // 21.11: a map scenario's state entity is named by its prefab ('..._normal.prefab', '..._destroyed.prefab'):
       // its leave / appearance switches the part (mapbuild9.js scenarioSwitches)
@@ -464,7 +509,9 @@
   // before the shot, 1 from the arrival on), so it grows with the flight and shrinks back on a rewind. `at(f)` gives the
   // flight's point at fraction f (the caller's axes); `segs` + 1 points are written to `out` (flat x, y, z) from at(0)
   // to at(reach). Returns {n: points written (0 before the shot), reach}.
-  function tracerReach(flight, tau) { return !(tau >= 0) ? 0 : flight > 0 ? Math.min(1, tau / flight) : 1; }
+  // (12.12, D-140: the episode stops at the shot + the flight, whose difference comes back a hair short in floating point -
+  // within a microsecond of the flight the shell has arrived)
+  function tracerReach(flight, tau) { return !(tau >= 0) ? 0 : flight > 0 ? (tau >= flight - 1e-6 ? 1 : tau / flight) : 1; }
   function growTracer(at, flight, tau, segs, out) {
     var reach = tracerReach(flight, tau);
     if (!(tau >= 0)) return { n: 0, reach: 0 };
@@ -778,9 +825,75 @@
       hitEvents: hitEvents, hitEventFields: ['t', 'target', 'attacker', 'damage', 'points', 'effectsIndex', 'shellVelocity'], hitPointFields: ['effect', 'caliber', 'shellType'],
       destroyed: c.destroyed, destroyedFields: ['t', 'initial', 'chunk', 'kind', 'tuple'],
       scenario: c.scenario, scenarioFields: ['t', 'initial', 'name', 'what'],
+      points: poiPoints(c), pointFields: ['id', 'type', 'radius', 'x', 'y', 'z'],
+      pointStates: poiStates(c), pointStateFields: ['t', 'id', 'status', 'progress', 'invader', 'end'],
+      pointUses: poiUses(c), pointUseFields: ['t', 'type', 'vehicle', 'x', 'y', 'z'],
       nc: c.camera.length, camera: floats(c.camera, 9), cameraFields: ['t', 'qx', 'qy', 'qz', 'qw', 'ox', 'oy', 'oz', 'fov'],
       na: c.marker.length, aim: floats(markerRows(c), 13), aimFields: ['t', 'cx', 'cy', 'cz', 'diameter', 'mx', 'my', 'mz', 'dx', 'dy', 'dz', 'arcadeDiameter', 'server'],
       ns: c.server.length, server: floats(c.server, 8), serverFields: ['t', 'gx', 'gy', 'gz', 'vx', 'vy', 'vz', 'dispersion'] } };
+  }
+  // 12.12 (BACKLOG 142, outputs/onslaught-points-2026-12-12.md): Onslaught's points of interest - the places where a team
+  // captures a special action. The replay creates each at t 0 as an EmptyEntity with a PoiComponent (type, radius,
+  // progress, invader, status); the kinds are the client's PoiType (points_of_interest_shared: 1 ARTILLERY, 2 RECON,
+  // 3 ILLUMINATION_FLARE; the map's UDO names 1 poi_artillery_aoe, 2 poi_radar). Rows [id, type, radius, x, y, z] by
+  // type then id; a point with no create place is left out (nothing to draw it at). Its state over time is not kept.
+  var POI_KINDS = { 1: 'artillery', 2: 'recon', 3: 'illumination flare' };
+  function poiPoints(c) {
+    var out = [];
+    c.poi.forEach(function (p, id) {
+      var at = c.empty.get(id);
+      if (!at || !Number.isFinite(at[0]) || !Number.isFinite(at[2]) || !(p.radius > 0)) return;
+      out.push([id, p.type, r3n(p.radius), r3n(at[0]), r3n(at[1]), r3n(at[2])]);
+    });
+    return out.sort(function (a, b) { return a[1] - b[1] || a[0] - b[0]; });
+  }
+  // 13.12 (BACKLOG 142 round 2, outputs/onslaught-points-2026-12-12.md §5): the points over time and the actions used.
+  // The equipment ids of the points' actions (scripts.pkg item_defs/vehicles/common/equipments/poi_equipments.xml:
+  // poi_artillery_aoe 9401, poi_radar 9402, poi_illumination_flare 9403) -> the point's kind; and what the same file says
+  // of each action: the artillery strike lands `delay` 3 s after its launch over `radius` 25 m (425 damage, 10 s stun), the
+  // radar works `duration` 3 s. The replay does not carry these figures.
+  var POI_EQUIPMENT = { 9401: 1, 9402: 2, 9403: 3 };
+  var POI_ACTION = { 1: { delay: 3, radius: 25 }, 2: { duration: 3 }, 3: { delay: 2, duration: 25 } };
+  function hexBytes(h) { var b = new Uint8Array(h.length >> 1); for (var i = 0; i < b.length; i++) b[i] = parseInt(h.substr(i * 2, 2), 16); return b; }
+  // an ApplicationPoint's create blob: u8 count, then per property u8 index + value (0 vehicleID INT32, 1 equipmentID
+  // INT32, 2 launchTime FLOAT32, 3 level INT32 - comp7_core ApplicationPoint.def); measured on 19 of 19 creates. Not that
+  // shape -> {} (any other unknown entity)
+  function poiApplication(raw) {
+    var b = hexBytes(raw), dv = new DataView(b.buffer), n = b[0], p = 1, out = {}, names = ['vehicle', 'equipment', 'launch', 'level'];
+    if (!(n >= 3 && n <= 4) || b.length !== 1 + 5 * n) return {};
+    for (var i = 0; i < n; i++) { var k = b[p]; if (k !== i) return {}; out[names[k]] = k === 2 ? dv.getFloat32(p + 1, true) : dv.getInt32(p + 1, true); p += 5; }
+    return out;
+  }
+  Collector.prototype.poiState = function (t, id) {
+    var p = this.poi.get(id);
+    // the invader when sent, else the vehicle whose CaptureControl names the point (0: unknown)
+    this.poiRows.push([r3n(t), id, p.status, Math.round(p.progress * 10) / 10, p.invader || p.capturer || 0, p.end]);
+  };
+  // the state rows [t, id, status, progress, invader, end] - end on the replay's clock (the server's end time less the
+  // replay's server start; -1 when the status has none or the start is unknown); one row per change, in time order
+  function poiStates(c) {
+    var s0 = c.serverStart;
+    return c.poiRows.map(function (r) {
+      var end = r[5] > 0 && s0 != null ? r3n(r[5] - s0) : -1;
+      return [r[0], r[1], r[2], r[3], r[4], end];
+    });
+  }
+  // the actions used [t, type, vehicle, x, y, z]: every ApplicationPoint (an artillery strike: its place and user), then each
+  // team notice (onPoiEquipmentUsed) with no ApplicationPoint of its kind within 1 s - a radar: no place (x, y, z null),
+  // the vehicle -1 when the notice does not name it. In time order
+  function poiUses(c) {
+    var out = c.poiUses.map(function (u) { return u.slice(); });
+    c.poiTeamUses.forEach(function (u) {
+      if (out.some(function (a) { return a[1] === u[1] && Math.abs(a[0] - u[0]) <= 1; })) return;
+      out.push([u[0], u[1], u[2], null, null, null]);
+    });
+    return out.sort(function (a, b) { return a[0] - b[0]; });
+  }
+  // the state of one point at time t from its rows (sorted by time; the latest at or before t), null before the first
+  function poiStateAt(rows, id, t) {
+    var best = null;
+    for (var i = 0; i < rows.length && rows[i][0] <= t; i++) if (rows[i][1] === id) best = rows[i];
+    return best;
   }
   // the 0x1a rows with their last field: 1 when fields 3-10 are the server reticle (SERVER_SPREAD, SAME_AZIMUTH above)
   function markerRows(c) {
@@ -979,7 +1092,7 @@
     return fx;
   }
 
-  var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, deathAt:deathAt, wreckFrom:wreckFrom, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer,
+  var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, deathAt:deathAt, wreckFrom:wreckFrom, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer, poiPoints: poiPoints, POI_KINDS: POI_KINDS, poiStates: poiStates, poiUses: poiUses, poiStateAt: poiStateAt, poiApplication: poiApplication, POI_ACTION: POI_ACTION,
     DELAY: DELAY, AIM_HALF: AIM_HALF, AIM_TURN: AIM_TURN, AIM_SLIDE: AIM_SLIDE, SPOT_AHEAD: SPOT_AHEAD, posSpan: posSpan, gunSpan: gunSpan, aimWhy: aimWhy, spreadTicks: spreadTicks, TICK: TICK, IN_FLIGHT: IN_FLIGHT, aimAt: aimAt, aimTable: aimTable, aimBlend: aimBlend,
     setInflate: function (fn) { inflate = fn; } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else self.PlaybackBattle = api;

@@ -2165,6 +2165,110 @@
     $('capture-info').textContent = rings.length ? 'capture circle: ' + rings.map(function (c) { return c.radius.toFixed(0); }).join(', ') + ' m (from the map file)' :
       'no capture circle for this map and mode in the game files - centre flag only';
   }
+  // 12.12-13.12 (BACKLOG 142, outputs/onslaught-points-2026-12-12.md): Onslaught's points of interest from the replay
+  // (battle.js: points, pointStates, pointUses). Each point: a ring of its radius drawn as the base circle is (groundRing),
+  // one neutral colour for every kind; the kind told by the game's own marker (web/icons/poi: its disc and the kind's icon,
+  // tools/extract_crit_icons.py) standing above the ring's centre at a fixed screen size like the vehicles' markers - a
+  // ground picture would be a few pixels from the usual camera height. Over time: while captured, an arc inside the ring
+  // and round the marker grows with the capture's progress in the capturer's team colour; recharging, the ring and the
+  // marker dim and the marker counts the seconds left. An artillery strike (pointUses with a place): its circle (POI_ACTION
+  // radius) in the user's team colour from the launch, filled at the landing (launch + delay), fading over 1 s. A radar
+  // used by a named vehicle: the recon marker over that vehicle for the action's duration. The marks are DOM images over
+  // the canvas (a file:// image painted into WebGL would taint it), placed after each render (placePointMarks).
+  var POI_RING = 0xe8e8e8, POI_MARK_H = 9, POI_MARK_PX = 34, POI_FADE = 1;
+  var poiDraw = { list: [], strikes: [], recons: [], states: [], layer: null };
+  function poiCss(c) { return '#' + ('00000' + c.toString(16)).slice(-6); }
+  function poiTeamColor(id) { var r = fxById[id]; return r ? TEAM_COLOR[r.role] || POI_RING : POI_RING; }
+  function poiMark(type) {   // a marker element: the progress disc behind, the game's disc, the kind's icon, the seconds
+    var box = document.createElement('div'), s = POI_MARK_PX;
+    box.style.cssText = 'position:absolute;left:0;top:0;width:' + s + 'px;height:' + s + 'px;display:none;pointer-events:none';
+    var ring = document.createElement('div');
+    ring.style.cssText = 'position:absolute;left:-3px;top:-3px;width:' + (s + 6) + 'px;height:' + (s + 6) + 'px;border-radius:50%';
+    box.appendChild(ring);
+    ['poiMarkerBack', 'poiMarkerIcon_' + type].forEach(function (n) {
+      var im = document.createElement('img'); im.src = 'icons/poi/' + n + '.png'; im.alt = '';
+      im.style.cssText = 'position:absolute;left:0;top:0;width:' + s + 'px;height:' + s + 'px'; box.appendChild(im);
+    });
+    var secs = document.createElement('div');
+    secs.style.cssText = 'position:absolute;left:-10px;right:-10px;top:' + (s + 1) + 'px;text-align:center;font:600 11px system-ui,Segoe UI,Arial,sans-serif;color:#e8e8e8;text-shadow:0 0 2px #000,0 0 2px #000';
+    box.appendChild(secs);
+    poiDraw.layer.appendChild(box);
+    return { box: box, ring: ring, secs: secs };
+  }
+  function buildPoints(battle) {
+    if (poiDraw.layer) poiDraw.layer.remove();
+    poiDraw = { list: [], strikes: [], recons: [], states: battle.pointStates || [], layer: document.createElement('div') };
+    // over the canvas only (clipped to it, placePointMarks), next after it so the page's panels stay above the marks
+    poiDraw.layer.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;overflow:hidden;pointer-events:none';
+    var cv = renderer.domElement; cv.parentNode.insertBefore(poiDraw.layer, cv.nextSibling);
+    var at = fieldsAt(battle.pointFields), au = fieldsAt(battle.pointUseFields);
+    (battle.points || []).forEach(function (p) {
+      var type = p[at.type], r = p[at.radius], x = p[at.x], z = p[at.z];
+      var ring = groundRing(x, z, r - RING_WIDTH, r, POI_RING);
+      ring.userData = { point: true, kind: PlaybackBattle.POI_KINDS[type] || 'type ' + type, radius: r };
+      var arc = groundRing(x, z, r - 3 * RING_WIDTH, r - RING_WIDTH, POI_RING); arc.visible = false;
+      poiDraw.list.push({ id: p[at.id], type: type, ring: ring, arc: arc, arcN: arc.geometry.index.count,
+        at: new T.Vector3(x, (heightAt ? heightAt(x, z) : p[at.y]) + POI_MARK_H, z), mark: poiMark(type), state: null });
+    });
+    (battle.pointUses || []).forEach(function (u) {
+      var type = u[au.type], act = PlaybackBattle.POI_ACTION[type] || {};
+      if (u[au.x] != null && act.radius) {
+        var col = poiTeamColor(u[au.vehicle]), R = act.radius, rim = groundRing(u[au.x], u[au.z], R - 1.5 * RING_WIDTH, R, col), fill = [];
+        for (var k = 0; k < 5; k++) fill.push(groundRing(u[au.x], u[au.z], k * R / 5, (k + 1) * R / 5, col));   // follows the ground ring by ring
+        rim.visible = false; fill.forEach(function (m) { m.visible = false; });
+        poiDraw.strikes.push({ t: u[au.t], land: u[au.t] + (act.delay || 0), rim: rim, fill: fill });
+      } else if (u[au.vehicle] > 0 && act.duration) {
+        poiDraw.recons.push({ t: u[au.t], end: u[au.t] + act.duration, vehicle: u[au.vehicle], mark: poiMark(type) });
+      }
+    });
+  }
+  function fieldsAt(F) { var at = {}; (F || []).forEach(function (f, i) { at[f] = i; }); return at; }
+  // the points' state, the strikes and the radar uses at time `time` (called by step)
+  function stepPoints(time) {
+    var S = poiDraw.states;
+    poiDraw.list.forEach(function (p) {
+      // capturing with no progress sent (the capturer out of the recorder's view): the whole arc faint - captured, how far
+      // not recorded
+      var s = PlaybackBattle.poiStateAt(S, p.id, time), status = s ? s[2] : 1, cool = status === 3, capt = status === 2;
+      var known = capt && s[3] > 0, col = capt ? poiTeamColor(s[4]) : POI_RING, frac = known ? Math.min(1, s[3] / 100) : 1;
+      p.ring.material.opacity = cool ? 0.3 : 0.9;
+      p.arc.visible = capt;
+      if (capt) { p.arc.material.color.setHex(col); p.arc.material.opacity = known ? 0.9 : 0.35; p.arc.geometry.setDrawRange(0, Math.round(p.arcN * frac / 6) * 6); }
+      p.mark.box.style.opacity = cool ? '0.45' : '1';
+      p.mark.ring.style.background = !capt ? 'none' : known ? 'conic-gradient(' + poiCss(col) + ' ' + (frac * 360).toFixed(1) + 'deg, rgba(0,0,0,.35) 0)' :
+        poiCss(col) + '59';
+      var left = cool && s[5] > 0 ? Math.max(0, Math.ceil(s[5] - time)) : null;
+      p.mark.secs.textContent = left != null ? left + ' s' : '';
+    });
+    poiDraw.strikes.forEach(function (k) {
+      var aiming = time >= k.t && time < k.land, age = time - k.land, landed = age >= 0 && age < POI_FADE;
+      k.rim.visible = aiming || landed; k.rim.material.opacity = aiming ? 0.9 : 0.9 * (1 - age / POI_FADE);
+      k.fill.forEach(function (m) { m.visible = landed || aiming; m.material.opacity = landed ? 0.55 * (1 - age / POI_FADE) : 0.12; });
+    });
+  }
+  // the DOM marks onto the screen after a render: each point's marker above its centre, a radar user's marker above his
+  // drawn vehicle; none while a shot view is open or the mode layer is off
+  var poiV = new T.Vector3();
+  function placePointMarks() {
+    if (!poiDraw.layer) return;
+    var off = !layers.mode.visible || !!(shotView && shotView.active()), rect = renderer.domElement.getBoundingClientRect(), L = poiDraw.layer.style;
+    L.left = rect.left + 'px'; L.top = rect.top + 'px'; L.width = rect.width + 'px'; L.height = rect.height + 'px';
+    function put(m, p) {
+      if (off || !p) { m.box.style.display = 'none'; return; }
+      poiV.copy(p).project(camera);
+      if (poiV.z > 1 || poiV.z < -1 || Math.abs(poiV.x) > 1.1 || Math.abs(poiV.y) > 1.1) { m.box.style.display = 'none'; return; }
+      m.box.style.display = 'block';
+      m.box.style.transform = 'translate(' + ((poiV.x + 1) / 2 * rect.width - POI_MARK_PX / 2).toFixed(1) + 'px,' +
+        ((1 - poiV.y) / 2 * rect.height - POI_MARK_PX).toFixed(1) + 'px)';
+    }
+    poiDraw.list.forEach(function (p) { put(p.mark, p.at); });
+    poiDraw.recons.forEach(function (u) {
+      var r = fxById[u.vehicle], g = r && r.visible && r.part && r.part.group;
+      var on = t >= u.t && t < u.end && g;
+      if (on) { poiV.copy(g.position); poiV.y += 12; u.mark.ring.style.background = poiCss(poiTeamColor(u.vehicle)); }
+      put(u.mark, on ? poiV.clone() : null);
+    });
+  }
   var RING_WIDTH = 1.0;  // m, inward from the radius (the game's ring is a thin textured annulus; its width on screen not measured)
   function drawnCircles() {  // the rings drawn (for the checks): team and radius of each
     return layers.mode.children.filter(function (m) { return m.userData && m.userData.circle; }).map(function (m) { return { team: m.userData.team, radius: m.userData.radius }; });
@@ -4373,7 +4477,7 @@
       live: !!(shotView || sheetOn || fxLive || falling.length || costOn || benchBusy), idleMs: now - lastRenderAt })) {
       renderAsked = false; lastRenderAt = now; lastRenderT = t;
       // the shot view (shot-view.js): the target painted with Hits' map for this camera before the render, Hits' marks after it
-      if (sheetOn) renderer.render(sheetOn.scene, sheetOn.cam); else { fitDepth(); if (shotView) shotView.paint(t, now); cutUpdate(); drawView(); if (shotView) shotView.overlay(); }
+      if (sheetOn) renderer.render(sheetOn.scene, sheetOn.cam); else { fitDepth(); if (shotView) shotView.paint(t, now); cutUpdate(); drawView(); if (shotView) shotView.overlay(); placePointMarks(); }
     }
     if (inputPending.length) inputApplied(performance.now());
     if (cq) { gl.endQuery(timerExt.TIME_ELAPSED_EXT); costQ.push(cq); }
@@ -4397,7 +4501,7 @@
     var d0 = dApplied, rs = dTime > time;
     stepDestruction(time); if (dApplied !== d0 || rs) shadowDirty();  // objects broke / the battle went back: casters changed
     stepFlash(time);
-    poseVehicles(time); poseTracers(time); var fx = fxStep(time);
+    poseVehicles(time); poseTracers(time); stepPoints(time); var fx = fxStep(time);
     placeCamera();
     splitPlants(false); placeSun();  // placeSun last: it reads the casters' redraw flag
     return fx;   // the flashes alive now (they fade on the wall clock)
@@ -5582,6 +5686,7 @@
     var own = battle.vehicles.filter(function (v) { return v.own; })[0];
     vehicles.forEach(function (r) { shotColors[r.v.id] = r.role === 'enemy' ? [1, 0.45, 0.35] : (r.role === 'own' ? [1, 0.9, 0.4] : [0.7, 1, 0.6]); });
     vehicles.forEach(function (r) { fxById[r.v.id] = r; });
+    buildPoints(battle);   // 13.12: after fxById - a capture's and a strike's team colour comes from the vehicle's record
     computeMuzzles();
     fxHits = battle.hits || []; fxMuzzles = battle.muzzles || [];
     // the table of shots and hits takes the hits' contact points from here on (shots-panel.js linkHits builds it again)

@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.50'
+VERSION = '1.51'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -1874,7 +1874,9 @@ def open_viewer():
     vehicle preview is open (BACKLOG 93, 12.11), else the one selected in the hangar; the Hits mode is one click away
     on the page. No vehicle - the page as before, on the battles. The hangar vehicle's model the hangar hook has already
     asked for (on_hangar_vehicle); a previewed one is asked for here (owned - its hangar configuration, else the top one,
-    picker_descriptor). The page opens waiting for that vehicle: if its export is still queued, it goes first (page_waits)."""
+    picker_descriptor). The page opens waiting for that vehicle: if its export is still queued, it goes first (page_waits).
+    The hangar's own vehicle is marked 'hangar=1' (BACKLOG 178, the user 13.12): the page opens on the newest battle's
+    hits instead when that battle was played in it (web/shot-route.js opening); a previewed vehicle is not marked."""
     try:
         from local_armor_inspector.presentation import open_in_game
         type_name, source = shown_vehicle()
@@ -1882,7 +1884,9 @@ def open_viewer():
             try: _recorder.request_vehicle(picker_descriptor(type_name), 'preview')
             except Exception: LOG.exception('Previewed vehicle %s could not be asked for; the page asks itself', type_name)
         page_waits(type_name)
-        open_in_game(VIEWER_PATH, probe_fragment(hangar_fragment(type_name)))
+        fragment = hangar_fragment(type_name)
+        if source == 'hangar' and fragment != 'host=game': fragment += '&hangar=1'
+        open_in_game(VIEWER_PATH, probe_fragment(fragment))
     except Exception:
         LOG.exception('Could not open local HTML viewer')
 

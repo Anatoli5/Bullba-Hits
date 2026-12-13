@@ -630,8 +630,10 @@ def run(temp):
         preview.isPresent, preview.item = (lambda: False), None
         del opened[:], requested[:]
         mod.open_viewer()
+        # BACKLOG 178: the hangar's own tank is marked 'hangar=1' - the page opens on the newest battle's hits when it was
+        # played in it; the previewed tank above is not marked.
         check('entry', 'the button without a preview: no new export asked (the hangar hook did), the page on the hangar tank',
-              requested == [] and opened == ['host=game&vehicle=' + vid('usa:A1_Entry')], (requested, opened))
+              requested == [] and opened == ['host=game&vehicle=' + vid('usa:A1_Entry') + '&hangar=1'], (requested, opened))
         hangar.isPresent, hangar.item = (lambda: False), None
 
         # The replay viewer's button (19.11): playback.html in the viewer's own window, no battle (the list); the 3D control

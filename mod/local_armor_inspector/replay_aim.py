@@ -23,7 +23,11 @@ Block fields carry the snapshot's own names, so the page can draw one or the oth
   clientMarker {position, direction, diameter, gameTime, approximate, from}, serverMarker {position, direction, diameter,
   dualAccDiameter, gameTime, from}, lastServerGunUpdate {origin, vector, dispersionAngle, gameTime, tick} (the update
   the dashed ring was made from), gunOrigin, desiredPoint; and shotUpdate {origin, vector, dispersionAngle, gameTime,
-  tick, gap, from} - the update the shell left from, what shot-context.js serverShot() finds for the disc.
+  tick, gap, from} - the mod's own pick of the update the shell left from (before 13.12.2026 the page drew it; kept for the
+  comparison tables and replay_aim_other); shotUpdates {before, after} (13.12.2026, BACKLOG 173) - the last 0x39 strictly
+  before the tracer and the first after it, the pair the page chooses the thick circle from (shot-context.js pickUpdate:
+  which of the two the shell left by, or none where the record does not tell) - the replay's counterpart of the live
+  record's aimAtTracer.lastServerGunUpdate and gunAfterShot's first update.
   press {gameTime, tracerGameTime, ping, delta, rule}, markerSource, markerCheck, limits, absent, comparison.
   replay_battle.build adds receivedAt to each part (the tracer's receipt moved by the gameTime difference) where the
   tracer has one, so the page's own receipt windows apply.
@@ -252,7 +256,18 @@ class Track(object):
             block['clientMarker'] = client
         disc = self.disc(clock, origin, start) if origin is not None else None
         if disc is not None: block['shotUpdate'] = disc
+        around = self.around(clock, start)
+        if around: block['shotUpdates'] = around
         return block
+
+    def around(self, clock, start):
+        """{before, after}: the last 0x39 strictly before the tracer (BEFORE) and the first one after it, as they came (no
+        pick: shot-context.js pickUpdate chooses); a side missing at the stream's start or end is left out."""
+        k0 = _at(self.server_t, clock - BEFORE)
+        out = {}
+        if k0 >= 0: out['before'] = self.update(k0, start)
+        if 0 <= k0 + 1 < len(self.server_t): out['after'] = self.update(k0 + 1, start)
+        return out
 
 
 # ---- the comparison with the snapshot the page draws (replay_battle.build) -------------------------------------------
@@ -287,20 +302,20 @@ def snapshot(tracer, command):
     return None, None
 
 
-def server_shot(tracer, salvo, after):
-    """shot-context.js serverShot(): (update, from, stale) of the snapshot's disc, or None. `salvo` the own tracers of the
-    instant (the tracer among them), `after` the gunAfterShot records."""
-    def valid(u): return bool(u and isinstance(u.get('vector'), list) and isinstance(u.get('origin'), list)
-                              and (u.get('dispersionAngle') or 0) > 0)
+def _valid(u):
+    return bool(u and isinstance(u.get('vector'), list) and isinstance(u.get('origin'), list) and (u.get('dispersionAngle') or 0) > 0)
+
+
+def live_pair(tracer, salvo, after):
+    """The live record's pair for the tracer, as shot-context.js serverShot reads it: (the snapshot's last update at the
+    tracer, the first update of the salvo's gunAfterShot record or None), or None without the first. `salvo` the own tracers
+    of the instant (the tracer among them), `after` the gunAfterShot records. No pick here: the page makes it."""
     last = (tracer.get('aimAtTracer') or {}).get('lastServerGunUpdate')
-    if not valid(last) or not isinstance(tracer.get('origin'), list): return None
-    origin = [sum(e['origin'][i] for e in salvo) / len(salvo) for i in range(3)]
-    if _norm(_sub(last['origin'], origin)) <= ORIGIN_GAP: return last, 'last', False
+    if not _valid(last): return None
     ids = set(e.get('id') for e in salvo)
     record = next((a for a in after if a.get('tracerId') in ids), None)
-    for u in (record or {}).get('updates') or ():
-        if valid(u) and _norm(_sub(u['origin'], origin)) <= ORIGIN_GAP: return u, 'after', False
-    return last, 'last', True
+    first = next((u for u in (record or {}).get('updates') or () if _valid(u)), None)
+    return last, first
 
 
 def compare(block, aim, which, origin, end=None, stamp=None, disc=None):
@@ -308,16 +323,19 @@ def compare(block, aim, which, origin, end=None, stamp=None, disc=None):
     radii of the snapshot's ring and in metres at the shot's range, the size ratio (replay / snapshot); 'same' when the
     figure is the snapshot's to float precision. `origin` the tracer's, `end` the shell's end (else the range is the
     snapshot reticle's), `stamp` the press's receipt (the command's, else the client reticle's) for the server reticle's
-    age, `disc` server_shot()'s result."""
+    age, `disc` live_pair()'s result: the thick circle's two candidates, the replay's (shotUpdates) against the live
+    record's, each side 'same' to float precision; 'same' overall when every side both hold is."""
     out = {'snapshot':which}
-    shot = block.get('shotUpdate')
-    if disc and shot:
-        update, how, stale = disc
-        a = _angle(shot['vector'], update['vector'])
-        out['disc'] = {'same':a is not None and a < SAME_ANGLE
-                       and abs(shot['dispersionAngle'] - update['dispersionAngle']) < SAME_DISPERSION,
-                       'angle':a, 'dispersionRatio':shot['dispersionAngle'] / update['dispersionAngle'],
-                       'snapshotFrom':how, 'snapshotStale':stale}
+    pair = block.get('shotUpdates') or {}
+    if disc and pair.get('before'):
+        def side(mine, theirs):
+            if not (mine and theirs): return None
+            a = _angle(mine['vector'], theirs['vector'])
+            return {'same':a is not None and a < SAME_ANGLE
+                    and abs(mine['dispersionAngle'] - theirs['dispersionAngle']) < SAME_DISPERSION,
+                    'angle':a, 'dispersionRatio':mine['dispersionAngle'] / theirs['dispersionAngle']}
+        before, after = side(pair.get('before'), disc[0]), side(pair.get('after'), disc[1])
+        out['disc'] = {'same':bool(before['same'] and (after is None or after['same'])), 'before':before, 'after':after}
     aim = aim or {}
     cm, sm, last, gun = aim.get('clientMarker') or {}, aim.get('serverMarker'), aim.get('lastServerGunUpdate'), aim.get('gunOrigin')
     if not (cm.get('position') and gun): return out
@@ -388,7 +406,7 @@ def attach(shots):
                  and isinstance(e.get('origin'), list) and isinstance(e.get('gameTime'), (int, float))
                  and isinstance(when, (int, float)) and abs(e['gameTime'] - when) < SAME_INSTANT]
         if t not in salvo: salvo = [t] + salvo
-        disc = server_shot(t, salvo, after)
+        disc = live_pair(t, salvo, after)
         if aim is None and disc is None: continue
         stamp = command.get('receivedAt') if command else ((aim or {}).get('clientMarker') or {}).get('receivedAt')
         block['comparison'] = compare(block, aim, which, t.get('origin'), ends.get(t.get('id')), stamp, disc)

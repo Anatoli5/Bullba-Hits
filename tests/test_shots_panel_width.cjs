@@ -122,7 +122,13 @@ ok(SP.revealKey(RS, [], 25) === 'h1' && SP.revealKey(RS, [], 1000) === 's3' && S
 ok(SP.revealScroll(100, 300, 150, 30) === 100, 'a row in view whole: the list stays where it is');
 ok(SP.revealScroll(100, 300, 600, 30) === 465 && SP.revealScroll(400, 300, 20, 30) === 0, 'a row out of view: to the middle, never above the top');
 ok(/state\.reveal = true;\s*\/\/[^\n]*\n\s*if \(o\.changed\) o\.changed\(id\);/.test(src) && /if \(state\.reveal && !box\.hidden\) \{ state\.reveal = false; reveal\(t\); \}/.test(src), 'once per opening, on the page\'s next linked() (its refresh)');
-// both toggles off closes the list (and both are on again for the next one)
+// the arrows' tap (the user 12.12: "I tap incoming - outgoing goes off, incoming stays; I tap again - all are back")
+const both = { incoming: true, outgoing: true };
+ok(JSON.stringify(SP.dirsAfterTap(both, 'incoming')) === '{"incoming":true,"outgoing":false}', 'all on, incoming tapped: incoming alone');
+ok(JSON.stringify(SP.dirsAfterTap(both, 'outgoing')) === '{"incoming":false,"outgoing":true}', 'all on, outgoing tapped: outgoing alone');
+ok(JSON.stringify(SP.dirsAfterTap({ incoming: true, outgoing: false }, 'incoming')) === JSON.stringify(both), 'incoming alone, tapped again: all back');
+ok(JSON.stringify(SP.dirsAfterTap({ incoming: false, outgoing: true }, 'outgoing')) === JSON.stringify(both), 'outgoing alone, tapped again: all back');
+ok(JSON.stringify(SP.dirsAfterTap({ incoming: true, outgoing: false }, 'outgoing')) === '{"incoming":false,"outgoing":true}', 'incoming alone, the other arrow tapped: outgoing alone');
 const td = src.slice(src.indexOf('function toggleDir'), src.indexOf('function filterWord'));
-ok(/if \(!state\.dirs\.incoming && !state\.dirs\.outgoing\) \{ state\.dirs\.incoming = state\.dirs\.outgoing = true; paintDirs\(\); hide\(\); return; \}/.test(td), 'both off: the list closes', td);
+ok(/state\.dirs = dirsAfterTap\(state\.dirs, d\);/.test(td) && !/hide\(\)/.test(td), 'the tap handler takes the rule and never closes the list', td);
 console.log('test_shots_panel_width: ' + checks + ' checks passed (narrowest row ' + Math.round(rowInner + G) + ' px with the gutter, two toggles ' + Math.round(2 * toggle + 4) + ' px; computed)');

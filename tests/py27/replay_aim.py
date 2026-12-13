@@ -50,6 +50,8 @@ def main():
           close(b['serverMarker']['position'], [0.0, 2.0, 9.5 + S.RANGE]) and b['lastServerGunUpdate']['tick'] == 100019, b)
     check('the disc: the update at the shell origin, looking back', b['shotUpdate']['tick'] == 100019 and
           track.block(3.0, S.gun(17), S.START)['shotUpdate']['tick'] == 100017, b['shotUpdate'])
+    check('the pair the page picks from: the update before the tracer and the first after (BACKLOG 173)',
+          (b['shotUpdates']['before']['tick'], b['shotUpdates']['after']['tick']) == (100019, 100020), b.get('shotUpdates'))
     hidden = ra.Track()
     for e in S.events(S.stream(hidden=True)): hidden.feed(e)
     h = hidden.block(3.0, S.gun(19), S.START)

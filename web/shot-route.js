@@ -36,7 +36,30 @@
     keys = Object.keys(pool);
     return keys.length === 1 ? {row:pool[keys[0]],reason:null} : {row:null,reason:keys.length ? 'Several recorded shots match this link; no neighbouring shot was selected.' : 'This recorded shot is not available in the replay; no neighbouring shot was selected.'};
   }
-  var api = {parse:parse,encode:encode,match:match};
+  // WHERE BULLBA HITS OPENS (BACKLOG 178, the user 13.12) - the page's fragment and the battle index's rows (newest first,
+  // as the mod writes them and the page's battle list opens them):
+  //   'shot'     - the fragment names a battle (a battle row, the replay viewer's shot): openShot, as before;
+  //   'battles'  - the Hits list (the newest battle and its first hit): no vehicle named, or the mods list button opened
+  //                on the hangar's vehicle ('hangar=1') and that vehicle is the newest battle's own (summary.vehicle.type,
+  //                by the exporter's id rule `idOf` = app.js typeId) - right after a battle the player sees its hits;
+  //   'vehicle'  - the Vehicles list on the named vehicle: the hangar's vehicle changed since, no battle yet, the newest
+  //                battle's vehicle unknown, a vehicle named by a context menu / the comparison / a preview (no
+  //                'hangar=1'), or the page following the hangar while open ('follow=<n>', taken as before).
+  // The one entry whose place the index decides: the page waits for the index only for it (app.js openPage).
+  function waitsIndex(params) {
+    params = params || {};
+    return !params.battle && !!params.vehicle && !params.follow && params.hangar === '1';
+  }
+  function opening(params, battles, idOf) {
+    params = params || {};
+    if (params.battle) return 'shot';
+    if (!params.vehicle) return 'battles';
+    if (!waitsIndex(params)) return 'vehicle';
+    var last = Array.isArray(battles) && battles.length ? battles[0] : null;
+    var type = last && last.vehicle && last.vehicle.type;
+    return type && idOf(String(type)) === String(params.vehicle) ? 'battles' : 'vehicle';
+  }
+  var api = {parse:parse,encode:encode,match:match,opening:opening,waitsIndex:waitsIndex};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.BullbaShotRoute = api;
 }());

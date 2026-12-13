@@ -30,18 +30,26 @@ c=R(hit,salvo);assert.ok(c.aim);assert.equal(c.tracer.id,'t2');assert.equal(c.ai
 const foreign=events({},{});foreign[1]={...foreign[1],own:false};assert.equal(R(hit,foreign).aimReason,'foreign');assert.equal(R(hit,foreign).aim,null);
 // Timestamps stay bound to the source: tracer aim judged by tracer time, not command time.
 c=R(hit,events({receivedAt:50,aim:null},{aimAtTracer:{clientMarker:marker(99.9)}}));assert.equal(c.aimSource,'tracer');
-// BACKLOG 28 step 2 (24.09): the circle the server fired from. The last update as is when its origin is the shell's;
-// a stale one (origin 1.9 m off) marked, unless a gunAfterShot update names the shell's origin - then that one, exact.
+// BACKLOG 28 step 2 (24.09), BACKLOG 173 (13.12): the circle the server fired from. The update before the tracer as is when
+// its origin is the shell's and nothing after it is recorded; a stale one (origin 1.9 m off) gives no circle (why 'moved'),
+// unless the first gunAfterShot update names the shell's origin - then that one, exact.
 const L=(o,a)=>({origin:o,vector:[0,0,1],dispersionAngle:a||.002,receivedAt:99.9,gameTime:1});
 c=R(hit,events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-100.01])}}));
-assert.equal(c.serverShot.from,'last');assert.equal(c.serverShot.stale,false);assert.ok(c.serverShot.gap<.05);
+assert.equal(c.serverShot.from,'last');assert.equal(c.serverShot.stale,false);assert.ok(c.serverShot.gap<.05);assert.equal(c.serverShot.source,'snapshot');
 c=R(hit,events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-101.9])}}));
-assert.equal(c.serverShot.stale,true);assert.equal(c.serverShot.update.origin[2],-101.9);assert.equal(c.serverShot.afterRecorded,false);
+assert.equal(c.serverShot.update,null);assert.equal(c.serverShot.why,'moved');
 const withAfter=events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-101.9])}});
 withAfter.push({event:'gunAfterShot',tracerId:'t1',updates:[L([0,0,-100],.003),L([0,0,-98.1],.009)]});
 c=R(hit,withAfter);assert.equal(c.serverShot.from,'after');assert.equal(c.serverShot.stale,false);assert.equal(c.serverShot.update.dispersionAngle,.003);
-// Updates after the shot that do not name the shell's origin leave it stale, and say they were looked at.
-withAfter[withAfter.length-1].updates=[L([0,0,-98.1],.009)];c=R(hit,withAfter);assert.equal(c.serverShot.stale,true);assert.equal(c.serverShot.afterRecorded,true);
+// The first update after the shot off the shell's origin too: no circle.
+withAfter[withAfter.length-1].updates=[L([0,0,-98.1],.009)];c=R(hit,withAfter);assert.equal(c.serverShot.update,null);assert.equal(c.serverShot.why,'moved');
+// Both at the origin (standing still): agreeing within a tenth of the radius -> the one before; disagreeing -> none.
+const still=(vec)=>{const e=events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-100])}});
+  e.push({event:'gunAfterShot',tracerId:'t1',updates:[{...L([0,0,-100],.003),vector:vec}]});return R(hit,e).serverShot;};
+let s0=still([0,.0001,1]);assert.equal(s0.from,'last');assert.equal(s0.update.dispersionAngle,.002);assert.ok(Math.abs(s0.turn-.05)<1e-3);
+s0=still([0,.001,1]);assert.equal(s0.update,null);assert.equal(s0.why,'turned');assert.ok(Math.abs(s0.turn-.5)<1e-3);
+// A dispersion angle under 1e-4 rad (Strv 103B in siege, BACKLOG 174): none.
+c=R(hit,events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-100],.00001)}}));assert.equal(c.serverShot.update,null);assert.equal(c.serverShot.why,'tiny');
 // No field (recorder 0.7.6-0.7.12), another's tracer, a ricochet: no disc.
 assert.equal(R(hit,events({},{aimAtTracer:{clientMarker:marker(99.9)}})).serverShot,null);
 assert.equal(ArmorShotContext.serverShot({...events({},{})[1],own:false,aimAtTracer:{lastServerGunUpdate:L([0,0,-100])}},[]),null);
@@ -53,12 +61,18 @@ const salvoEvents=function(Lorigin,after){
   const t=(id,x,gun)=>({event:'tracer',id:id,own:true,shooterId:7,effectsIndex:3,gunInstallationIndex:0,gunIndex:gun,isRicochet:false,receivedAt:99.95,gameTime:50,
     origin:[x,0,-100],velocity:[0,0,900],aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L(Lorigin)}});
   const list=[t('a',.195,0),t('b',-.19,1)];if(after)list.push({event:'gunAfterShot',tracerId:'a',updates:[L([.0025,0,-100],.003)]});return list;};
+// Since 13.12 (BACKLOG 173) a salvo gets no circle (why 'salvo': 136 of 612 outside before); its gap is still measured from the middle.
 let ev2=salvoEvents([.0025,0,-100]),s2=ArmorShotContext.serverShot(ev2[1],ev2);
-assert.equal(s2.stale,false);assert.equal(s2.salvo,2);assert.ok(s2.gap<.01);
-assert.equal(ArmorShotContext.serverShot(ev2[1],[ev2[1]]).stale,true);
-ev2=salvoEvents([1.5,0,-100],true);s2=ArmorShotContext.serverShot(ev2[1],ev2);
-assert.equal(s2.from,'after');assert.equal(s2.stale,false);assert.equal(s2.update.dispersionAngle,.003);
-ev2=salvoEvents([1.5,0,-100],false);s2=ArmorShotContext.serverShot(ev2[0],ev2);assert.equal(s2.stale,true);assert.equal(s2.salvo,2);assert.equal(s2.afterRecorded,false);
+assert.equal(s2.update,null);assert.equal(s2.why,'salvo');assert.equal(s2.salvo,2);assert.ok(s2.gap<.01);
+assert.equal(ArmorShotContext.serverShot(ev2[1],[ev2[1]]).why,'moved');
+ev2=salvoEvents([1.5,0,-100],true);s2=ArmorShotContext.serverShot(ev2[1],ev2);assert.equal(s2.why,'salvo');
+// A later round of a burst (the same gun's previous own tracer 0.1 s before): the update after the tracer, even when the
+// one before stands at the origin too and disagrees.
+{const tr=(id,t)=>({event:'tracer',id:id,own:true,shooterId:7,gunInstallationIndex:0,isRicochet:false,gameTime:t,receivedAt:t,origin:[0,0,-100],velocity:[0,0,900],
+   aimAtTracer:{lastServerGunUpdate:L([0,0,-100])}});
+ const e=[tr('p',49.9),tr('q',50),{event:'gunAfterShot',tracerId:'q',updates:[{...L([0,0,-100],.003),vector:[0,.001,1]}]}];
+ let s=ArmorShotContext.serverShot(e[1],e);assert.equal(s.from,'after');assert.equal(s.update.dispersionAngle,.003);
+ e[0].gameTime=49.5;s=ArmorShotContext.serverShot(e[1],e);assert.equal(s.update,null);assert.equal(s.why,'turned');}
 // shot-line-true (24.09): the tracer's stop S is handed out (c.stop), the one nearest the hit point. The recorded point lies on
 // the pose the game drew, up to metres from S on the move: a stop 0.75-5 m off is taken when it is the ONLY tracer that can be
 // this hit's; a near one still wins as before, two far ones stay ambiguous, and past 5 m nothing is taken.
@@ -164,10 +178,14 @@ assert.equal(g.special,false);
     serverMarker:server?{...marker(99.9),position:[0,0,-60]}:undefined,lastServerGunUpdate:U([0,0,-100],.004),gunOrigin:[0,0,-100],
     shotUpdate:{...U([0,0,-100],.005),from:'origin'},markerSource:server?'server':'client reticle',
     comparison:{snapshot:'tracer',clientMarker:{centreRadii:.09,centreMetres:.05,sizeRatio:.99,same:false},disc:{same:true}}});
-  // With the snapshot: the rings are the snapshot's, the disc the replay's; the block is handed on for the legend.
+  // With the snapshot: the rings are the snapshot's; the disc the replay's pair (13.12, shotUpdates), else the live pair -
+  // the old single shotUpdate is not used beside a live record; the block is handed on for the legend.
   c=R(hit,events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-100.01])},replayAim:block(true)}));
   assert.equal(c.aimSource,'tracer');assert.ok(!c.aim.rebuilt);assert.deepEqual(c.aim.clientMarker.position,[0,0,-100]);
-  assert.equal(c.serverShot.from,'replay');assert.equal(c.serverShot.update.dispersionAngle,.005);assert.equal(c.serverShot.stale,false);
+  assert.equal(c.serverShot.source,'snapshot');assert.equal(c.serverShot.from,'last');assert.equal(c.serverShot.update.dispersionAngle,.002);
+  const paired={...block(true),shotUpdates:{before:U([0,0,-100],.005),after:U([0,0,-100],.006)}};
+  c=R(hit,events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-100.01])},replayAim:paired}));
+  assert.equal(c.serverShot.source,'replay');assert.equal(c.serverShot.from,'last');assert.equal(c.serverShot.update.dispersionAngle,.005);
   assert.equal(c.replayAim.comparison.clientMarker.centreRadii,.09);
   // A stale snapshot is no snapshot: the rebuilt rings stand in.
   c=R(hit,events({aim:{clientMarker:marker(90)}},{replayAim:block(true)}));assert.equal(c.aimSource,'replay');
@@ -175,12 +193,15 @@ assert.equal(g.special,false);
   c=R(hit,events({},{replayAim:block(true)}));
   assert.equal(c.aimSource,'replay');assert.equal(c.aim.rebuilt,true);assert.equal(c.aimReason,null);
   assert.deepEqual(c.aim.clientMarker.position,[0,0,-50]);assert.deepEqual(c.aim.serverMarker.position,[0,0,-60]);
-  assert.deepEqual(c.aim.lastServerGunUpdate.origin,[0,0,-100]);assert.equal(c.serverShot.from,'replay');
+  assert.deepEqual(c.aim.lastServerGunUpdate.origin,[0,0,-100]);
+  // the old block alone (no pair, no live record) does not tell: no circle, why 'old'
+  assert.equal(c.serverShot.update,null);assert.equal(c.serverShot.why,'old');assert.equal(c.serverShot.source,'replay');
+  c=R(hit,events({},{replayAim:paired}));assert.equal(c.serverShot.source,'replay');assert.equal(c.serverShot.update.dispersionAngle,.005);
   // The block without the server marker (fields 3-10 were the client reticle): no dashed ring.
   c=R(hit,events({},{replayAim:block(false)}));assert.equal(c.aim.serverMarker,null);assert.equal(c.aim.rebuilt,true);
-  // A block whose disc stands off the shell's origin is stale by the same gap rule.
-  const off=block(true);off.shotUpdate={...off.shotUpdate,origin:[0,0,-101.9],from:'nearest'};
-  c=R(hit,events({},{replayAim:off}));assert.equal(c.serverShot.stale,true);
+  // A pair whose updates both stand off the shell's origin: no circle by the same gap rule.
+  const off={...block(true),shotUpdates:{before:U([0,0,-101.9],.005),after:U([0,0,-98.1],.006)}};
+  c=R(hit,events({},{replayAim:off}));assert.equal(c.serverShot.update,null);assert.equal(c.serverShot.why,'moved');
   // No block (every battle published before it): exactly as before.
   c=R(hit,events({},{aimAtTracer:{clientMarker:marker(99.9),lastServerGunUpdate:L([0,0,-100.01])}}));
   assert.equal(c.aimSource,'tracer');assert.equal(c.serverShot.from,'last');assert.equal(c.replayAim,null);
@@ -196,7 +217,7 @@ assert.equal(g.special,false);
   const src=require('node:fs').readFileSync(path.join(__dirname,'..','web','app.js'),'utf8');
   const make=new Function('shotContext','viewer',takeFunction(src,'ringLegend')+'\n'+takeFunction(src,'ringCheck')+'\nreturn ringLegend;');
   const cmp={clientMarker:{centreRadii:.09,centreMetres:.05,sizeRatio:.99,same:false},serverMarker:{same:true},disc:{same:true}};
-  let words=make({replayAim:{comparison:cmp}},{discAim:{}})({source:'snapshot',server:true},{q:.4,from:'replay'});
+  let words=make({replayAim:{comparison:cmp},serverShot:{source:'replay',from:'last'}},{discAim:{}})({source:'snapshot',server:true},{q:.4,from:'last'});
   assert.ok(/Solid: your reticle as you pressed fire\n/.test(words),words);
   assert.ok(words.includes('Thick: the server’s update the shell left by, read from the replay'),words);
   assert.ok(words.includes('The replay against the battle’s snapshot\n• Solid: centre 0.09 radius (0.05 m) off, size ×0.99'),words);
@@ -205,5 +226,10 @@ assert.equal(g.special,false);
   assert.ok(words.includes('rebuilt from the replay, approximate')&&words.includes('No dashed ring: the replay does not hold')&&!words.includes('against'),words);
   words=make({replayAim:null},{discAim:{}})({source:'snapshot',server:true},{q:.4,from:'last'});
   assert.ok(!words.includes('replay'),words);
+  // BACKLOG 173 (13.12): no thick ring where the record does not tell which update the shell left by - said in one line
+  words=make({replayAim:null},{discAim:null,discWithheld:{update:null,why:'turned',turn:1.21,source:'snapshot'}})({source:'snapshot',server:true},null);
+  assert.ok(words.includes('• No thick ring: the record does not tell which aim update this shell left by')&&!words.includes('Thick dashes'),words);
+  words=make({replayAim:null},{discAim:null,discWithheld:null})({source:'snapshot',server:true},null);
+  assert.ok(words.includes('• No thick ring: the record does not hold the server’s aim at the shot'),words);
 }
-console.log(JSON.stringify({passed:true,cases:72}));
+console.log(JSON.stringify({passed:true,cases:76}));

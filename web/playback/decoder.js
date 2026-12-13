@@ -790,7 +790,8 @@ class Decoder {
       this.entities.set(eid, ent);
       const spec = S.spec(ent);
       const ev = { t, ev: 'entity_create', id: eid, entity: ent, typeId: typ, vehicleId: vid, spaceId: space, pos: pos3, dir: dir3 };
-      if (spec === null) { ev.note = 'no .def for this entity type id (extension entity, order not derived)'; return ev; }
+      // 13.12: the create blob kept raw (battle.js reads comp7_core's ApplicationPoint from it: BACKLOG 142)
+      if (spec === null) { ev.note = 'no .def for this entity type id (extension entity, order not derived)'; ev.raw = hexs(blob); return ev; }
       try {
         const props = this.propsBlob(spec, blob); const used = NP;
         ev.props = props;

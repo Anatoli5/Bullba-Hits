@@ -5,7 +5,7 @@
 // a later one next to the Shooter tile.
 //
 // Two forms of the same controls. Inline: a labelled block styled like the scene tiles. Collapsed: one
-// "Modifiers ▾" button with a short summary, opening the toolbar's own <details> + .toolbar-popover - the
+// "<caption> ▾" button ("Target ▾") with a short summary, opening the toolbar's own <details> + .toolbar-popover - the
 // page has exactly one popover mechanism and this is it, closed by the document click handler in app.js.
 // The controls themselves are built once and moved between the two places, so every listener survives the
 // switch. Which form is used is decided by the host through fit(room): only the host knows how much room
@@ -25,7 +25,8 @@
     // The collapsed form: the same summary/popover pair the toolbar's "More" uses, so it opens, closes and
     // looks like that one. Only the direction differs (it hangs below the button), which is one CSS rule.
     var more=node('details',undefined,'toolbar-more mods-more');more.hidden=true;
-    var summary=node('summary','Modifiers'),brief=node('span','','mod-brief');
+    // Its button says whose group it is - the caption's word ("Target ▾"; BACKLOG 177: a bare "Modifiers" said nothing).
+    var summary=node('summary',spec.title||'Modifiers'),brief=node('span','','mod-brief');
     summary.appendChild(brief);
     var popover=node('div',undefined,'toolbar-popover');
     more.appendChild(summary);more.appendChild(popover);

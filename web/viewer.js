@@ -452,7 +452,7 @@
   Viewer.prototype.setDistance=function(value){if(!Number.isFinite(value))return;this.targetDistance=null;this.distance=Math.max(DISTANCE_MIN,Math.min(DISTANCE_MAX,value));this.render();};
   Viewer.limits={distanceMin:DISTANCE_MIN,distanceMax:DISTANCE_MAX};
   // The worker's copies of this scene's engines go with it (ArmorBallistics.release; a job already there keeps its own).
-  Viewer.prototype.clear=function(){if(this.loadedData)this.lastView=this.cameraState(true);this.dropTargets();this.clearLiveAim();this.clearHitMarks();ArmorBallistics.release('scene');this.look=null;this.markDrawn=this.markBuilt=null;this.pinResult=null;this.fitPending=false;this.shotPoints=null;this.shotPath=null;this.horizon=null;this.recordedDistance=null;this.pinned=null;this.disposePin();this.pinCache=null;this.pinReticles=[];if(this.surface)this.surface.dispose();this.surface=null;this.surfaceAttempted=false;this.surfaceError=null;this.gunAngle=0;this.savedAim=this.ringAim=this.discAim=this.shotDisc=null;this.viewPoints=null;this.recordedOffset=null;this.aimGroup=null;this.estimateAim=null;this.reticles=[];this.reticleLayer.replaceChildren();clearTimeout(this.turretTimer);this.turretTimer=null;this.turretPending=false;this.poseGeometries=null;this.poseBuilt=null;this.poseStale=false;this.spreadAim=null;this.hideSpread();window.clearTimeout(this.aimSettleTimer);this.aimSettleTimer=null;this.cancelDraw();this.cancelHover();this.cancelOrbit();this.pendingPan=null;this.inspectKey=null;this.paintMesh=null;this.outline=null;this.outlineOuter=null;this.outlineDepth=null;this.engine=null;this.trackGroup=null;this.trackMesh=null;this.trackTriangles=[];this.loadedData=null;this.paintedKey=null;this.samples=[];var disposed=new Set([this.ringGeom]),kept=this.ringMat;this.root.traverse(function(o){var shared=!!(o.parent&&o.parent.type==='ArrowHelper'&&(o===o.parent.line||o===o.parent.cone));if(o.geometry&&!shared&&!disposed.has(o.geometry)){disposed.add(o.geometry);o.geometry.dispose();}if(o.material){(Array.isArray(o.material)?o.material:[o.material]).forEach(function(m){if(m!==kept)m.dispose();});}});while(this.root.children.length)this.root.remove(this.root.children[0]);this.point=null;this.travel=null;this.draw();};
+  Viewer.prototype.clear=function(){if(this.loadedData)this.lastView=this.cameraState(true);this.dropTargets();this.clearLiveAim();this.clearHitMarks();ArmorBallistics.release('scene');this.look=null;this.markDrawn=this.markBuilt=null;this.pinResult=null;this.fitPending=false;this.shotPoints=null;this.shotPath=null;this.horizon=null;this.recordedDistance=null;this.pinned=null;this.disposePin();this.pinCache=null;this.pinReticles=[];if(this.surface)this.surface.dispose();this.surface=null;this.surfaceAttempted=false;this.surfaceError=null;this.gunAngle=0;this.discWithheld=null;this.savedAim=this.ringAim=this.discAim=this.shotDisc=null;this.viewPoints=null;this.recordedOffset=null;this.aimGroup=null;this.estimateAim=null;this.reticles=[];this.reticleLayer.replaceChildren();clearTimeout(this.turretTimer);this.turretTimer=null;this.turretPending=false;this.poseGeometries=null;this.poseBuilt=null;this.poseStale=false;this.spreadAim=null;this.hideSpread();window.clearTimeout(this.aimSettleTimer);this.aimSettleTimer=null;this.cancelDraw();this.cancelHover();this.cancelOrbit();this.pendingPan=null;this.inspectKey=null;this.paintMesh=null;this.outline=null;this.outlineOuter=null;this.outerTriangles=null;this.outlineDepth=null;this.engine=null;this.trackGroup=null;this.trackMesh=null;this.trackTriangles=[];this.loadedData=null;this.paintedKey=null;this.samples=[];var disposed=new Set([this.ringGeom]),kept=this.ringMat;this.root.traverse(function(o){var shared=!!(o.parent&&o.parent.type==='ArrowHelper'&&(o===o.parent.line||o===o.parent.cone));if(o.geometry&&!shared&&!disposed.has(o.geometry)){disposed.add(o.geometry);o.geometry.dispose();}if(o.material){(Array.isArray(o.material)?o.material:[o.material]).forEach(function(m){if(m!==kept)m.dispose();});}});while(this.root.children.length)this.root.remove(this.root.children[0]);this.point=null;this.travel=null;this.draw();};
   // clear() draws the empty scene and tells the page nothing: the camera has not moved, and the next load() reports once.
   Viewer.prototype.rebuild=function(){
     if(!this.loadedData)return;var T=THREE,self=this,at=clock();this.samples=[];this.paintedKey=null;
@@ -482,7 +482,12 @@
     function add(mesh,triangles){if(!mesh||!mesh.geometry)return;var attribute=mesh.geometry.getAttribute('position');if(!attribute)return;records.push({attribute:attribute,base:new Float32Array(attribute.array),runs:Viewer.partRuns(triangles)});}
     add(this.paintMesh,this.samples);
     add(this.trackMesh,this.trackTriangles); // the depth twin shares this geometry
-    add(this.outline,(this.engine||{}).triangles||[]);
+    // The lines are two meshes since 27.11 (updateOutline): the main armour's - the same triangles as the paint - and the
+    // outer layers' (outerTriangles: running gear, screens, the gun's zero-damage parts such as the barrel). Each is posed by
+    // its own triangle list; until 13.12 the outline took the runs of ALL engine triangles (shifted by the outer ones) and the
+    // outer lines were not posed at all - a drag left the old barrel drawn beside the new one (BACKLOG 176, D-142).
+    add(this.outline,this.samples);
+    add(this.outlineOuter,this.outerTriangles||[]);
     add(this.outlineDepth,this.samples);
     this.poseGeometries=records;this.poseStale=false;
   };
@@ -549,7 +554,8 @@
   // 15 % grey at 6 %).
   Viewer.prototype.updateOutline=function(){
     var T=THREE,positions=[],outer=[],solid=[],push=function(list,t){list.push(t.a[0],t.a[1],t.a[2],t.b[0],t.b[1],t.b[2],t.c[0],t.c[1],t.c[2]);};
-    this.engine.triangles.forEach(function(t){push(externalLayer(t)?outer:positions,t);});this.samples.forEach(function(t){push(solid,t);});
+    var outerTriangles=this.outerTriangles=[];   // capturePose poses the outer lines by this list
+    this.engine.triangles.forEach(function(t){if(externalLayer(t)){outerTriangles.push(t);push(outer,t);}else push(positions,t);});this.samples.forEach(function(t){push(solid,t);});
     var geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
     var outerGeometry=new T.BufferGeometry();outerGeometry.setAttribute('position',new T.Float32BufferAttribute(outer,3));
     var depthGeometry=new T.BufferGeometry();depthGeometry.setAttribute('position',new T.Float32BufferAttribute(solid,3));
@@ -1552,6 +1558,9 @@
     // ringAim is the solid ring's frame, discAim the disc's; savedAim - what the circle figure is sampled over - is
     // one of the two (shotDiscAim), never a third copy.
     this.savedAim=this.ringAim=this.discAim=this.shotDisc=null;this.viewPoints=null;this.aimGroup=new T.Group();this.aimGroup.visible=aimShown();this.root.add(this.aimGroup);
+    // No thick ring by choice (BACKLOG 173, 13.12): the record does not tell which update the shell left by - kept for the
+    // page's ⚠ and legend (serverShot's verdict: why, turn, gap, salvo).
+    var verdict=context&&context.serverShot;this.discWithheld=verdict&&!verdict.update&&verdict.why?verdict:null;
     if(!context||!(context.aim||context.serverShot)||!target||!target.worldTransform)return false;
     var inverse=new T.Matrix4().fromArray(target.worldTransform).invert();
     function pos(p){var v=new T.Vector3().fromArray(p).applyMatrix4(inverse);v.z*=-1;return v;}
@@ -1611,21 +1620,15 @@
       // Where the two rings came from, for the circles' legend (app.js ringLegend).
       if(this.ringAim){this.ringAim.source=rebuilt?'replay':'snapshot';this.ringAim.server=dashed;}
     }
-    // The disc (outputs/own-shot-centre-2026-09-24.md section 9.1): the shell's angular offset from the server's axis
-    // n, dx = (v·e1)/(v·n), dy = (v·e2)/(v·n) with e1 = n × up, e2 = e1 × n (world frame, the offline tool's axes),
-    // carried to the plane through the impact point I across n: centre C = I − depth·(dx·e1 + dy·e2), radius
-    // R = angle·depth, depth = (I − muzzle)·n. The origin is the tracer's own, so the vehicle's move since the update
-    // needs no term. Gravity drops the real and the nominal flight alike, to second order.
+    // The disc: its geometry is ArmorShotContext.serverDisc's (one owner since 12.12.2026, D-141: the replay player's shot
+    // scene draws the same circle), in the world; the impact point I goes there and the circle comes back into this frame.
+    // The origin is the tracer's own, so the vehicle's move since the update needs no term.
     var shot=context.serverShot,tracer=context.tracer;
     if(shot&&this.point&&tracer&&Array.isArray(tracer.origin)&&Array.isArray(tracer.velocity)){
-      var n=new T.Vector3().fromArray(shot.update.vector).normalize(),v=new T.Vector3().fromArray(tracer.velocity),
-        e1=new T.Vector3().crossVectors(n,new T.Vector3(0,1,0)),forward=v.dot(n);
-      if(e1.lengthSq()>1e-12&&forward>1e-6){
-        e1.normalize();var e2=new T.Vector3().crossVectors(e1,n),dx=v.dot(e1)/forward,dy=v.dot(e2)/forward,
-          origin=pos(tracer.origin),normal=dir(n.toArray()),right=dir(e1.toArray()),up=dir(e2.toArray()),
-          depth=this.point.clone().sub(origin).dot(normal);
-        if(depth>1e-6){
-          var center=this.point.clone().addScaledVector(right,-depth*dx).addScaledVector(up,-depth*dy),radius=shot.update.dispersionAngle*depth;
+      var at=this.point.clone();at.z*=-1;at.applyMatrix4(new T.Matrix4().fromArray(target.worldTransform));
+      var g=window.ArmorShotContext.serverDisc(shot.update,tracer.origin,tracer.velocity,at.toArray());
+      if(g){
+          var origin=pos(tracer.origin),normal=dir(g.normal),right=dir(g.right),up=dir(g.up),center=pos(g.center),radius=g.radius;
           var disc=new T.Mesh(this.ringGeometry(),this.ringMaterial());disc.matrixAutoUpdate=false;disc.onBeforeRender=this.ringBeforeRender;
           disc.matrix.makeBasis(right.clone().multiplyScalar(radius),up.clone().multiplyScalar(radius),normal.clone().multiplyScalar(radius)).setPosition(center);
           disc.renderOrder=DISC_ORDER;disc.frustumCulled=false;disc.visible=this.discOn;this.aimGroup.add(disc);this.shotDisc=disc;
@@ -1637,10 +1640,9 @@
           axis(apex,center,new T.Color().setRGB(this.ringLook.color[0],this.ringLook.color[1],this.ringLook.color[2],T.SRGBColorSpace),.03,'disc',false,9);
           this.viewPoints=this.viewPoints||{};this.viewPoints.fired=apex.clone();
           this.discAim={center:center,normal:normal,right:right,up:up,radius:radius,origin:apex,kind:'fired',
-            q:Math.hypot(dx,dy)/shot.update.dispersionAngle,stale:!!shot.stale,from:shot.from,gap:shot.gap,
+            q:g.q,stale:!!shot.stale,from:shot.from,gap:shot.gap,
             salvo:shot.salvo||0,afterRecorded:!!shot.afterRecorded};
         }
-      }
     }
     this.savedAim=this.shotDiscAim();
     // View from (the lab, user 24.09): an own shot's record view may stand at the gun at the press or at the server's gun

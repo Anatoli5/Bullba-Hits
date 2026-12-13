@@ -1356,37 +1356,35 @@ settle(20).then(function () {
      '(' + shotCircle.textContent + ')');
 
   // ---- BACKLOG 28 step 2 (24.09): the shot ring of an own shot (a filled disc first: the internal names stay) -------
-  // The figure is sampled over the disc and the tile names it; a disc one server tick stale puts the ⚠ beside the tile,
-  // which goes with the rings (a pin) and with the disc (the Settings switch); a ring without a disc has none.
+  // The figure is sampled over the disc and the tile names it. Since 13.12.2026 (BACKLOG 173) a shot whose record does not
+  // tell which server update the shell left by has NO disc (the viewer's discWithheld, serverShot's verdict) and the ⚠
+  // beside the tile says why; it goes with the rings (a pin) and with the disc (the Settings switch); a drawn disc has none.
   const staleIcon = document.getElementById('shot-disc-stale'), discBox = document.getElementById('shot-ring'), discSlider = document.getElementById('shot-ring-opacity');
   ok('shot disc: no ⚠ on a recorded ring without a disc', staleIcon.hidden !== false);
-  view.ringAim = {kind: 'saved'}; view.discAim = {kind: 'fired', stale: true, gap: 1.89, q: .5, from: 'last'}; view.savedAim = view.discAim;
+  view.ringAim = {kind: 'saved'}; view.discAim = {kind: 'fired', q: .5, from: 'last'}; view.discWithheld = null; view.savedAim = view.discAim;
   view.onPin(false); tick(0.2);
   ok('shot disc: the figure is the disc\'s and the tile says so', shotTile.title.indexOf('Shot circle') === 0 && shotCircle.textContent === '50 %', '(' + shotTile.title.slice(0, 40) + ')');
-  ok('shot disc: a stale disc shows the ⚠, whose words give the tick and how far off', staleIcon.hidden === false
-     && staleIcon.title.indexOf('one tick uncertain') >= 0 && staleIcon.title.indexOf('1.89 m') >= 0 && staleIcon.title.indexOf('outside their ring') >= 0);
+  ok('shot disc: a drawn disc has no ⚠', staleIcon.hidden === true);
+  const drawnDisc = view.discAim;
+  view.discAim = null; view.discWithheld = {update: null, why: 'turned', turn: 1.21, gap: .01, salvo: 0}; view.savedAim = view.ringAim; view.onPin(false); tick(0.2);
+  ok('shot disc: none where the record does not tell which update the shell left by; the ⚠ says so and how far the gun turned', staleIcon.hidden === false
+     && staleIcon.title.indexOf('The record does not tell which aim update this shell left by') >= 0 && staleIcon.title.indexOf('turned 1.21 of the circle') >= 0);
   view.pinned = {point: {}}; view.onPin(true); tick(0.2);
   ok('shot disc: a pinned point takes the ⚠ away with the rings', staleIcon.hidden === true);
   view.pinned = null; view.onPin(false); tick(0.2);
   ok('shot disc: unpinned, the ⚠ is back', staleIcon.hidden === false);
-  ok('shot disc: a single shot of an old record: the vehicle moved, newer builds usually make it exact',
-     staleIcon.title.indexOf('the vehicle moved 1.89 m') >= 0 && staleIcon.title.indexOf('newer builds') >= 0 && staleIcon.title.indexOf('salvo') < 0);
-  // Review 24.09: a salvo's gap is from the middle of its barrels, never the vehicle's move; a record whose updates after
-  // the shot were kept and none matched is not promised what newer builds give.
-  const single = view.discAim;
-  view.discAim = Object.assign({}, single, {salvo: 2, gap: 1.2, afterRecorded: true}); view.savedAim = view.discAim; view.onPin(false); tick(0.2);
-  ok('shot disc: a stale salvo is measured from the middle of its barrels, and kept updates that did not match are said so',
-     staleIcon.hidden === false && staleIcon.title.indexOf('middle of this salvo’s 2 barrels') >= 0 && staleIcon.title.indexOf('vehicle moved') < 0
-     && staleIcon.title.indexOf('do not match its origin either') >= 0 && staleIcon.title.indexOf('newer builds') < 0);
-  view.discAim = single; view.savedAim = single; view.onPin(false); tick(0.2);
+  view.discWithheld = {update: null, why: 'moved', gap: 1.89, salvo: 0}; view.onPin(false); tick(0.2);
+  ok('shot disc: neither update at the shell\'s origin: the ⚠ says the gun moved', staleIcon.title.indexOf('moved 1.89 m') >= 0 && staleIcon.title.indexOf('turned') < 0);
+  view.discWithheld = {update: null, why: 'salvo', gap: .003, salvo: 2}; view.onPin(false); tick(0.2);
+  ok('shot disc: a salvo: the ⚠ names its shells', staleIcon.hidden === false && staleIcon.title.indexOf('2 shells left at this one instant') >= 0);
   discBox.checked = false; discSlider.value = '20'; discBox.onchange(); tick(0.2);
   ok('shot disc: the Settings switch off tells the viewer, greys the slider, and the ⚠ goes; the figure takes the solid ring',
      view.discOn === false && discSlider.disabled === true && staleIcon.hidden === true && view.savedAim === view.ringAim && shotTile.title.indexOf('Recorded aiming circle') === 0);
   discBox.checked = true; discBox.onchange(); discSlider.value = '35'; discSlider.oninput(); tick(0.2);
   ok('shot disc: on again, the slider hands its opacity to the viewer', view.discOn === true && view.discOpacity === .35 && staleIcon.hidden === false
      && document.getElementById('shot-ring-opacity-value').textContent === '35 %' && discSlider.disabled === false);
-  view.discAim = Object.assign({}, view.discAim, {stale: false, from: 'after'}); view.savedAim = view.discAim; view.onPin(false); tick(0.2);
-  ok('shot disc: a disc made exact by the update after the tracer shows no ⚠', staleIcon.hidden === true);
+  view.discAim = Object.assign({}, drawnDisc, {from: 'after'}); view.discWithheld = null; view.savedAim = view.discAim; view.onPin(false); tick(0.2);
+  ok('shot disc: a disc from the update after the tracer shows no ⚠', staleIcon.hidden === true);
   discSlider.value = '20'; discSlider.oninput();
   view.discAim = null; view.ringAim = null; view.savedAim = {}; view.onPin(false); tick(0.2);
   // ---- shot-line-true (24.09): the game's oddities of a hit, two marks on the hit-line panel's title row ----------------

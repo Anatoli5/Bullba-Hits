@@ -230,29 +230,91 @@
      constant to a few ms, not on whole ticks - measured), the same jitter. GAME_ORDER: a tracer of the hit's own tick counts as before
      it (the receipt order said so; the clock cannot). */
   var GAME_END_WINDOW=.15,GAME_BURST_WINDOW=.35,GAME_ORDER=.05;
-  /* A replay-made battle's own tracer also carries `replayAim` (BACKLOG 82, 12.11; mod replay_aim.py): its `shotUpdate`
-     is the server update the shell left by, read from the replay's stream - the same update as the pick below in 321 of
-     321 own shots of 11.11, and present where the recorder's snapshot is not. It is taken whenever present
-     (from: 'replay'); its staleness is judged by the same gap from the shell's (salvo's) origin. */
-  function replayShot(tracer){var a=tracer&&tracer.own&&!tracer.isRicochet&&tracer.replayAim;return a&&a.shotUpdate||null;}
+  /* A replay-made battle's own tracer also carries `replayAim` (BACKLOG 82, 12.11; mod replay_aim.py). Since 13.12.2026 its
+     `shotUpdates` {before, after} are the replay's last 0x39 strictly before the tracer and the first one after it - the
+     same pair the live record keeps (aimAtTracer.lastServerGunUpdate and gunAfterShot's first update), taken first when
+     present. Its older `shotUpdate` (the mod's own pick, battles made before 13.12) is not a pair: alone it does not tell
+     (why 'old'), and the live pair is used where the battle has one. */
+  /* --- WHICH UPDATE THE SHELL LEFT BY (BACKLOG 173, user 13.12.2026: the thick circle only where it truly is the shell's;
+     where the record cannot tell, none). The pick never looks at where the shell landed. Measured 13.12 on the 59,571 own
+     hits with a thick circle of 1,571 stored battles (outputs/thick-circle-outside-2026-12-12.md section 9):
+     - the update whose gun position is the shell's (the salvo's) origin, within STALE_GAP, is the one it left by: of the
+       update before (B) and the first after (A), exactly one at the origin -> that one (the vehicle moved in that tick;
+       A alone: 2 shells of 20,833 outside - both salvos -, B alone: 2 of 9,380);
+     - both at the origin (standing still): the two agree within AGREE of the circle's radius -> B (either is right to that:
+       0 of 5,661 single shots and first rounds outside); a LATER ROUND of a burst (the gun's previous own tracer under BURST_ROUND s
+       before) -> A: it leaves by the update after (25 of 17,718 outside; by B 5,416); a single shot whose two updates
+       disagree -> NONE (why 'turned': most left by B, 174 of 4,525 by A - the record does not tell which);
+     - neither at the origin -> none (why 'moved'; before 13.12 a stale update was drawn with the ⚠ "one tick uncertain": 119 of 461 outside);
+     - B at the origin and no update after it recorded (recorders before 0.8.0) -> B (2 of 818 outside);
+     - a salvo of two or more barrels -> none (why 'salvo': 136 of 612 outside before);
+     - a dispersion angle under TINY_ANGLE rad (Strv 103B in siege, BACKLOG 174) -> none (why 'tiny': 4 of 27 outside).
+     With it 54,391 circles of 59,571 are drawn, 29 with the shell outside (before: all drawn, 5,749 outside).
+     Returns {update (null: no circle), from: 'last' (B) | 'after' (A), why, source: 'snapshot' | 'replay', gap (B's from
+     the origin), turn (B to A in B's radii), salvo (barrels, 0 for one)}; null when the record holds no update at all
+     (another's shot, a ricochet, recorders 0.7.6-0.7.12). The replay player's shot scene asks the same (pickUpdate). */
+  var BURST_ROUND=.35,AGREE=.1,TINY_ANGLE=1e-4;
+  function validUpdate(u){return !!(u&&Array.isArray(u.vector)&&Array.isArray(u.origin)&&u.dispersionAngle>0);}
+  function pickUpdate(before,after,origin,laterRound,salvo){
+    if(!validUpdate(before))before=null;if(!validUpdate(after))after=null;
+    if(!before&&!after)return null;
+    var bg=before?distance(before.origin,origin):Infinity,ag=after?distance(after.origin,origin):Infinity,bAt=bg<=STALE_GAP,aAt=ag<=STALE_GAP,turn=null;
+    if(before&&after){var a=before.vector,b=after.vector,la=Math.hypot(a[0],a[1],a[2]),lb=Math.hypot(b[0],b[1],b[2]),
+      cx=a[1]*b[2]-a[2]*b[1],cy=a[2]*b[0]-a[0]*b[2],cz=a[0]*b[1]-a[1]*b[0];
+      turn=la>0&&lb>0?Math.atan2(Math.hypot(cx,cy,cz),a[0]*b[0]+a[1]*b[1]+a[2]*b[2])/before.dispersionAngle:null;}
+    var out={update:null,from:null,why:null,gap:before?bg:ag,turn:turn,salvo:salvo||0,stale:false};
+    function take(u,from){out.update=u;out.from=from;}
+    if(salvo>1)out.why='salvo';
+    else if(bAt&&aAt){if(laterRound)take(after,'after');else if(turn!==null&&turn<=AGREE)take(before,'last');else out.why='turned';}
+    else if(aAt)take(after,'after');
+    else if(bAt)take(before,'last');
+    else out.why='moved';
+    if(out.update&&out.update.dispersionAngle<TINY_ANGLE){out.update=null;out.from=null;out.why='tiny';}
+    return out;
+  }
   function serverShot(tracer,events){
-    function valid(u){return !!(u&&Array.isArray(u.vector)&&Array.isArray(u.origin)&&u.dispersionAngle>0);}
-    var last=tracer&&tracer.own&&!tracer.isRicochet&&tracer.aimAtTracer&&tracer.aimAtTracer.lastServerGunUpdate,replay=replayShot(tracer);
-    if(!valid(replay))replay=null;
-    if(!(valid(last)||replay)||!Array.isArray(tracer.origin)||!Array.isArray(tracer.velocity))return null;
+    if(!(tracer&&tracer.own&&!tracer.isRicochet)||!Array.isArray(tracer.origin)||!Array.isArray(tracer.velocity))return null;
+    var ra=tracer.replayAim,pair=ra&&ra.shotUpdates,last=tracer.aimAtTracer&&tracer.aimAtTracer.lastServerGunUpdate;
     var salvo=Number.isFinite(tracer.gameTime)?(events||[]).filter(function(e){return e.event==='tracer'&&e.own&&!e.isRicochet&&
       e.gunInstallationIndex===tracer.gunInstallationIndex&&Array.isArray(e.origin)&&Number.isFinite(e.gameTime)&&Math.abs(e.gameTime-tracer.gameTime)<SAME_INSTANT;}):[];
     if(salvo.indexOf(tracer)<0)salvo=[tracer].concat(salvo);
     var origin=[0,1,2].map(function(i){return salvo.reduce(function(s,e){return s+e.origin[i];},0)/salvo.length;}),
-      many=salvo.length>1?salvo.length:0;
-    if(replay){var rgap=distance(replay.origin,origin);return {update:replay,from:'replay',stale:rgap>STALE_GAP,gap:rgap,salvo:many,afterRecorded:false};}
-    var gap=distance(last.origin,origin);
-    if(gap<=STALE_GAP)return {update:last,from:'last',stale:false,gap:gap,salvo:many};
-    var ids=salvo.map(function(e){return e.id;}),
-      after=(events||[]).find(function(e){return e.event==='gunAfterShot'&&ids.indexOf(e.tracerId)>=0;}),
-      exact=after&&(after.updates||[]).find(function(u){return valid(u)&&distance(u.origin,origin)<=STALE_GAP;});
-    if(exact)return {update:exact,from:'after',stale:false,gap:gap,salvo:many};
-    return {update:last,from:'last',stale:true,gap:gap,salvo:many,afterRecorded:!!after};
+      many=salvo.length>1?salvo.length:0,before,after,source;
+    if(pair&&validUpdate(pair.before)){before=pair.before;after=pair.after;source='replay';}
+    else if(validUpdate(last)){
+      var ids=salvo.map(function(e){return e.id;}),
+        rec=(events||[]).find(function(e){return e.event==='gunAfterShot'&&ids.indexOf(e.tracerId)>=0;});
+      before=last;after=rec&&(rec.updates||[]).find(validUpdate)||null;source='snapshot';
+    }else if(ra&&validUpdate(ra.shotUpdate))
+      return {update:null,from:null,why:'old',source:'replay',gap:distance(ra.shotUpdate.origin,origin),turn:null,salvo:many,stale:false};
+    else return null;
+    // a later round of a burst: the same gun's previous own tracer under BURST_ROUND s before this one
+    var later=Number.isFinite(tracer.gameTime)&&(events||[]).some(function(e){return e!==tracer&&e.event==='tracer'&&e.own&&!e.isRicochet&&
+      e.gunInstallationIndex===tracer.gunInstallationIndex&&Number.isFinite(e.gameTime)&&tracer.gameTime-e.gameTime>=SAME_INSTANT&&tracer.gameTime-e.gameTime<BURST_ROUND;});
+    var out=pickUpdate(before,after,origin,later,many);
+    if(out)out.source=source;
+    return out;
+  }
+  /* The thick circle itself (outputs/own-shot-centre-2026-09-24.md section 9.1; moved here 12.12.2026 out of viewer.js
+     setShotContext, D-141, so Bullba Hits and the replay player's shot scene draw ONE circle): the shell's angular offset from
+     the server's axis n (the update's vector), dx = (v·e1)/(v·n), dy = (v·e2)/(v·n) with e1 = n × up, e2 = e1 × n and v the
+     LAUNCH velocity, carried to the plane through the shell's point I across n: centre C = I − depth·(dx·e1 + dy·e2), radius
+     R = angle·depth, depth = (I − origin)·n, origin = the tracer's own. So I stands exactly q = hypot(dx, dy)/angle radii from
+     C, whatever I is (a vehicle, the ground, a wall). All in the frame of the arguments (the game's world); null when the axis
+     is vertical, the shell flew backwards of it, or I is not ahead of the origin. Gravity drops the real and the nominal
+     flight alike, to second order. */
+  function serverDisc(update,origin,velocity,at){
+    if(!update||!Array.isArray(update.vector)||!(update.dispersionAngle>0)||!Array.isArray(origin)||!Array.isArray(velocity)||!Array.isArray(at))return null;
+    function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+    function cross(a,b){return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];}
+    var l=Math.hypot(update.vector[0],update.vector[1],update.vector[2]);if(!(l>0))return null;
+    var n=update.vector.map(function(x){return x/l;}),e1=cross(n,[0,1,0]),forward=dot(velocity,n),l1=Math.hypot(e1[0],e1[1],e1[2]);
+    if(!(l1*l1>1e-12&&forward>1e-6))return null;
+    e1=e1.map(function(x){return x/l1;});
+    var e2=cross(e1,n),dx=dot(velocity,e1)/forward,dy=dot(velocity,e2)/forward,depth=dot([at[0]-origin[0],at[1]-origin[1],at[2]-origin[2]],n);
+    if(!(depth>1e-6))return null;
+    var angle=update.dispersionAngle;
+    return {center:[0,1,2].map(function(i){return at[i]-depth*(dx*e1[i]+dy*e2[i]);}),normal:n,right:e1,up:e2,radius:angle*depth,depth:depth,dx:dx,dy:dy,q:Math.hypot(dx,dy)/angle};
   }
   // `battle`: the battle the hit and the events are of (its `source` picks the clock, above); without it, the receipt rule.
   function resolve(hit,events,battle){
@@ -728,5 +790,5 @@
     if(i===undefined||i===null)return [];
     return R.value.byShot[i].passed.map(function(){return {name:''};});
   }
-  root.ArmorShotContext={shotObjects:shotObjects,explosionObjects:explosionObjects,recordObjects:recordObjects,passedObjects:passedObjects,OBJ_NEAR:OBJ_NEAR,OBJ_LAG:OBJ_LAG,objectIndex:objectIndex,pairShots:pairShots,PAIR_PLACE:PAIR_PLACE,PAIR_SPEED:PAIR_SPEED,PAIR_LAG:PAIR_LAG,resolve:resolve,serverShot:serverShot,assume:assume,pick:pick,modeLabel:modeLabel,identical:identical,gunNotes:gunNotes,markOf:markOf,swapStart:swapStart,motionAt:motionAt};
+  root.ArmorShotContext={shotObjects:shotObjects,explosionObjects:explosionObjects,recordObjects:recordObjects,passedObjects:passedObjects,OBJ_NEAR:OBJ_NEAR,OBJ_LAG:OBJ_LAG,objectIndex:objectIndex,pairShots:pairShots,PAIR_PLACE:PAIR_PLACE,PAIR_SPEED:PAIR_SPEED,PAIR_LAG:PAIR_LAG,resolve:resolve,serverShot:serverShot,pickUpdate:pickUpdate,BURST_ROUND:BURST_ROUND,serverDisc:serverDisc,assume:assume,pick:pick,modeLabel:modeLabel,identical:identical,gunNotes:gunNotes,markOf:markOf,swapStart:swapStart,motionAt:motionAt};
 }(typeof window==='undefined'?globalThis:window));

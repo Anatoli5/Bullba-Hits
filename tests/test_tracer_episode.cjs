@@ -4,11 +4,12 @@
 // flightLine: tau = S.t - L.t), and the episode stops the battle at the recorded hit. The replay's times come in 0.1 s
 // server ticks, so the recorded hit is earlier than the shell's computed flight (the arc's duration): an SPG shot of
 // 2.88 s stopped at 2.7 s (reach 0.94), and a close shot whose tracer and hit share one tick stopped at tau = 0 - a line
-// of no length. The shell's own clock (shot-view.js shellTau) now goes on past the stop on the wall clock, as the
-// camera's travel already did, until the shell reaches the contact. Here: the episode played frame by frame (60 fps, the
-// battle to the stop, then the wall clock) for every shot row of his two battles (tests/fixtures-local/
+// of no length. The shell's own clock went on past the stop on the wall clock until 12.12; since D-140 (the user on
+// 1.50: no pause, no step in the scene) the episode itself plays on the page's clock past the stop until the shell has
+// arrived and the eye's travel is done (shot-view.js episodeEnd), the shell's time t - the shot. Here: the episode played
+// frame by frame (60 fps on the page's clock to its end) for every shot row of his two battles (tests/fixtures-local/
 // tracer-reach-2026-11-23, when present) and for synthetic cases: the line reaches the arc's end on the shell's own
-// time, and grows there without jumps; a scrub to the hit (no episode stop) shows the whole line.
+// time, and grows there without jumps.
 'use strict';
 const fs = require('fs'), path = require('path'), assert = require('assert'), vm = require('vm');
 const WEB = path.join(__dirname, '..', 'web', 'playback');
@@ -25,22 +26,22 @@ function flightOf(shot) {
   const p = PB.trajectory(shot, null, {});
   return { p, flight: p ? p.duration : Math.max(0.05, shot[10] - shot[0]) };
 }
-// one episode as the page plays it: the battle clock from 0.5 s before the shot to the stop (shot-view.js clamp holds it,
-// there and notes the wall time), then frames on the wall clock; the reach flightLine draws on each frame
-function play(lineT, stop, flight, after) {
-  const out = [];
-  let t = lineT - 0.5, wall = 1000, arrivedAt = null;
+// one episode as the page plays it: the page's clock from 0.5 s before the shot to the episode's end (shot-view.js clamp
+// stops it at episodeEnd: the stop, the shell's arrival, the eye's default travel of max(0.6 s, the flight)); the reach
+// flightLine draws on each frame
+function play(lineT, stop, flight) {
+  const out = [], end = A.episodeEnd(stop, lineT, flight, Math.max(0.6, flight));
+  let t = lineT - 0.5;
   for (let i = 0; i < 100000; i++) {
-    if (arrivedAt == null) { const t1 = t + DT; if (t1 >= stop - 1e-6) { t = stop; arrivedAt = wall + DT * 1000; } else t = t1; }
-    wall += DT * 1000;
-    const tau = A.shellTau(t, lineT, stop, arrivedAt, wall);
-    out.push({ wall, stopped: arrivedAt != null, since: arrivedAt == null ? 0 : (wall - arrivedAt) / 1000, reach: PB.tracerReach(flight, tau), tau });
-    if (arrivedAt != null && (wall - arrivedAt) / 1000 > after) break;
+    const t1 = t + DT; t = t1 >= end - 1e-6 ? end : t1;
+    const tau = t - lineT;
+    out.push({ t, stopped: t >= stop - 1e-6, since: Math.max(0, t - stop), reach: PB.tracerReach(flight, tau), tau });
+    if (t >= end) break;
   }
   return out;
 }
 function episode(what, shot, lineT, stop) {
-  const { p, flight } = flightOf(shot), frames = play(lineT, stop, flight, flight + 0.5), last = frames[frames.length - 1];
+  const { p, flight } = flightOf(shot), frames = play(lineT, stop, flight), last = frames[frames.length - 1];
   assert.strictEqual(last.reach, 1, what + ': the line reaches the contact (reach ' + last.reach + ', flight ' + flight.toFixed(3) + ' s, stopped ' + (stop - lineT).toFixed(3) + ' s after the shot)');
   // on the shell's own time: whole when its flight is over, not later (one frame of slack)
   const whole = frames.find((f) => f.reach >= 1), due = Math.max(0, flight - (stop - lineT));
@@ -70,10 +71,11 @@ episode('synthetic close shot, hit in the shot\'s tick', CLOSE, 50, 50);
 const OFF = [20, 1, 0, 0, 2, 0, 900, 0, 0, 9.81, 20, 100, 2, 300];
 assert.strictEqual(flightOf(OFF).p, null, 'the off-flight end has no arc');
 episode('straight fallback, hit in the shot\'s tick', OFF, 20, 20);
-// 4. a scrub to the hit or past it (no episode stop noted): the shell has arrived - the whole line
-assert.strictEqual(PB.tracerReach(2.88, A.shellTau(102.7, 100, 102.7, null, 5000)), 1, 'scrubbed to the hit: whole');
-assert.strictEqual(PB.tracerReach(2.88, A.shellTau(101, 100, 102.7, null, 5000)), 1 / 2.88, 'before the hit: the battle clock');
-checks += 2;
+// 4. the episode's end (D-140): the stop, else the shell's arrival or the eye's travel, whichever is last
+assert.strictEqual(A.episodeEnd(102.7, 100, 2.88, 2.88), 102.88, 'an SPG arc: ends at the arrival');
+assert.strictEqual(A.episodeEnd(50, 50, 0.05, 0.6), 50.6, 'a close shot: ends with the eye\'s travel');
+assert.strictEqual(A.episodeEnd(66.045, 65.645, 0.3, 0.3), 66.045, 'a hit recorded after both: at the hit');
+checks += 3;
 
 // 5. his battles: every shot row of the two battles as its episode plays
 if (fs.existsSync(FIXTURE)) {

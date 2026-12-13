@@ -7,7 +7,8 @@ ram, a fall, a strike ...; the plain variant for damage the player dealt, *_enem
 damage_log_panel builders). They are interface art of the installed client, so they are read from its gui packages
 (plain zip files) instead of being kept anywhere else:
 
-    python tools/extract_crit_icons.py [game folder]      (default C:/Games/World_of_Tanks_NA)
+    python tools/extract_crit_icons.py [game folder] [--poi]      (default C:/Games/World_of_Tanks_NA; --poi: only the
+                                                                  Onslaught point markers of web/icons/poi/)
 
 The game folder is only read. The library icons are PNG files of their own; the damage-log icons are sprites of
 gui/flash/atlases/battleAtlas.dds (DXT5 / BC3, no mipmaps) at the coordinates of battleAtlas.xml, decoded here and
@@ -75,12 +76,24 @@ ATLAS_ICONS = [  # (sprite name in battleAtlas.xml, sha256[:12] of its decoded R
     ('damageLog_he_rocket_16x16',             'a21a4f57f980'), ('damageLog_he_rocket_enemy_16x16',       'f17d19b520b1'),
 ]
 SIZE = 16
+# 13.12 (BACKLOG 142): Onslaught's points of interest - the game's own 3D marker of a point (the grey disc it tints and
+# the kind's icon: 1 artillery, 2 recon, 3 illumination flare = PoiType), 80x80 sprites of the vehicle marker atlas, for
+# the replay player's point markers. Written to web/icons/poi/ (POI_TARGET), listed in exporter.CRIT_ICON_FILES too.
+POI_TARGET = ROOT / 'web' / 'icons' / 'poi'
+POI_ATLAS = ('gui/flash/atlases/vehicleMarkerAtlas.dds', 'gui-part3.pkg')   # (entry, package seen in NA 2.4.2.1)
+POI_ATLAS_XML = ('gui/flash/atlases/vehicleMarkerAtlas.xml', 'gui-part3.pkg')
+POI_SIZE = 80
+POI_ICONS = [  # (sprite name in vehicleMarkerAtlas.xml, sha256[:12] of its decoded RGBA pixels in NA 2.4.2.1)
+    ('poiMarkerBack', 'a3f33500d608'), ('poiMarkerIcon_1', '23f1e9f2c3f4'), ('poiMarkerIcon_2', '9ffc2eeaa7e2'),
+    ('poiMarkerIcon_3', 'bc7f5cbd7eb3'),
+]
 
 
 def outputs():
     """The files this script writes, as exporter.CRIT_ICON_FILES lists them (tools/check.py compares the two)."""
     return [('web/icons/crits/' + entry.rsplit('/', 1)[1]) for entry, _, _, _ in CRIT_ICONS] + \
-           ['web/icons/crits/%s.png' % name for name, _ in ATLAS_ICONS]
+           ['web/icons/crits/%s.png' % name for name, _ in ATLAS_ICONS] + \
+           ['web/icons/poi/%s.png' % name for name, _ in POI_ICONS]
 
 
 def png_size(data):
@@ -119,16 +132,17 @@ def bc3_block(block):
     return [colours[(cbits >> (2 * i)) & 3] + (alphas[(abits >> (3 * i)) & 7],) for i in range(16)]
 
 
-def sprite(data, width, offset, x, y, w, h):
-    """The RGBA bytes of a w x h sprite at (x, y) of a BC3 texture, padded with clear pixels to SIZE x SIZE."""
-    blocks_wide, cache, out = (width + 3) // 4, {}, bytearray(SIZE * SIZE * 4)
+def sprite(data, width, offset, x, y, w, h, size=None):
+    """The RGBA bytes of a w x h sprite at (x, y) of a BC3 texture, padded with clear pixels to size x size (SIZE)."""
+    size = size or SIZE
+    blocks_wide, cache, out = (width + 3) // 4, {}, bytearray(size * size * 4)
     for row in range(h):
         for col in range(w):
             bx, by = (x + col) // 4, (y + row) // 4
             if (bx, by) not in cache:
                 start = offset + (by * blocks_wide + bx) * 16
                 cache[(bx, by)] = bc3_block(data[start:start + 16])
-            at = (row * SIZE + col) * 4
+            at = (row * size + col) * 4
             out[at:at + 4] = bytes(cache[(bx, by)][((y + row) % 4) * 4 + (x + col) % 4])
     return bytes(out)
 
@@ -147,6 +161,8 @@ def main(argv):
     if argv and argv[0] in ('-h', '--help'):
         print(__doc__)
         return 0
+    poi_only = '--poi' in argv   # 13.12: the points of interest's markers alone
+    argv = [a for a in argv if a != '--poi']
     game = Path(argv[0]) if argv else GAME
     packages = sorted((game / 'res' / 'packages').glob('gui-part*.pkg'))
     if not packages:
@@ -160,19 +176,48 @@ def main(argv):
         order = [seen] + [p for p in archives if p != seen]
         return next((p for p in order if p in archives and entry in archives[p].NameToInfo), None)
 
-    def save(name, data, size, digest, actual_digest, source):
-        target = TARGET / name
+    def save(name, data, size, digest, actual_digest, source, folder=TARGET):
+        target = folder / name
         same = target.is_file() and target.read_bytes() == data
         if not same: target.write_bytes(data)
         counts['unchanged' if same else 'written'] += 1
         note = ''
-        if actual_digest != digest:
+        if digest is not None and actual_digest != digest:
             counts['redrawn'] += 1
             note = '  (differs from NA 2.4.0.1: the client has redrawn it)'
-        print('%-11s %-40s %s %s%s' % ('unchanged' if same else 'written', name, size, source, note))
+        print('%-11s %-40s %s %s%s %s' % ('unchanged' if same else 'written', name, size, source, note, actual_digest))
+
+    def atlas_set(atlas, atlas_xml, icons, size, folder):
+        # sprites of one atlas, each padded to size x size, written to folder
+        texture, xml = find(*atlas), find(*atlas_xml)
+        if texture is None or xml is None:
+            counts['missing'] += len(icons)
+            print('missing     %-40s not in any gui package: %d icons not written' % (atlas[0].rsplit('/', 1)[1], len(icons)))
+            return
+        data = archives[texture].read(atlas[0])
+        width, height, offset = dds_header(data)
+        rects = atlas_rects(archives[xml].read(atlas_xml[0]).decode('utf-8'))
+        folder.mkdir(parents=True, exist_ok=True)
+        for sprite_name, digest in icons:
+            name, rect = sprite_name + '.png', rects.get(sprite_name)
+            if rect is None:
+                counts['missing'] += 1
+                print('missing     %-40s not in %s' % (name, atlas_xml[0].rsplit('/', 1)[1]))
+                continue
+            x, y, w, h = rect
+            if w > size or h > size or x + w > width or y + h > height:
+                counts['wrong size'] += 1
+                print('wrong size  %-40s %dx%d at %d,%d in the atlas, expected up to %dx%d: not written' % (name, w, h, x, y, size, size))
+                continue
+            pixels = sprite(data, width, offset, x, y, w, h, size)
+            save(name, png_rgba(size, size, pixels), '%dx%d' % (size, size), digest, hashlib.sha256(pixels).hexdigest()[:12],
+                 '%s %s' % (atlas[0].rsplit('/', 1)[1], texture), folder)
 
     try:
         for path in packages: archives[path.name] = zipfile.ZipFile(str(path))
+        # 13.12: the points of interest's markers (--poi: these alone)
+        atlas_set(POI_ATLAS, POI_ATLAS_XML, POI_ICONS, POI_SIZE, POI_TARGET)
+        if poi_only: return 1 if counts['missing'] or counts['wrong size'] else 0
         TARGET.mkdir(parents=True, exist_ok=True)
         for entry, seen, size, digest in CRIT_ICONS:
             name = entry.rsplit('/', 1)[1]
@@ -215,7 +260,7 @@ def main(argv):
                      'battleAtlas %s' % texture)
     finally:
         for archive in archives.values(): archive.close()
-    total = len(CRIT_ICONS) + len(ATLAS_ICONS)
+    total = len(CRIT_ICONS) + len(ATLAS_ICONS) + len(POI_ICONS)
     print('%d icons: %d written, %d unchanged, %d missing, %d of the wrong size; %d differ from NA 2.4.0.1. Folder: %s'
           % (total, counts['written'], counts['unchanged'], counts['missing'], counts['wrong size'], counts['redrawn'], TARGET))
     return 1 if counts['missing'] or counts['wrong size'] else 0
