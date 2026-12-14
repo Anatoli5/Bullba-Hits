@@ -65,55 +65,35 @@
   /* 28.11 after 1.39 (the user): one clock on the bar - the time from the replay's start (the battle time beside it gone); the
      room it held goes to the time bar (#bar input[type=range] flex:1); a fixed width so the bar does not move as it counts */
   #time { font-variant-numeric:tabular-nums; min-width:3em; text-align:right; }
-  /* top centre: the battle line and the settings button always; the settings body drops down under them */
+  /* top centre: the one top line of both pages (web/topline.js, web/topline.css, BACKLOG 171); this page's slot pairs below */
+  .tl-pair { display:inline-flex; align-items:center; gap:4px; }
+  .bb-tl .val { min-width:0; }
   /* 28.11 (D-128, the user: the battle tile may grow when the map name does not fit, after 1.39: team tint joins the line): as
      wide as its line needs (max-content: a box at left 50% would otherwise stop at half the window), up to 900 px (640
      before - the line's own controls took ~380 of them, the tile was squeezed below its ~330 px), still 460 px clear of
      the window for the team lists; a narrower window shortens the map title first (.heading-title ellipsis) */
-  #meter { top:8px; left:50%; transform:translateX(-50%); width:max-content; max-width:min(900px, calc(100% - 460px)); min-width:0; padding:4px 6px; font-variant-numeric:tabular-nums; background:var(--panel); }
   /* 20.11 (the game's window, 1.13: the sky box drawn over Settings): when the line is short of room only the title and the
      battle choice give way, each clipping its own content; the buttons and the sky switch keep their size */
-  #topline { display:flex; align-items:center; gap:6px; white-space:nowrap; justify-content:center; }
-  #topline > * { flex:none; }
-  #topline label { display:flex; align-items:center; gap:4px; }
   /* 28.11 (D-128): the foliage read-out is always d.dd in tabular figures - no reserve (.val) in the line the battle tile
      shares; 1.39's 3.5 em cost the tile ~18 px */
-  #topline .val { min-width:0; }
   /* 29.11 (BACKLOG 148): the sky choice dashed while "game" is chosen on a map that has no panorama (the drawn sky is
      shown); 29.11 after 1.44 it lives in Settings > Surroundings, the top line holds the surroundings switch */
   #sel-sky.sky-fallback { border-style:dashed; }
-  #topline button[hidden] { display:none; }
   /* R9 (20.11, the user on 1.14): the line in three groups by meaning, a thin divider between them - the battle (the battle
      choice: the battle named once, by the choice; 22.11: no Hits button - the shot rows link to Hits), the view (Settings, the sky switch a little apart to its right),
      the window (full screen, close) */
-  .tl-group { display:flex; align-items:center; gap:6px; }
-  #topline > .tl-battle { flex:0 1 auto; min-width:0; }
-  .tl-view { gap:8px; }
-  .tl-window { gap:4px; }
-  .tl-sep { width:1px; align-self:stretch; margin:0 2px; background:var(--line); }
-  #fullscreen { padding:3px 6px; line-height:0; }
   /* the open battle's keep-forever star (BACKLOG 107): gold while kept; dimmed while it cannot act (its tooltip says why) */
-  #keep-replay { padding:2px 6px; }
   /* 22.11: the battle heading is Bullba Hits' tile (viewer.css .heading-tile): the map, under it one small muted line with the
      start date and time and the player, the vehicle tile, the caret - a little taller than Hits' tile for that line */
-  .replay-head { display:flex; flex-direction:column; min-width:0; flex:0 1 auto; }
-  .replay-sub { font-size:11px; line-height:14px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .replay-sub:empty { display:none; }
   /* 29.11 after 1.42 (the user: one look for every clickable thing, rows.css --ctl-*): Replays' battle tile and battle list
      rows over viewer.css's rules (Hits' own look stays as it is there). 29.11 after 1.43 (the user: defined states, one
      look each): the four states of rows.css - normal (the frame and the tiles' fill), hover (the lighter frame and
      background), pressed (the open tile, the chosen row: the one gold) */
-  #replay-pick.heading-tile { border-color:var(--ctl-frame); border-radius:var(--ctl-radius); background:var(--ctl-fill); }
-  #replay-pick.heading-tile:hover { border-color:var(--ctl-frame-hover); background:var(--ctl-fill-hover); }
-  #replay-pick.heading-tile[aria-expanded=true] { border-color:var(--ctl-frame-press); background:var(--ctl-press); }
-  #replay-menu .battle-option:not([data-result]), #replay-home .battle-option:not([data-result]) { border-left-color:var(--ctl-frame); }
-  #replay-menu .battle-option:hover, #replay-home .battle-option:hover { background:var(--ctl-fill-hover); border-top-color:var(--ctl-frame-hover); border-right-color:var(--ctl-frame-hover); border-bottom-color:var(--ctl-frame-hover); }
-  #replay-menu .battle-option[aria-selected=true], #replay-home .battle-option[aria-selected=true] { border-top-color:var(--ctl-frame-press); border-right-color:var(--ctl-frame-press); border-bottom-color:var(--ctl-frame-press); background:var(--ctl-press); }
-  #replay-menu .battle-option[aria-selected=true]:not([data-result]), #replay-home .battle-option[aria-selected=true]:not([data-result]) { border-left-color:var(--ctl-frame-press); }
+  #bb-tl-menu .battle-option:not([data-result]), #replay-home .battle-option:not([data-result]) { border-left-color:var(--ctl-frame); }
+  #bb-tl-menu .battle-option:hover, #replay-home .battle-option:hover { background:var(--ctl-fill-hover); border-top-color:var(--ctl-frame-hover); border-right-color:var(--ctl-frame-hover); border-bottom-color:var(--ctl-frame-hover); }
+  #bb-tl-menu .battle-option[aria-selected=true], #replay-home .battle-option[aria-selected=true] { border-top-color:var(--ctl-frame-press); border-right-color:var(--ctl-frame-press); border-bottom-color:var(--ctl-frame-press); background:var(--ctl-press); }
+  #bb-tl-menu .battle-option[aria-selected=true]:not([data-result]), #replay-home .battle-option[aria-selected=true]:not([data-result]) { border-left-color:var(--ctl-frame-press); }
   #keep-replay.on { color:var(--gold); }
-  #fullscreen svg { vertical-align:middle; }
-  #settings { margin-top:4px; max-height:calc(100vh - 110px); overflow:auto; }
-  #settings[hidden] { display:none; }
   /* 29.11 after 1.43 (the user: much empty room, crammed corners, vague categories): blocks by category under a heading, in
      CSS columns of at least 200 px - 2 at a 900 px window, 3 at 1280, 4 at 1920 - each block whole in one column (break-inside),
      the heights balanced; the open pop-up takes the line's full width (the #meter max-width above) so the columns get it. The
@@ -121,27 +101,7 @@
      height limit and the scroll stay on #settings. No subgrid or container queries (the game's Chromium 109). A row: its
      label (text and control) on the left, a slider or select pushed right, its read-out after it - one column of sliders
      and read-outs per block; a row too long for its column wraps instead of spilling. */
-  #settings:not([hidden]) { width:min(900px, calc(100vw - 460px)); max-width:100%; }
-  #settings .set-head { margin-bottom:4px; }
-  #settings .set-cols { column-width:200px; column-gap:8px; }
-  #settings .set-block { break-inside:avoid; margin:0 0 6px; padding:2px 6px 3px; border:1px solid rgba(255,255,255,.18); border-radius:4px; }
-  #settings .set-title { margin:0 0 1px; font-size:12px; line-height:16px; font-weight:600; color:var(--text); }
-  #settings .set-title .dim { font-weight:400; }
-  #settings .set-sub { margin-top:2px; color:var(--dim); }
-  #settings .srow { display:flex; flex-wrap:wrap; align-items:center; gap:4px; min-height:20px; }
-  #settings .srow[hidden] { display:none; }
-  #settings .srow.sub { padding-left:12px; }
   /* 30.11 after 1.45: a Map row kept apart for the surroundings switch off and on (playback.js surroundSets) */
-  #settings .sur-mark { margin-left:auto; font-size:11px; }
-  #settings .srow > label { display:flex; align-items:center; gap:4px; flex:1 1 auto; min-width:0; }
-  #settings .srow > label > input[type=range], #settings .srow > label > select { margin-left:auto; }
-  #settings .srow input[type=range] { width:64px; flex:none; margin:0; vertical-align:middle; }
-  #settings .srow .val { text-align:right; }
-  #settings .srow input[type=checkbox] { margin:0 2px 0 0; }
-  #meter label { white-space:nowrap; }
-  #meter table { border-collapse:collapse; }
-  #meter td { padding:0 6px 0 0; }
-  #meter td.v { text-align:right; color:#fff; }
   /* team lists as in the game's battle screen: own team down the left edge, the enemy down the right edge */
   /* Z16 (23.11): 160 px (was 200) - a row is two lines (vehicle, player), so it needs only the longer of the two */
   /* --vt-col (29.11 after 1.44, the user: preview step "larger"): the width of the tier and class column - tier 23 + gap 3
@@ -236,7 +196,7 @@
   #msg { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); font-size:13px; }
   /* 23.11: Replays' rows carry the format column (viewer.css .battle-option-formats) - five columns, Hits keeps four;
      with no battle open, the battles as rich tiles in the middle of the window (playback.js noBattle, battleRow) */
-  #replay-menu .battle-option, #replay-home .battle-option { grid-template-columns:minmax(0,1fr) auto auto auto auto; border-top-color:var(--ctl-frame); border-right-color:var(--ctl-frame); border-bottom-color:var(--ctl-frame); border-radius:var(--ctl-radius); }   /* the one look's frame and radius: see "the one look" above */
+  #bb-tl-menu .battle-option, #replay-home .battle-option { grid-template-columns:minmax(0,1fr) auto auto auto auto; border-top-color:var(--ctl-frame); border-right-color:var(--ctl-frame); border-bottom-color:var(--ctl-frame); border-radius:var(--ctl-radius); }   /* the one look's frame and radius: see "the one look" above */
   #replay-home { position:absolute; left:50%; top:96px; transform:translateX(-50%); z-index:5; width:min(820px, calc(100% - 32px)); max-height:calc(100% - 128px); overflow:auto; display:flex; flex-direction:column; gap:3px; padding:12px; box-sizing:border-box; border-radius:8px; background:var(--panel); }
   #replay-home[hidden] { display:none; }
   #follow-note { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:3px 10px; border-radius:4px; background:var(--panel); color:#f0d890; font-size:12px; pointer-events:none; z-index:5; }
@@ -245,7 +205,6 @@
      tooltip (why it is off) could not be shown; the look of viewer.css's :disabled */
   .battle-option-keep[aria-disabled=true] { color:var(--muted); cursor:default; }
   #keep-replay[aria-disabled=true] { opacity:.55; cursor:default; }
-  #help-replays { margin-right:2px; }
   /* Reset to defaults: the main page's widget and look (style.css .settings-actions) */
   .settings-actions { display:flex; justify-content:flex-end; margin-top:16px; }
   .settings-actions button { min-height:34px; padding:7px 11px; }
@@ -264,7 +223,7 @@
   .special-actions label { display:flex; align-items:center; gap:4px; }
 </style>
 <!-- Bullba Hits' vehicle tile and hit row (web/rows.css) and the shots panel around them (BACKLOG 109, 19.11) -->
-<link rel="stylesheet" href="rows.css"><link rel="stylesheet" href="playback/shots-panel.css"><link rel="stylesheet" href="viewer.css"><link rel="stylesheet" href="playback/shot-view.css">
+<link rel="stylesheet" href="rows.css"><link rel="stylesheet" href="playback/shots-panel.css"><link rel="stylesheet" href="viewer.css"><link rel="stylesheet" href="playback/shot-view.css"><link rel="stylesheet" href="topline.css">
 </head>
 <body>
 <div id="view"></div>
@@ -272,39 +231,17 @@
 <div id="replay-home" role="listbox" aria-label="Battles" hidden></div>
 <div id="follow-note" hidden></div>
 <div id="countdown" hidden><span class="cd-words">The battle starts in</span><span id="countdown-n"></span></div>
-<div id="meter" class="panel">
-  <div id="topline">
-    <span class="tl-group tl-battle">
-    <div class="heading-pick" id="replay-picker">
-      <button id="replay-pick" class="heading-tile" type="button" aria-haspopup="listbox" aria-controls="replay-menu" aria-expanded="false" title="Battle list&#10;Opens replay files, newest first, followed by Hits battles.&#10;• Stars manage replay retention here in Replays&#10;• Event gameplay asks for confirmation before opening"><span class="replay-head"><span class="heading-title" id="replay-title">Choose a replay</span><span class="replay-sub" id="replay-sub"></span></span><span class="heading-vehicle" id="replay-vehicle"></span><span class="heading-caret" aria-hidden="true">▾</span></button>
-      <div id="replay-menu" class="battle-list" role="listbox" aria-label="Battles" hidden></div>
-      <select id="sel-battle" hidden aria-hidden="true" tabindex="-1"></select>
-    </div>
-    <button id="keep-replay" type="button" aria-pressed="false" aria-disabled="true" title="Keep forever">&#9734;</button>
-    </span>
-    <span class="tl-sep" aria-hidden="true"></span>
-    <span class="tl-group tl-view">
-    <button id="settings-btn" title="Settings&#10;Opens or closes the settings, in blocks: Playback, Camera and shot view, Vehicles, Map, Surroundings, Panels, Replays.">Settings &#9662;</button>
-    <!-- 29.11 after 1.44 (the user): in the sky choice's place, one switch for the whole Settings > Surroundings block
-         (the sky choice moved there, its first row); playback.js applySky -->
-    <label title="Surroundings (experimental)&#10;Turns on or off everything drawn round the map, as the Surroundings block of Settings sets it.&#10;• off (default): the plain look - no sky, no fog, no far relief, the map fading into black&#10;• on: the sky, the fog and the far relief as chosen in Settings &gt; Surroundings&#10;• the Map settings marked ⇄ (haze, its reach and strength, outside, how far) are kept apart for off and on: a toggle brings back what was set in that state"><input type="checkbox" id="sw-surround"> surroundings</label>
-    <!-- 27.11 (the user): the foliage slider moved here from the settings, the same control (id, stored value, handler) -->
-    <label title="Foliage&#10;Sets how much of the tree crowns and the bushes is drawn, to see vehicles inside them.&#10;• 1 (default): drawn whole; 0.75: a quarter of their pixels left out; 0: not drawn (far trees, flat pictures, go whole)&#10;• trunks and shadows stay as they are&#10;• the shot view draws at most 0.5 while it is open; the slider shows the value in force, and moving it there sets it">Foliage <input type="range" id="rng-foliage" min="0" max="1" step="0.05" value="1" style="width:56px"></label> <span id="foliage-v" class="dim val">1.00</span>
-    <!-- 28.11 after 1.39 (the user): team tint moved here from Settings > vehicle, the same control (id, stored value, handler) -->
-    <label title="Team tint&#10;Mixes each vehicle's colour toward its team's colour; its halo on the ground takes the same colour.&#10;• 0 (default): the vehicle colour alone, the team told by the marker over the vehicle and its row in the lists, as in the game&#10;• 1: the whole vehicle in its team's colour">team tint <input type="range" id="rng-tint" min="0" max="1" step="0.01" value="0" style="width:56px"></label> <span id="tint-v" class="dim val">0.00</span>
-    </span>
-    <span class="tl-sep" aria-hidden="true"></span>
-    <span class="tl-group tl-window">
-    <!-- 29.11 after 1.44 (the user): the help's own words are ONE short key to the help mode and the scene's controls (read
-         from playback.js's input code; the hint line that stood under Settings went here) - no list of the top line's
-         elements: in the mode each element explains itself when clicked. The dot lists itself alone (web/tooltips.js:
-         its words whole, data-help-own) -->
-    <button type="button" id="help-replays" class="help-dot" data-help-for="help-replays" aria-label="Help" title="Help mode&#10;Click an element to get its help. Esc or this ? again leaves.&#10;&#10;Scene controls&#10;• Click a vehicle: follow it&#10;• Drag: orbit the camera&#10;• Right drag or Shift + drag: pan (stops following)&#10;• Wheel: zoom&#10;• W A S D: move the camera&#10;• R / F: raise / lower the camera&#10;• Space: play / pause&#10;• Click a team tile: follow its vehicle; again: stop&#10;• Click a tile's crosshair: its shots list, and follow it&#10;• Click a shot chip or a shots list row: its shot view; Esc leaves it&#10;• Wheel or arrows over a slider: one step">?</button>
-    <button id="fullscreen" type="button" aria-pressed="false" title="Full screen"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
-    <button id="close-view" type="button" hidden title="Close&#10;Closes Bullba Replays (the full-screen view has no window frame and no close button of its own).">&#10005;</button>
-    </span>
-  </div>
-  <div id="settings" hidden>
+<!-- BACKLOG 171 (the user 12-13.12): the top line is ONE block in both pages, built by web/topline.js (playback.js
+     buildTopLine). What stands here is this page's part of it: the quick-settings slot (the surroundings switch, foliage,
+     team tint - each control with its id, stored value and handler as before), the keep-forever star beside the battle
+     tile, the hidden battle select and the Settings content; the line takes them in at the start. -->
+<div id="tl-parts" hidden data-help-title="Help mode&#10;Click an element to get its help. Esc or this ? again leaves.&#10;&#10;Scene controls&#10;• Click a vehicle: follow it&#10;• Drag: orbit the camera&#10;• Right drag or Shift + drag: pan (stops following)&#10;• Wheel: zoom&#10;• W A S D: move the camera&#10;• R / F: raise / lower the camera&#10;• Space: play / pause&#10;• Click a team tile: follow its vehicle; again: stop&#10;• Click a tile's crosshair: its shots list, and follow it&#10;• Click a shot chip or a shots list row: its shot view; Esc leaves it&#10;• Wheel or arrows over a slider: one step" data-pick-title="Battle list&#10;Opens replay files, newest first, followed by Hits battles.&#10;• Stars manage replay retention here in Replays&#10;• Event gameplay asks for confirmation before opening" data-settings-title="Settings&#10;Opens or closes the settings, in blocks: Playback, Camera and shot view, Vehicles, Map, Surroundings, Panels, Replays.">
+  <span class="tl-pair" id="tl-surround"><label title="Surroundings (experimental)&#10;Turns on or off everything drawn round the map, as the Surroundings block of Settings sets it.&#10;• off (default): the plain look - no sky, no fog, no far relief, the map fading into black&#10;• on: the sky, the fog and the far relief as chosen in Settings &gt; Surroundings&#10;• the Map settings marked ⇄ (haze, its reach and strength, outside, how far) are kept apart for off and on: a toggle brings back what was set in that state"><input type="checkbox" id="sw-surround"> surroundings</label></span>
+  <span class="tl-pair" id="tl-foliage"><label title="Foliage&#10;Sets how much of the tree crowns and the bushes is drawn, to see vehicles inside them.&#10;• 1 (default): drawn whole; 0.75: a quarter of their pixels left out; 0: not drawn (far trees, flat pictures, go whole)&#10;• trunks and shadows stay as they are&#10;• the shot view draws at most 0.5 while it is open; the slider shows the value in force, and moving it there sets it">Foliage <input type="range" id="rng-foliage" min="0" max="1" step="0.05" value="1" style="width:56px"></label> <span id="foliage-v" class="dim val">1.00</span></span>
+  <span class="tl-pair" id="tl-tint"><label title="Team tint&#10;Mixes each vehicle's colour toward its team's colour; its halo on the ground takes the same colour.&#10;• 0 (default): the vehicle colour alone, the team told by the marker over the vehicle and its row in the lists, as in the game&#10;• 1: the whole vehicle in its team's colour">team tint <input type="range" id="rng-tint" min="0" max="1" step="0.01" value="0" style="width:56px"></label> <span id="tint-v" class="dim val">0.00</span></span>
+  <button id="keep-replay" type="button" class="bb-tl-btn" aria-pressed="false" aria-disabled="true" title="Keep forever">&#9734;</button>
+  <select id="sel-battle" hidden aria-hidden="true" tabindex="-1"></select>
+  <div id="settings">
   <div class="set-head"><b id="mapname">-</b> <span class="dim" id="gpu"></span></div>
   <!-- 29.11 after 1.43 (the user: much empty room, some places crammed, vague categories): the settings in blocks by
        category, each under its heading, in columns (.set-cols: CSS columns, a block never split) so the pop-up stays
@@ -454,6 +391,7 @@
 <script src="shot-shell.js"></script>
 <script src="armor-line.js"></script>
 <script src="hit-rows.js"></script>
+<script src="topline.js"></script>
 <script src="playback/shots-panel.js"></script>
 <script src="playback/shot-view.js"></script>
 <script src="playback/playback.js"></script>

@@ -840,3 +840,84 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 .window-size .window-step{min-width:34px;padding:5px 9px;font-size:18px}
 /* 28.11 after 1.38: Settings > Panel opacity - the Settings menu's background is --panel, the menu's own #15212e at the
    strength --panel-s that web/rows.css derives from the slider's --panel-a (app.js panelOpacity; 100 % = solid as before) */
+
+/* ONE TOP LINE (BACKLOG 171, the user 12-13.12; agreed on outputs/preview/header.html): the header strip is gone - its title,
+   version, window steps, Settings and status live in the top line both pages share (web/topline.js, web/topline.css) and in
+   its Settings panel. The page takes the whole window; the heading (empty since BACKLOG 175 moved the shell block to the
+   shooter's row) is the line's room above the scene (--bb-tl-bottom, written by the line itself); the top-right corner
+   beside the line holds the characteristics panel of the row on top (app.js ttxCloneTarget; the rules below). */
+main{height:100vh;height:100dvh}
+.workspace>.scene-heading.scene-heading{padding-top:calc(var(--bb-tl-bottom,64px) + 6px)}
+/* the Settings box inside the line's panel: no pop-up of its own any more (style.css .settings-content above), the line's
+   blocks and rows (web/topline.css) - Hits' own row widgets (.hatch-row, the swatches, the labs) kept */
+.bb-tl-panel>.settings-content{position:static;right:auto;top:auto;width:auto;max-width:none;max-height:none;margin:0;padding:0;overflow:visible;
+  background:transparent;border-radius:0;box-shadow:none;font-size:12px;line-height:16px}
+.bb-tl-panel .settings-content p{margin:0;font-size:11px;line-height:14px}
+.bb-tl-panel .hatch-row{gap:4px;flex-wrap:wrap;margin-left:auto}
+.bb-tl-panel .hatch-row.sub{flex-basis:100%;justify-content:flex-end;padding-left:0}
+.bb-tl-panel .hatch-row input[type=range]{flex:none;width:64px;accent-color:var(--gold)}
+.bb-tl-panel .hatch-row output{min-width:3.2em;font-size:11px;color:var(--muted)}
+.bb-tl-panel .hatch-row input[type=checkbox]{width:14px;height:14px}
+.bb-tl-panel .srow>label{color:var(--muted)}
+.bb-tl-panel .sign-swatches{gap:3px}
+.bb-tl-panel .sign-swatch{flex:none;width:18px;height:18px;min-height:0;padding:0;border:1px solid #35475a;border-radius:4px}
+.bb-tl-panel .sign-swatch[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:1px}
+.bb-tl-panel .settings-lab{margin:2px 0;padding:2px 6px}
+.bb-tl-panel .settings-lab .settings-grid{display:block}
+.bb-tl-panel .settings-lab .settings-grid>label,.bb-tl-panel .settings-lab .settings-grid>div{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px;margin:2px 0;color:var(--muted)}
+.bb-tl-panel .settings-lab .lab-help:empty{display:none}
+.bb-tl-panel .bb-labs .srow,.bb-tl-panel .bb-labs .settings-lab{display:block;width:100%}
+.bb-tl-panel #set-notes .srow>*{flex:1 1 100%;min-width:0;max-width:100%}
+.bb-tl-panel #set-notes .track-overlay-note,.bb-tl-panel #set-notes .compute-status{padding:0;background:transparent;font-size:11px;line-height:14px}
+.bb-tl-panel #set-notes .track-overlay-note span{min-width:0}
+.bb-tl-panel #set-status .connection{font-size:12px;gap:6px;flex-wrap:wrap}
+.bb-tl-panel .settings-actions button{font-size:12px}
+.bb-tl-label{color:var(--muted)}
+.bb-tl-label select{min-height:0;padding:2px 4px;font-size:12px}
+/* the Settings button while a preparation runs (variant S1): a thin bar of the share done along its bottom */
+.bb-tl .bb-tl-settings.bb-busy{border-color:rgba(234,195,110,.6)}
+.bb-tl-settings .bb-sum-bar{position:absolute;left:3px;right:3px;bottom:2px;display:block;height:2px;border-radius:1px;background:rgba(157,174,191,.25);overflow:hidden}
+.bb-sum-bar>i{display:block;height:100%;background:var(--gold)}
+/* the preparation's question under the Settings button (app.js placeAsks writes top and right) */
+body>.sweep-ask{top:74px;right:24px}
+
+/* SHOOTER ON TOP, THE SHELL BLOCK IN HIS ROW (BACKLOG 175, the user 13.12, O1 of outputs/preview/header.html): the shooter's
+   row stands in the scene's top band and the collision model's row in the bottom band (app.js layoutShooterRow /
+   shooterRowDrop, layoutModelRow); the top-right corner beside the top line holds the shooter's characteristics panel
+   (a child of the workspace), the target's panel stands at the scene's bottom-right. Every popover of a row opens away
+   from its edge: the shooter's downward, the model's upward. The heading holds nothing now: the top line's room. */
+.shooter-row{top:12px;bottom:auto}
+.model-row{top:auto;bottom:12px}
+#target-mods-slot{top:auto;bottom:12px}
+#target-mods-slot .mods-more .toolbar-popover{top:auto;bottom:calc(100% + 6px)}
+.shooter-row .aim-config .toolbar-popover{top:calc(100% + 6px);bottom:auto}
+.aim-drive .toolbar-popover{top:0;bottom:auto}
+.aim-drive .toolbar-popover[data-place=below]{left:0;right:auto;top:calc(100% + 6px);bottom:auto}
+.workspace>#ttx-panel{top:10px;bottom:auto;right:14px;z-index:9;align-items:flex-start}
+#ttx-panel .toolbar-popover{top:calc(100% + 6px);bottom:auto}
+#ttx-panel>#ttx-mode{align-self:flex-start}
+#viewport>.ttx-panel.ttx-target{top:auto;bottom:12px;align-items:flex-end}
+#ttx-panel-target .toolbar-popover{top:auto;bottom:calc(100% + 6px)}
+.ttx-panel.ttx-target>#ttx-mode-target{align-self:flex-end}
+.workspace>.scene-heading.scene-heading{padding-right:0;padding-bottom:0;min-height:0}
+.viewport-tiles>.circle-help{position:static;transform:none;pointer-events:auto;justify-self:start;grid-column:1}
+/* the shell block: [icons][marking][kind sign] / [figures]; the icons wear the hit's marks (hit-rows.js shellTile f.mark) */
+.aim-gun.shell-block{flex-direction:column;align-items:flex-start;gap:3px;padding:3px 8px}
+.shell-row1{display:flex;align-items:center;gap:8px;white-space:nowrap;width:100%}
+.shell-row1 .aim-gun-shells{margin:0}
+.shell-name{flex:1 1 auto;font-size:12px;font-weight:600;color:#e5edf5}
+.shell-kind-menu{position:relative;margin-left:auto}
+.shell-kind-menu>summary.shell-kind{display:inline-flex;align-items:center;gap:4px;min-height:0;padding:2px 9px;font-size:12px;line-height:16px;list-style:none;cursor:pointer;
+  border:1px solid var(--gold);border-radius:999px;color:var(--gold);background:#302b23}
+.shell-kind-menu>summary::-webkit-details-marker{display:none}
+.shell-kind-menu>summary::after{content:none}
+.shell-caret{font-size:10px}
+.shell-kind-pop{left:auto;right:0;top:calc(100% + 6px);bottom:auto;min-width:0;padding:4px;gap:0}
+.shell-kind-pop .type-switch{flex-direction:column;gap:3px}
+.shell-kind-pop .type-switch button{justify-content:center;min-height:0;padding:2px 12px}
+.shell-line{display:flex;align-items:center;gap:8px;font-size:12px;white-space:nowrap}
+.shell-line .fields-row{gap:8px}
+.shell-line .fields-row label{display:flex;align-items:center;gap:3px;color:var(--muted);font-size:12px}
+.shell-line input{width:56px;min-height:0;padding:1px 4px;font-size:12px;font-variant-numeric:tabular-nums;color:var(--gold);background:transparent;border:1px solid transparent;border-bottom-color:#35475a;border-radius:3px}
+.shell-line input:hover,.shell-line input:focus{border-color:#35475a;background:#0c151f}
+.shell-line input[aria-invalid=true]{border-color:#fb8580}

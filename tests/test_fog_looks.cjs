@@ -74,9 +74,10 @@ ok('the page: the file loaded by a removed script tag about once a second, the r
 // The user's case, 1.48 (09.12): with no looks file at all the row "fog look" stood in Settings with "sliders" alone -
 // the row's `hidden` was overridden by the rows' own `display:flex`. A hidden row of Settings must not be displayed.
 ok('the page: a hidden Settings row is not displayed (the fog look row without a file)', () => {
-  const html = read('web/playback.html');
-  const flex = /#settings \.srow \{[^}]*display:flex/.test(html), off = /#settings \.srow\[hidden\] \{ display:none; \}/.test(html);
-  assert.ok(!flex || off, 'the rows are display:flex, so `hidden` needs its own rule: #settings .srow[hidden] { display:none; }');
-  assert.ok(html.indexOf('#settings .srow[hidden]') > html.indexOf('#settings .srow {'), 'the rule stands after the rows\' own, so it wins');
+  // the Settings rows' rules: the top line's panel (web/topline.css, BACKLOG 171), shared by both pages' Settings
+  const css = read('web/topline.css');
+  const flex = /\.bb-tl-panel \.srow\{[^}]*display:flex/.test(css), off = /\.bb-tl-panel \.srow\[hidden\]\{display:none\}/.test(css);
+  assert.ok(!flex || off, 'the rows are display:flex, so `hidden` needs its own rule: .bb-tl-panel .srow[hidden]{display:none}');
+  assert.ok(css.indexOf('.bb-tl-panel .srow[hidden]') > css.indexOf('.bb-tl-panel .srow{'), 'the rule stands after the rows\' own, so it wins');
 });
 console.log('# ' + passed + ' passed');

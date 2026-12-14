@@ -54,10 +54,14 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(state.navigated,[['other','1010,7,9,9']]);
   state.choose('current',route.encode(link));assert.equal(state.opened,1);assert.equal(state.params.shot,route.encode(link));
   const app=fs.readFileSync(path.join(root,'web/app.js'),'utf8');
-  assert.ok(app.includes('if(h.id!==selected||poseDetached)return;'));
+  // the selected hit only (a detached pose is no hit on screen): since BACKLOG 171 the top line's Replays entry (goReplays)
+  const go=app.slice(app.indexOf('  function goReplays(){'),app.indexOf('  function goReplays(){')+700);
+  assert.ok(go.includes('current&&!poseDetached?(current.hits||[]).filter(function(x){return x.id===selected;})[0]:null'));
   // NOTEBOOK Y16 (22.11) had the battle list's link open the selected hit's shot; since 28.11 (the user, D-128) Hits' battle
-  // rows carry no Replays link - the selected hit's link (placeReplayLink, above) is Hits' way into Replays
-  assert.ok(!app.includes('openPlayback(b.id,')&&!app.includes('battle-option-replay')&&app.includes('function(){openPlayback(id,route);}'));
+  // rows carry no Replays link - the selected hit's link is Hits' way into Replays: beside the model tile until BACKLOG 171,
+  // the top line's Replays entry since (no second button left beside the tile)
+  assert.ok(!app.includes('openPlayback(b.id,')&&!app.includes('battle-option-replay')&&go.includes('openPlayback(current.id,route)'));
+  assert.ok(!app.includes('hits-replay-link')&&!app.includes('placeReplayLink'));
   assert.ok(!app.includes("sendCommand('replayKeep'"));assert.ok(!app.includes("sendCommand('replayLimit'"));
   for(const asset of ['menu-icon.png','replays-icon.png','shot-route.js']){
     assert.ok(fs.existsSync(path.join(root,'web',asset)));

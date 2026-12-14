@@ -346,8 +346,10 @@ class FullScreenTests(unittest.TestCase):
     with one log line. Whether the client draws the view is for the game to show."""
 
     def setUp(self):
-        presentation._full.update({'class': None, 'registered': False, 'view': None, 'state': '', 'asked': None})
-        self.addCleanup(presentation._full.update, {'class': None, 'registered': False, 'view': None, 'state': '', 'asked': None})
+        presentation._full.update({'class': None, 'registered': False, 'view': None, 'state': '', 'asked': None, 'window': presentation.REPLAYS})
+        self.addCleanup(presentation._full.update, {'class': None, 'registered': False, 'view': None, 'state': '', 'asked': None, 'window': presentation.REPLAYS})
+        saved_paths = dict(presentation._paths)
+        self.addCleanup(lambda: (presentation._paths.clear(), presentation._paths.update(saved_paths)))
         saved = dict(presentation._viewer)
         self.addCleanup(presentation._viewer.update, saved)
         presentation._viewer.update({'path': '/game/mods/configs/local.armor_inspector/playback.html', 'browser_id': 77, 'trace': None})
@@ -411,7 +413,7 @@ class FullScreenTests(unittest.TestCase):
     def test_the_commands_reach_enter_and_leave_with_the_state(self):
         calls = []
         handler = presentation.web_handlers()[0].handler
-        with patch.object(presentation, 'enter_fullscreen', lambda s: calls.append(('enter', s))), \
+        with patch.object(presentation, 'enter_fullscreen', lambda s, window=presentation.REPLAYS: calls.append(('enter', s))), \
                 patch.object(presentation, 'leave_fullscreen', lambda s, close=False: calls.append(('leave', s, close))):
             handler(Command(action='fullscreen', on=True, state='battle=b1&at=5.00'), {})
             handler(Command(action='fullscreen', on=False, state='battle=b1&at=6.00'), {})
@@ -514,6 +516,79 @@ class FullScreenTests(unittest.TestCase):
         self.assertEqual(len(logs.output), 1)
         self.assertIn('RuntimeError: no such alias', logs.output[0])
         self.assertEqual((rec['callbacks'], rec['destroyed'], presentation.fullscreen_open()), ([], [], False))
+
+
+    def test_hits_goes_full_screen_in_the_same_view_and_back_to_its_own_window(self):
+        # BACKLOG 171: the top line's window control is one widget in both pages - Hits' full screen is the same frameless
+        # view, on Hits' page and state; its window (not the viewer's) closes once it stands and opens again on leaving
+        rec = self.client()
+        presentation._paths[presentation.HITS] = '/game/mods/configs/local.armor_inspector/Viewer.html'
+        hits_window = types.SimpleNamespace(destroy=lambda: rec['destroyed'].append('hits window'))
+        saved = (presentation._trace, presentation._browser_id)
+        self.addCleanup(lambda: (setattr(presentation, '_trace', saved[0]), setattr(presentation, '_browser_id', saved[1])))
+        presentation._trace = types.SimpleNamespace(window=hits_window)
+        others = []
+        modes = []
+        with patch.object(presentation, 'close_other', others.append), patch.object(presentation, 'remember_view_mode', modes.append):
+            presentation.web_handlers()[0].handler(Command(action='fullscreen', page='hits', on=True, state='battle=b1&at=5.000&attacker=1&target=2&focus=2'), {})
+            load, = rec['events']
+            ctx = load['ctx']
+            from urllib.parse import urlsplit
+            url = urlsplit(ctx['url'])
+            self.assertTrue(url.path.endswith('/Viewer.html'), ctx['url'])
+            self.assertEqual(url.fragment, 'host=game&view=full&battle=b1&at=5.000&attacker=1&target=2&focus=2')
+            self.assertTrue(ctx['forcedSkipEscape'])           # Hits' Esc is the page's own (web/app.js)
+            view = rec['settings'][0][1]({'url': ctx['url']})
+            view._populate()
+        self.assertEqual((rec['destroyed'], others, modes), (['hits window'], [presentation.HITS], []))
+        self.assertEqual(presentation.fullscreen_page(), presentation.HITS)
+        # the viewer's state words do not reach Hits' view; Hits' own do
+        presentation.web_handlers()[0].handler(Command(action='viewState', state='battle=b9&at=1.00'), {})
+        presentation.web_handlers()[0].handler(Command(action='viewState', page='hits', state='battle=b1'), {})
+        self.assertEqual(presentation._full['state'], 'battle=b1')
+        opened = []
+        with patch.object(presentation, 'open_in_game', lambda path, fragment='host=game', window=presentation.HITS: opened.append((path, fragment, window))), \
+                patch.object(presentation, 'remember_view_mode', modes.append):
+            presentation.web_handlers()[0].handler(Command(action='fullscreen', page='hits', on=False, state='battle=b1&at=6.000&attacker=1&target=2&focus=2'), {})
+        self.assertEqual(opened, [(presentation._paths[presentation.HITS], 'host=game&battle=b1&at=6.000&attacker=1&target=2&focus=2', presentation.HITS)])
+        self.assertEqual((modes, presentation.fullscreen_open()), ([], False))
+
+    def test_a_page_switch_in_full_screen_keeps_the_view_and_closes_the_other_window(self):
+        # BACKLOG 171: Replays' full-screen view asked for Hits' page (the top line's tile) shows Hits in the same view
+        urls, closed = [], []
+        view = types.SimpleNamespace(getBrowser=lambda: types.SimpleNamespace(navigate=urls.append))
+        presentation._full.update({'view': view, 'window': presentation.REPLAYS})
+        with patch.object(presentation, 'close_other', closed.append):
+            presentation.navigate_full(presentation.HITS, '/game/Viewer.html', 'battle=b1')
+        self.assertTrue(urls[0].endswith('#host=game&view=full&battle=b1'), urls)
+        self.assertEqual((closed, presentation.fullscreen_page(), presentation._paths[presentation.HITS]), ([presentation.HITS], presentation.HITS, '/game/Viewer.html'))
+
+
+class TopLineWindowTests(unittest.TestCase):
+    """BACKLOG 171: one window control in both pages - one stored step sizes whichever page's window is open, and the
+    frame's title names the page with the running version."""
+
+    def test_the_step_sizes_both_windows(self):
+        resized = []
+        def trace(name, step): return types.SimpleNamespace(closed=False, step=step, resize=lambda n: resized.append((name, n)))
+        saved = (presentation._trace, presentation._viewer.get('trace'), presentation._window_step)
+        self.addCleanup(lambda: (setattr(presentation, '_trace', saved[0]), presentation._viewer.update({'trace': saved[1]}), setattr(presentation, '_window_step', saved[2])))
+        presentation._trace, presentation._viewer['trace'] = trace('hits', 1), trace('replays', 3)
+        with patch.object(presentation, 'window_open', lambda window=presentation.HITS: True):
+            presentation.set_window_step(3)
+        self.assertEqual(resized, [('hits', 3)])            # the viewer's window already has step 3
+        with patch.object(presentation, 'window_open', lambda window=presentation.HITS: window == presentation.REPLAYS):
+            presentation.set_window_step(0)
+        self.assertEqual(resized, [('hits', 3), ('replays', 0)])
+        self.assertEqual(presentation._window_step, 0)
+
+    def test_the_frame_title_carries_the_version(self):
+        # in the game the package is local_armor_inspector; here it is mod.local_armor_inspector
+        with patch.dict(sys.modules, {'local_armor_inspector': package, 'local_armor_inspector.exporter': ex}):
+            self.assertEqual(presentation.window_title(presentation.HITS), 'Bullba Hits ' + ex.VERSION)
+            self.assertEqual(presentation.window_title(presentation.REPLAYS), 'Bullba Replays ' + ex.VERSION)
+        with patch.dict(sys.modules, {'local_armor_inspector.exporter': None}):
+            self.assertEqual(presentation.window_title(presentation.HITS), 'Bullba Hits')   # no version known: the name
 
 
 class PickerDescriptorTests(unittest.TestCase):

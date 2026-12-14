@@ -220,7 +220,8 @@
     if(f.title)b.title=f.title;
     b.appendChild(icon(shellIconName(c),f.label||c.kind,null,f.dir));
     if(f.text)b.appendChild(node('span',f.text,'aim-shell-text'));
-    else if(c.gunInstallation>0)b.appendChild(node('span','✦','aim-shell-mark'));
+    // the badge: the page's marks when it passes them (f.mark: Hits' ● ◌ ◐ ✦ ⇆, BACKLOG 175; '' none), else the ability gun's ✦
+    else if(f.mark!=null?f.mark:c.gunInstallation>0)b.appendChild(node('span',f.mark!=null?f.mark:'✦','aim-shell-mark'));
     if(f.onclick)b.onclick=f.onclick;
     return b;
   }

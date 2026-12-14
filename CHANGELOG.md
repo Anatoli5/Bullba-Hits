@@ -2,6 +2,17 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.52 (2026-12-14)
+
+- Hits and Replays: one top line in both pages - the Hits / Replays buttons with the page's name and version, the battle tile with its list, the page's quick settings, Settings, the window buttons and help; the Hits / Replays buttons switch pages.
+- Hits: the header strip is gone; its Settings open from the top line in blocks, with a Status block holding the statistics log and the preparation bars, and the preparation's question opens under the Settings button.
+- Hits: the button that opened the selected hit in Replays is now the top line's Replays button.
+- Replays: the top line's Hits button opens Bullba Hits on your last shot before the moment shown (or your first shot), as the shots list's own link does.
+- Hits and Replays: the window buttons are the same in both pages - smaller, larger and full screen - and the window size is one setting for both; Hits can go full screen.
+- Hits and Replays: the game window's title shows the page's name with the version.
+- Hits: the shooter's row now stands at the top of the scene and the collision model's row at the bottom; the shooter's characteristics panel is in the top right corner, the target's at the bottom right.
+- Hits: the shell chips above the scene are gone - the shooter's shell icons choose the shell (all his shells, also without the shooting emulation) and carry the chips' marks; beside them the chosen shell's name and one shell type button that opens the four types; under them penetration, calibre and alpha.
+
 ## 1.51 (2026-12-13)
 
 - Replays: in a vehicle's shots list an arrow now leaves its own direction alone - tap ↙ and only incoming stays, tap it again and both are back.

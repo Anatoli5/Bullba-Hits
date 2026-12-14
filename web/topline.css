@@ -1,0 +1,109 @@
+/* THE TOP LINE's one block of style (web/topline.js BullbaTopLine.build), the same in both pages (BACKLOG 171, agreed on
+   outputs/preview/header.html, rounds 1-5). The look is the replay player's (its former #meter, #topline, #replay-pick and
+   buttons; the user, 13.12: Hits comes to it). Every property that the two pages' own base rules set differently (bare
+   `button` and `select`, the `body` font, Hits' .heading-tile) is written here, so the line computes the same in both. The
+   colours are Replays'; their strength is the page's own --panel-s (each page's Settings > panel opacity, web/rows.css).
+   Shared widgets kept: viewer.css .heading-tile / .battle-list / .battle-option, rows.css .vehicle-tile and --ctl-*,
+   tooltips.js .help-dot. The Settings panel's blocks (.set-cols, .set-block, .srow) are the replay player's rules of
+   29.11 after 1.43, moved here so both pages' Settings wear them. */
+.bb-tl{--bb-tl-s:var(--panel-s,.473);--tile:rgba(23,35,48,var(--bb-tl-s));--panel:rgba(20,24,28,var(--bb-tl-s));--bb-tl-dim:#8b949c;
+  /* the controls' four states (--ctl-*), --muted and --gold: web/rows.css, the one owner both pages load */
+  position:fixed;z-index:25;top:8px;left:50vw;transform:translateX(-50%);box-sizing:border-box;
+  /* centred on the WINDOW (50vw: a page's scroll bar does not move it); as wide as its content needs, its only limit the
+     window less the page's clearance on each side (--bb-tl-clear: Hits' left column, Replays' team lists); no pixel cap */
+  width:max-content;max-width:calc(100vw - 2*var(--bb-tl-clear,308px));min-width:0;padding:4px 6px;margin:0;
+  font:12px/16px system-ui,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums;color:#d8dde2;text-align:left;letter-spacing:0;
+  background:var(--panel);border:1px solid #2c333a;border-radius:6px}
+.bb-tl *{box-sizing:border-box}
+.bb-tl-row{display:flex;align-items:center;gap:6px;white-space:nowrap;min-width:0}
+.bb-tl-group{position:relative;display:flex;align-items:center;gap:6px;flex:none;min-width:0}
+.bb-tl-group[hidden],.bb-tl-sep[hidden]{display:none}
+.bb-tl-sep{flex:none;width:1px;align-self:stretch;margin:0 2px;background:#2c333a}
+/* the battle group is the one part that shrinks: at its content's width while the box has room, it gives the room first
+   when the window lacks it (the map name, then the vehicle tile) */
+.bb-tl-battle-group{flex:0 1 auto;justify-content:center}
+.bb-tl-slot{gap:8px}
+.bb-tl label{display:flex;align-items:center;gap:4px;margin:0;white-space:nowrap;font:inherit;color:inherit}
+.bb-tl select{min-height:0;padding:2px 4px;font:inherit;border-radius:5px}
+.bb-tl input[type=range]{margin:0;vertical-align:middle}
+
+/* ---- the mode switch: two entry buttons and the plate ---- */
+.bb-tl-tile{display:inline-flex;align-items:center;gap:4px;flex:none}
+.bb-tl .bb-tl-go{display:inline-flex;align-items:center;justify-content:center;flex:none;width:35px;height:30px;min-height:0;margin:0;padding:2px;
+  font:inherit;color:inherit;background:#152129;border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);box-shadow:none;cursor:pointer}
+.bb-tl .bb-tl-go:hover{border-color:var(--ctl-frame-hover)}
+.bb-tl .bb-tl-go[aria-pressed=true]{border-color:var(--gold);cursor:default}
+.bb-tl .bb-tl-go img{display:block;width:24px;height:24px;filter:brightness(.75) grayscale(.7);mix-blend-mode:normal}
+.bb-tl .bb-tl-go[aria-pressed=true] img{filter:brightness(1.25)}
+.bb-tl-plate{display:inline-flex;align-items:baseline;gap:5px;margin-left:4px;padding:0 4px;font-size:12px;line-height:16px;white-space:nowrap;color:#e5edf5}
+.bb-tl-plate b{font-weight:600;letter-spacing:.3px}
+.bb-tl-ver{font-size:11px;color:var(--muted)}
+
+/* ---- the battle tile (viewer.css .heading-tile in Replays' --ctl look) ---- */
+.bb-tl .bb-tl-pick{position:relative;display:flex;min-width:0;max-width:100%}
+.bb-tl .bb-tl-battle.heading-tile{display:flex;align-items:center;gap:14px;min-width:0;max-width:100%;height:auto;min-height:0;margin:0;
+  padding:4px 12px 4px 14px;font:inherit;color:inherit;text-align:left;background:var(--ctl-fill);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);box-shadow:none;cursor:pointer}
+.bb-tl .bb-tl-battle.heading-tile:hover{border-color:var(--ctl-frame-hover);background:var(--ctl-fill-hover)}
+.bb-tl .bb-tl-battle.heading-tile[aria-expanded=true]{border-color:var(--ctl-frame-press);background:var(--ctl-press)}
+.bb-tl .bb-tl-battle.heading-tile:disabled{opacity:1;cursor:default}
+.bb-tl .bb-tl-battle.heading-tile:disabled .heading-caret{visibility:hidden}
+.bb-tl-head{display:flex;flex-direction:column;min-width:0;flex:0 1 auto}
+.bb-tl .bb-tl-title.heading-title{flex:0 1 auto;min-width:0;max-width:none;font-size:21px;font-weight:500;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bb-tl-sub{font-size:11px;line-height:14px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bb-tl-sub:empty{display:none}
+.bb-tl .bb-tl-vehicle.heading-vehicle{display:flex;align-items:center;flex:0 1 auto;min-width:0;max-width:280px}
+.bb-tl .bb-tl-vehicle:empty{display:none}
+.bb-tl .bb-tl-vehicle .vehicle-tile{min-width:0;max-width:100%}
+.bb-tl .bb-tl-battle .heading-caret{flex:none;font-size:12px;line-height:1;color:var(--muted)}
+.bb-tl .bb-tl-menu{white-space:normal;text-align:left}
+.bb-tl .bb-tl-menu .battle-option{border-top-color:var(--ctl-frame);border-right-color:var(--ctl-frame);border-bottom-color:var(--ctl-frame);border-radius:var(--ctl-radius)}
+.bb-tl .bb-tl-menu .battle-option:not([data-result]){border-left-color:var(--ctl-frame)}
+.bb-tl .bb-tl-menu .battle-option:hover{background:var(--ctl-fill-hover);border-top-color:var(--ctl-frame-hover);border-right-color:var(--ctl-frame-hover);border-bottom-color:var(--ctl-frame-hover)}
+.bb-tl .bb-tl-menu .battle-option[aria-selected=true]{border-top-color:var(--ctl-frame-press);border-right-color:var(--ctl-frame-press);border-bottom-color:var(--ctl-frame-press);background:var(--ctl-press)}
+.bb-tl .bb-tl-menu .battle-option[aria-selected=true]:not([data-result]){border-left-color:var(--ctl-frame-press)}
+
+/* ---- the buttons: Settings, the window control, Replays' keep star ---- */
+.bb-tl .bb-tl-btn{display:inline-flex;align-items:center;justify-content:center;flex:none;height:24px;min-width:26px;min-height:0;margin:0;padding:0 8px;
+  font:inherit;letter-spacing:0;text-transform:none;color:#e5edf5;background:var(--ctl-fill);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);box-shadow:none;cursor:pointer}
+.bb-tl .bb-tl-btn:hover{border-color:var(--ctl-frame-hover);background:var(--ctl-fill-hover)}
+.bb-tl .bb-tl-btn[aria-pressed=true]{border-color:var(--ctl-frame-press);background:var(--ctl-press);color:var(--gold)}
+.bb-tl .bb-tl-btn:disabled{opacity:.4;cursor:default}
+.bb-tl .bb-tl-btn[hidden]{display:none}
+.bb-tl .bb-tl-settings{position:relative}
+.bb-tl .bb-tl-wbtn{padding:0 6px;font-size:14px}
+.bb-tl .bb-tl-wbtn svg{display:block}
+.bb-tl-win{display:inline-flex;align-items:center;gap:4px}
+.bb-tl .bb-tl-help{margin-right:2px}
+
+/* ---- the Settings panel: under the line, inside its box (scrolls past the window) ---- */
+.bb-tl-panel{margin-top:4px;max-height:calc(100vh - 110px);overflow:auto;white-space:normal;
+  /* the open panel as Replays' was: up to 900 px (its columns get the room), never narrower than the line */
+  width:min(900px,calc(100vw - 2*var(--bb-tl-clear,308px)));min-width:100%}
+.bb-tl-panel[hidden]{display:none}
+.bb-tl-quick{margin:0 0 6px;padding:0 0 6px;border-bottom:1px solid #2c333a}
+.bb-tl-quick[hidden]{display:none}
+.bb-tl-quick .set-title{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--muted)}
+.bb-tl-quick .srow{display:flex;align-items:center;gap:6px;margin:2px 0}
+/* blocks by category under a heading, in CSS columns of at least 200 px, each block whole in one column (break-inside), the
+   heights balanced; the columns live in an inner box of free height (a column box with a height limit would push its
+   overflow sideways). A row: its label on the left, a slider or select pushed right, its read-out after it; a row too long
+   for its column wraps instead of spilling - no sideways scroll at any window step */
+.bb-tl-panel .set-head{margin-bottom:4px}
+.bb-tl-panel .set-cols{column-width:200px;column-gap:8px}
+.bb-tl-panel .set-block{break-inside:avoid;margin:0 0 6px;padding:2px 6px 3px;border:1px solid rgba(255,255,255,.18);border-radius:4px;min-width:0}
+.bb-tl-panel .set-title{margin:0 0 1px;font-size:12px;line-height:16px;font-weight:600;color:#d8dde2;letter-spacing:0}
+.bb-tl-panel .set-title .dim{font-weight:400}
+.bb-tl-panel .set-sub{margin-top:2px;color:var(--bb-tl-dim)}
+.bb-tl-panel .srow{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-height:20px;min-width:0}
+.bb-tl-panel .srow[hidden]{display:none}
+.bb-tl-panel .srow.sub{padding-left:12px}
+.bb-tl-panel .sur-mark{margin-left:auto;font-size:11px}
+.bb-tl-panel .srow>label{display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex:1 1 auto;min-width:0;white-space:normal;font-size:12px;line-height:16px;letter-spacing:0;color:inherit}
+.bb-tl-panel .srow>label>input[type=range],.bb-tl-panel .srow>label>select,.bb-tl-panel .srow>label>.hatch-row{margin-left:auto}
+.bb-tl-panel .srow input[type=range]{width:64px;flex:none;margin:0;vertical-align:middle}
+.bb-tl-panel .srow .val,.bb-tl-panel .srow output{text-align:right}
+.bb-tl-panel .srow input[type=checkbox]{margin:0 2px 0 0}
+.bb-tl-panel select{min-height:0;padding:2px 4px;font-size:12px;max-width:100%}
+.bb-tl-panel button{min-height:0;padding:2px 8px;font-size:12px}
+.bb-tl-panel .settings-actions{display:flex;justify-content:flex-end;margin-top:8px}
+.bb-tl-panel .settings-actions button{min-height:28px;padding:4px 11px}

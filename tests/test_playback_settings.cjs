@@ -167,8 +167,9 @@ for (const file of ['web/playback.html', 'web/index.html']) {
 {
   const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
   const pb = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'playback.js'), 'utf8');
-  const settingsAt = html.indexOf('<div id="settings"'), topAt = html.indexOf('<div id="topline">');
-  ok((html.match(/id="rng-tint"/g) || []).length === 1 && html.indexOf('id="rng-tint"') > topAt && html.indexOf('id="rng-tint"') < settingsAt, 'team tint: one control, on the top line');
+  // on the top line: its quick-settings slot (BACKLOG 171: playback.html #tl-parts, taken in by playback.js buildTopLine)
+  const settingsAt = html.indexOf('<div id="settings"'), topAt = html.indexOf('<span class="tl-pair" id="tl-tint">');
+  ok((html.match(/id="rng-tint"/g) || []).length === 1 && topAt > 0 && html.indexOf('id="rng-tint"') > topAt && html.indexOf('id="rng-tint"') < settingsAt, 'team tint: one control, on the top line');
   const sel = /var settingStore = BullbaSettings\.bind\([\s\S]*?querySelectorAll\('([^']*)'\)/.exec(pb);
   ok(sel && sel[1].split(',').some((x) => x.trim() === '#rng-tint'), 'team tint is still one of the remembered controls', sel && sel[1]);
   // 29.11 (the user on 1.40: only 100 % made sense): the markers are drawn whole, the setting is gone; a stored value of
@@ -284,10 +285,13 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
   const m = /<label title="Panel opacity&#10;[^"]*">Panel opacity<span class="hatch-row"><input type="range" id="panel-opacity" min="20" max="100" step="5" value="100"[^>]*><output id="panel-opacity-value">100 %<\/output><\/span><\/label>/.exec(index);
   ok(m, 'Hits: Panel opacity, Hits\' slider row, default 100 %');
-  const box = index.indexOf('class="settings-content"') >= 0 ? index.indexOf('class="settings-content"') : index.indexOf('settings-grid');
+  const box = index.indexOf('id="hits-settings"');   // Hits' Settings box (BACKLOG 171: opened by the top line's Settings)
   ok(index.indexOf('id="panel-opacity"') > box && index.indexOf('id="panel-opacity"') < index.indexOf('id="reset-settings"'), 'inside Hits\' Settings box (remembered with the rest)');
   ok(/:root\{--panel-s:calc\(var\(--panel-k,1\)\*var\(--panel-a,1\)\)\}/.test(rows), 'rows.css: the one derivation');
-  ok(/--panel:rgba\(21,33,46,var\(--panel-s\)\)/.test(style) && /\.settings-content\{[^}]*background:var\(--panel\)/.test(style) && !/--panel-a:/.test(style), 'Hits: the menu #15212e at --panel-s, no --panel-a of its own (1)');
+  // BACKLOG 171: Hits' Settings stand in the top line's panel - its backing the line's --panel at the page's --panel-s
+  const tl = fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  ok(/--panel:rgba\(21,33,46,var\(--panel-s\)\)/.test(style) && /\.bb-tl\{--bb-tl-s:var\(--panel-s,[.\d]+\);[^}]*--panel:rgba\(20,24,28,var\(--bb-tl-s\)\)[^}]*background:var\(--panel\)/.test(tl)
+    && /\.bb-tl-panel>\.settings-content\{[^}]*background:transparent/.test(style) && !/--panel-a:/.test(style), 'Hits: the Settings on the top line\'s panel at --panel-s, no --panel-a of its own (1)');
   ok(/--panel-a:\.55; --panel-k:\.86;/.test(html) && !/--panel-s:/.test(html.slice(html.indexOf('<style>'), html.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/var\(--panel-s\)/g, '')), 'Replays: .55 x .86 as before, --panel-s not defined twice');
   const hb = {}, props = {}, label = { textContent: '' };
   vm.runInNewContext(cut('web/app.js', '  function panelOpacity', '  // end panelOpacity') + '\nthis.panelOpacity = panelOpacity;',
@@ -303,7 +307,9 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const rule = (sel) => { const at = css.indexOf(sel + ' {') >= 0 ? css.indexOf(sel + ' {') : css.indexOf(sel + '{'); assert.ok(at >= 0, sel + ' has a rule'); return css.slice(at, css.indexOf('}', at)); };
   const bg = (sel) => (/background(?:-color)?:\s*([^;}]+)/.exec(rule(sel)) || [])[1];
   ok(/--panel-k:\.86;/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(css), 'one strength: --panel and --tile on --panel-s (rows.css: --panel-k x --panel-a)');
-  for (const sel of ['.panel', '#meter', '#follow-note', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
+  for (const sel of ['.panel', '#follow-note', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
+  // the top line (BACKLOG 171, web/topline.css): the page's --panel-s through its own --panel
+  ok(/\.bb-tl\{--bb-tl-s:var\(--panel-s/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8')), '#bb-tl: the panels\' strength');
   // 29.11 after 1.43: through the four states' normal fill (rows.css --ctl-fill = var(--tile))
   for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--ctl-fill)', sel + ': the tiles\' background', bg(sel));
   ok(/--ctl-fill:var\(--tile[,)]/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8')), 'rows.css --ctl-fill is the tiles\' --tile');
@@ -424,8 +430,10 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(all.length === placed.length && all.every((x) => placed.indexOf(x) >= 0), 'no control of Settings outside a block', all.filter((x) => placed.indexOf(x) < 0));
   ok(!/type="range"[^>]*style=/.test(inside), 'no slider width of its own: one rule for the sliders of Settings');
   const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>'));
-  ok(/#settings \.set-cols \{ column-width:200px;/.test(css) && /#settings \.set-block \{ break-inside:avoid;/.test(css), 'columns of 200 px at least, a block never split');
-  ok(/#settings \{ margin-top:4px; max-height:calc\(100vh - 110px\); overflow:auto; \}/.test(css) && !/\.set-cols \{[^}]*(max-height|height:)/.test(css), 'the height limit on #settings, none on the columns (no sideways overflow)');
+  // BACKLOG 171: the blocks' rules are the top line's panel's (web/topline.css), the same for Hits' Settings
+  const tlc = fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  ok(/\.bb-tl-panel \.set-cols\{column-width:200px;/.test(tlc) && /\.bb-tl-panel \.set-block\{break-inside:avoid;/.test(tlc), 'columns of 200 px at least, a block never split');
+  ok(/\.bb-tl-panel\{[^}]*max-height:calc\(100vh - 110px\);overflow:auto;/.test(tlc) && !/\.set-cols\{[^}]*(max-height|height:)/.test(tlc), 'the height limit on the panel, none on the columns (no sideways overflow)');
   ok(!/subgrid|@container|container-type/.test(css.replace(/\/\*[\s\S]*?\*\//g, '')), 'nothing the game\'s Chromium 109 lacks');
   // the tooltips of this round: the outline's time is the code's FLASH_S, no tooltip names a place that is gone
   const flashS = /var FLASH_S = ([\d.]+),/.exec(pb)[1];

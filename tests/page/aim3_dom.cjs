@@ -5228,7 +5228,7 @@ settle(20).then(function () {
      /id="fun-mode-toggle"[^>]*title="Shooting emulation&#10;[^"]*&#10;• Gun: reload, magazine and heat as in the game; ◔ real reload&#10;/.test(modelRow));
   ok('heat: the sub-switch state is ONE hidden control of the Settings menu, checked (ON) by default',
      /<input type="checkbox" id="real-reload" hidden aria-hidden="true" tabindex="-1" checked>/.test(pageSrc)
-     && pageSrc.indexOf('class="settings-content"') < pageSrc.indexOf('id="real-reload"')
+     && pageSrc.indexOf('id="hits-settings"') < pageSrc.indexOf('id="real-reload"')
      && pageSrc.indexOf('id="real-reload"') < pageSrc.indexOf('id="reset-settings"'));
   // Strip (23.09): the load state left the gun panel for the strip beside ⌖ in the model row - the same nodes.
   const gunPanel = pageSrc.slice(pageSrc.indexOf('<div id="fun-strip"'), pageSrc.indexOf('<div id="target-mods-slot"'));
@@ -11060,7 +11060,7 @@ function soundChecks() {
   // markup itself and the stylesheet gives a hidden cluster no room.
   const cssSrc = fs.readFileSync(path + 'style.css', 'utf8'), ownerSrc = fs.readFileSync(path + 'aim-sound.js', 'utf8');
   const storeSrc = fs.existsSync(path + 'settings-store.js') ? fs.readFileSync(path + 'settings-store.js', 'utf8') : '';
-  const devAt = pageSrc.indexOf('id="aim-sound-dev"'), menuSrc = pageSrc.slice(pageSrc.indexOf('class="settings-content"'), pageSrc.indexOf('id="reset-settings"'));
+  const devAt = pageSrc.indexOf('id="aim-sound-dev"'), menuSrc = pageSrc.slice(pageSrc.indexOf('id="hits-settings"'), pageSrc.indexOf('id="reset-settings"'));
   ok('sound: the developer\'s checkbox - Settings, a section "Developer" after the shot ring lab, ONE checkbox "Countdown sound (demo)", unticked, not hidden; its help says in one sentence what it is - a bench of the mod Bullba Countdown\'s sound scheme, not a feature of Bullba Hits; the section has its own "?"',
      /<\/details>\n<details id="dev-lab" class="settings-lab"><summary title="Developer&#10;[^"]+">Developer<\/summary><div class="lab-help" id="dev-lab-help"><\/div><div class="settings-grid"><label title="Countdown sound \(demo\)&#10;A listening bench for the sound scheme of the mod Bullba Countdown, not a feature of Bullba Hits\.&#10;[^"]+">Countdown sound \(demo\)<span class="hatch-row"><input type="checkbox" id="aim-sound-dev"><\/span><\/label><\/div><\/details>/.test(menuSrc)
      && pageSrc.indexOf('id="shot-ring-lab"') < devAt && menuSrc.split('<details id="dev-lab"')[1].split('</details>')[0].split('<input').length === 2
@@ -11102,7 +11102,7 @@ function soundChecks() {
      && /<select id="aim-sound-signals-value" hidden aria-hidden="true" tabindex="-1"><option value="2">2<\/option><option value="3" selected>3<\/option><option value="4">4<\/option><\/select>/.test(pageSrc)
      && /<select id="aim-sound-ticks-value" hidden aria-hidden="true" tabindex="-1"><option value="one">one<\/option><option value="shot" selected>shot<\/option><\/select>/.test(pageSrc)
      && ['aim-sound-on', 'aim-sound-signals-value', 'aim-sound-count-value', 'aim-sound-ticks-value'].every(function (id) {
-       return pageSrc.indexOf('class="settings-content"') < pageSrc.indexOf('id="' + id + '"') && pageSrc.indexOf('id="' + id + '"') < pageSrc.indexOf('id="reset-settings"'); }));
+       return pageSrc.indexOf('id="hits-settings"') < pageSrc.indexOf('id="' + id + '"') && pageSrc.indexOf('id="' + id + '"') < pageSrc.indexOf('id="reset-settings"'); }));
   ok('sound: the switch itself is not remembered (a browser gives a page sound only from a user\'s action, and a switch shown lit without sound would lie); its three choices are',
      /keep:function\(el\)\{return el\.id!=='fun-mode'&&el\.id!=='aim-sound-on';\}/.test(appSrc)
      && /if\(s&&\(!o\.keep\|\|o\.keep\(el\)\)&&Object\.prototype\.hasOwnProperty\.call\(s,el\.id\)/.test(storeSrc));

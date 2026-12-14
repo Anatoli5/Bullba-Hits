@@ -3,8 +3,9 @@
 //     drawn opaque light grey whatever the Grid sliders said. With no outer style set (setOuterOutline never called, as in
 //     Hits) they take the sliders' brightness and opacity, as every line did in 1.36; a style set later applies to them alone.
 //     Run on the REAL viewer.js updateOutline / applyOutline over a stand-in THREE.
-// (b) the jump to Bullba Replays stood in the heading's line by the battle tile; it belongs beside the Collision model tile,
-//     in the model tile's overlay row (#model-tile's parent). The REAL app.js placeReplayLink, cut out of the page.
+// (b) the jump to Bullba Replays stood in the heading's line by the battle tile, then (28.11) beside the Collision model tile;
+//     since BACKLOG 171 (13.12) it is the top line's Replays entry, and no second button is left beside the tile. The REAL
+//     app.js goReplays, cut out of the page.
 'use strict';
 const fs = require('fs'), path = require('path'), assert = require('assert'), vm = require('vm');
 const WEB = path.join(__dirname, '..', 'web');
@@ -56,42 +57,28 @@ ok('a set outer style applies to the outer lines alone; null follows the sliders
 
 // ---- (b) ------------------------------------------------------------------------------------------------------------
 const app = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
-function dom() {
-  const byId = {};
-  function node(id) {
-    const n = {children: [], parentNode: null,
-      appendChild(c) { c.parentNode = this; this.children.push(c); return c; },
-      insertBefore(c, ref) { c.parentNode = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; },
-      remove() { if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; if (byId[this._id] === this) delete byId[this._id]; },
-      classList: {list: [], add(k) { this.list.push(k); }},
-      get id() { return this._id; }, set id(v) { this._id = v; byId[v] = this; }};
-    if (id) n.id = id;
-    return n;
-  }
-  const line = node('heading-line'), pick = node('heading-pick'), battle = node('battle-pick');
-  line.appendChild(pick); pick.appendChild(battle);
-  const row = node('model-row'), head = node('model-head'), tile = node('model-tile');
-  row.appendChild(head); head.appendChild(tile); head.appendChild(node('fun-mode-toggle'));
-  return {byId, node, line, head, tile};
+function goReplays(state) {
+  const calls = [];
+  const make = new Function('current', 'selected', 'poseDetached', 'replayShot', 'openPlayback', 'host', 'sendCommand', 'window',
+    takeFunction(app, 'goReplays') + '\nreturn goReplays;');
+  const win = {location: {href: ''}};
+  const run = make(state.current, state.selected, !!state.detached, (h) => ({at: h.id}), (id, route) => calls.push(['playback', id, route]),
+    {game: !!state.game, canSend: () => !!state.game}, (a, p) => calls.push(['send', a, p]), win);
+  run();
+  return {calls, href: win.location.href};
 }
-function place(d, state) {
-  const make = new Function('$', 'current', 'selected', 'poseDetached', 'replayShot', 'Rows', 'openPlayback', 'scheduleLayout', 'LAYOUT_MODS',
-    takeFunction(app, 'placeReplayLink') + '\nreturn placeReplayLink;');
-  const Rows = {openLink: () => d.node()};
-  return make((id) => d.byId[id] || null, state.current, state.selected, false, () => ({at: 1}), Rows, () => {}, () => {}, 4);
-}
-ok('the jump link stands in the model tile\'s overlay row, right before the Collision model tile, not in the heading line', () => {
-  const d = dom(), run = place(d, {current: {id: 'b', hits: [{id: 7}]}, selected: 7});
-  run(); run();
-  const link = d.byId['hits-replay-link'];
-  assert.ok(link, 'a link while a hit with a replay is selected');
-  assert.strictEqual(link.parentNode, d.head, 'its parent is the model tile\'s row');
-  assert.strictEqual(d.head.children.indexOf(link) + 1, d.head.children.indexOf(d.tile), 'next to the tile');
-  assert.ok(d.line.children.indexOf(link) < 0 && d.head.children.filter((c) => c === link).length === 1, 'one link, not in the heading');
-  assert.ok(link.classList.list.indexOf('view-jump') >= 0, 'the same button look');
+ok('the top line\'s Replays entry opens the selected hit\'s shot in Replays', () => {
+  assert.deepStrictEqual(goReplays({current: {id: 'b', hits: [{id: 7}]}, selected: 7}).calls, [['playback', 'b', {at: 7}]]);
 });
-ok('no link without a selected hit', () => {
-  const d = dom(); place(d, {current: {id: 'b', hits: [{id: 7}]}, selected: null})();
-  assert.strictEqual(d.byId['hits-replay-link'], undefined);
+ok('no hit selected (or a detached pose): the open battle', () => {
+  assert.deepStrictEqual(goReplays({current: {id: 'b', hits: [{id: 7}]}, selected: null}).calls, [['playback', 'b', null]]);
+  assert.deepStrictEqual(goReplays({current: {id: 'b', hits: [{id: 7}]}, selected: 7, detached: true}).calls, [['playback', 'b', null]]);
+});
+ok('no battle open: Replays\' own list (the game\'s window, else the page)', () => {
+  assert.deepStrictEqual(goReplays({current: null, selected: null, game: true}).calls, [['send', 'openReplays', {}]]);
+  assert.strictEqual(goReplays({current: null, selected: null}).href, 'web/playback.html');
+});
+ok('no second Replays button beside the Collision model tile', () => {
+  assert.ok(!/hits-replay-link|placeReplayLink|placeJump|jumpRoom/.test(app));
 });
 process.stdout.write('test_hits_outline_jump: ' + passed + ' passed\n');

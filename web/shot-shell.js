@@ -101,6 +101,9 @@
   // and the tooltip are app.js's unchanged; style.css/viewer.css .shell-chip.
   var SHELL_NAMES={ARMOR_PIERCING:'AP',ARMOR_PIERCING_CR:'APCR',HOLLOW_CHARGE:'HEAT',HIGH_EXPLOSIVE:'HE'};
   function chipLabel(c,f){return (f.actual?'● ':f.assumed?'◌ ':'')+(f.second?'◐ ':'')+(SHELL_NAMES[c.kind]||c.kind)+' '+Math.round(c.penetration100)+(c.gunInstallation>0?' ✦':'')+(c.emuGun?' ⇆':'');}
+  // The chip's marks alone (BACKLOG 175: Hits' shell icons wear them as a badge since its chips left): ● the hit's shell,
+  // ◌ assumed, ◐ the second mode, ✦ an ability gun, ⇆ the gun picked on the characteristics panel; '' for none.
+  function marks(c,f){return [f.actual?'●':f.assumed?'◌':'',f.second?'◐':'',c.gunInstallation>0?'✦':'',c.emuGun?'⇆':''].join('');}
   function chipTitle(c,f){
     // Tooltip markup (tooltips.js): the shell is the heading, then whose it is, then its points.
     return c.name+', '+c.caliber+' mm\n'
@@ -121,5 +124,5 @@
     return b;
   }
   root.BullbaShotShell={shellAt:shellAt,onPath:onPath,manualDamageFrom:manualDamageFrom,recorded:recorded,linerFactor:linerFactor,MANUAL_DAMAGE_KEYS:MANUAL_DAMAGE_KEYS,
-    SHELL_NAMES:SHELL_NAMES,chip:chip,chipLabel:chipLabel,chipTitle:chipTitle};
+    SHELL_NAMES:SHELL_NAMES,chip:chip,chipLabel:chipLabel,chipTitle:chipTitle,marks:marks};
 })(typeof window!=='undefined'?window:this);

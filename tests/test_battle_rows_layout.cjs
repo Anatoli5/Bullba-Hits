@@ -54,25 +54,30 @@ ok(hitsRows && /Rows\.whenCell\(/.test(hitsRows) && !/'battle-option-when'/.test
 ok(replaysRow && /BullbaRows\.whenCell\(/.test(replaysRow) && !/'battle-option-when'/.test(replaysRow), 'Replays\' rows: the same builder');
 ok(!/openLink\(|battle-option-replay|replays-icon/.test(hitsRows), 'Hits\' rows carry no Replays link (the user, 28.11)');
 ok(!/function readReplays|function replayKind/.test(APP), 'and Hits no longer reads the replays\' availability that only that link showed');
-ok(/function placeReplayLink/.test(APP) && /openPlayback\(id,route\)/.test(APP), 'the open battle still opens in Replays from Hits: the selected hit\'s link');
+ok(/function goReplays\(\)/.test(APP) && /openPlayback\(current\.id,route\)/.test(APP), 'the open battle still opens in Replays from Hits: the top line\'s Replays entry (the selected hit\'s link, BACKLOG 171)');
 ok(!/function battleWhen[\s\S]{0,200}getDate\(\)/.test(APP) && !/function battleWhen[\s\S]{0,200}getDate\(\)/.test(PB), 'neither page keeps its own copy of the day/time format');
 
-// ---- the head tile: the vehicle tile (and its flag) never leaves its slot; the map title gives way ----------------------
-const slot = rule(VIEWER, '.heading-vehicle'), tile = rule(VIEWER, '.heading-vehicle .vehicle-tile');
-ok(slot && (slot.flex === 'none' || /^0 0 /.test(slot.flex || '')), '.heading-vehicle does not shrink below its tile', slot && slot.flex);
+// ---- the head tile (BACKLOG 171: the top line's, web/topline.css, the same in both pages): the map title gives way first,
+// the vehicle tile last (web/topline.js fit), its flag held inside --------------------------------------------------------
+const TL = read('topline.css').replace(/\/\*[\s\S]*?\*\//g, '');   // its rules' own comments out
+const slot = rule(TL, '.bb-tl .bb-tl-vehicle.heading-vehicle'), tile = rule(TL, '.bb-tl .bb-tl-vehicle .vehicle-tile');
+ok(slot && slot['min-width'] === '0' && /^0 1 /.test(slot.flex || ''), 'the vehicle slot shrinks only after the title (the give-way order\'s last)', slot && slot.flex);
 ok(tile && tile['max-width'] === '100%' && tile['min-width'] === '0', 'its tile is held to the slot (a long name ellipsizes inside, the flag stays in)', tile);
-const title = rule(VIEWER, '.heading-title'), head = rule(PLAYBACK, '.replay-head');
-ok(title && title['min-width'] === '0' && /ellipsis/.test(title['text-overflow']), 'the map title is what gives way (ellipsis)');
-ok(head && head['min-width'] === '0' && /\b1\b/.test(head.flex), 'Replays: the title column may shrink', head);
+const title = rule(TL, '.bb-tl .bb-tl-title.heading-title'), head = rule(TL, '.bb-tl-head');
+ok(title && title['min-width'] === '0' && /ellipsis/.test(title['text-overflow']) && title['max-width'] === 'none', 'the map title is what gives way (ellipsis), with no pixel cap of its own');
+ok(head && head['min-width'] === '0', 'the title column may shrink', head);
 // the 1.39 read-out reserve (.val, 3.5em) is not paid in the top line: the foliage value is always d.dd in tabular figures
-const topVal = rule(PLAYBACK, '#topline .val');
+const topVal = rule(PLAYBACK, '.bb-tl .val');
 ok(topVal && topVal['min-width'] === '0', 'the top line\'s foliage read-out keeps no reserve (its value is always d.dd, tabular)', topVal);
 ok(/<span id="foliage-v" class="dim val">/.test(PLAYBACK) && /textContent = v\.toFixed\(2\)/.test(PB), 'the foliage read-out is written as d.dd');
-const meter = rule(PLAYBACK, '#meter'), cap = /min\((\d+)px,\s*calc\(100% - (\d+)px\)\)/.exec(meter && meter['max-width'] || '');
-ok(cap && Number(cap[1]) >= 760 && Number(cap[2]) >= 460, 'the top line may grow with a long map name (cap >= 760 px), still clear of the team lists', meter && meter['max-width']);
+// the line's box: as wide as its content, limited by the window less the page's clearance a side (Replays: the team lists,
+// the 460 px its #meter kept clear before; Hits: its left column) - no pixel cap
+const tlBox = rule(TL, '.bb-tl');
+ok(tlBox && tlBox.width === 'max-content' && /calc\(100vw - 2\*var\(--bb-tl-clear/.test(tlBox['max-width'] || '') && !/min\(\d+px/.test(tlBox['max-width'] || ''), 'the top line grows with a long map name, no pixel cap', tlBox && tlBox['max-width']);
+ok(/clearance: 230/.test(PB) && /clearance:308/.test(APP), 'Replays keeps 230 px a side clear (the team lists), Hits 308 (its left column)');
 
 // ---- the list: the map column is the only flexible one, and the cap leaves it room ------------------------------------
-const opt = rule(VIEWER, '.battle-option'), five = rule(PLAYBACK, '#replay-menu .battle-option, #replay-home .battle-option');
+const opt = rule(VIEWER, '.battle-option'), five = rule(PLAYBACK, '#bb-tl-menu .battle-option, #replay-home .battle-option');
 const cols = (v) => String(v || '').trim().split(/\s+(?![^(]*\))/);
 ok(opt && cols(opt['grid-template-columns']).join(' ') === 'minmax(0,1fr) auto auto', 'Hits\' row: map, vehicle, day/time - the map column alone flexible', opt && opt['grid-template-columns']);
 ok(five && cols(five['grid-template-columns']).join(' ') === 'minmax(0,1fr) auto auto auto auto', 'Replays\' row: map, format, vehicle, day/time, star', five && five['grid-template-columns']);

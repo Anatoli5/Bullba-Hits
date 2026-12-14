@@ -20,6 +20,7 @@ const {takeFunction} = require(path.join(__dirname, '..', 'tools', 'verdicts_off
 const read = (f) => fs.readFileSync(path.join(WEB, f), 'utf8');
 const PBSRC = read('playback/playback.js'), SVSRC = read('playback/shot-view.js'), SPSRC = read('playback/shots-panel.js'), HTML = read('playback.html');
 const CSS = read('playback/shots-panel.css'), ROWS_CSS = read('rows.css'), SV_CSS = read('playback/shot-view.css');
+const TLC = read('topline.css').replace(/\/\*[\s\S]*?\*\//g, '');   // the top line's one style (BACKLOG 171), its comments out
 let passed = 0;
 function ok(name, fn) { fn(); passed++; process.stdout.write('ok   ' + name + '\n'); }
 function rule(css, sel) {
@@ -400,16 +401,16 @@ ok('(6) one set of values in rows.css (both pages load it); Replays\' clickable 
   assert.deepStrictEqual([v['--ctl-frame'], v['--ctl-frame-hover'], v['--ctl-press'], v['--ctl-radius']], ['#35475a', '#8094a7', '#302d25', '4px']);
   // 29.11 after 1.43 (the user: four defined states in one place): normal / hover / pressed fills and frames
   assert.ok(/^var\(--tile/.test(v['--ctl-fill']) && /^rgba\(38,55,73,/.test(v['--ctl-fill-hover']) && v['--ctl-frame-press'] === 'var(--gold)', JSON.stringify(v));
-  const hovers = [rule(HTML, '#replay-pick.heading-tile:hover'), rule(HTML, '#replay-menu .battle-option:hover'), rule(HTML, '.veh:not(.follow) .veh-tile:hover'), rule(HTML, '.veh-chip:hover'),
+  const hovers = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile:hover'), rule(TLC, '.bb-tl .bb-tl-menu .battle-option:hover'), rule(HTML, '.veh:not(.follow) .veh-tile:hover'), rule(HTML, '.veh-chip:hover'),
     rule(CSS, '.sp-row .hit:not([aria-pressed=true]):hover'), rule(CSS, '.shots-panel .filters button:hover'), rule(CSS, '.sp-btn:hover'), rule(SV_CSS, '.sv-shells .aim-shell:hover')];
   hovers.forEach((p, i) => assert.strictEqual(p.background || p['background-color'], 'var(--ctl-fill-hover)', 'hover fill #' + i));
-  const frames = [rule(HTML, '#replay-pick.heading-tile[aria-expanded=true]')['border-color'], rule(HTML, '.veh.follow .veh-tile')['border-top-color'], rule(CSS, '.sp-btn.on')['border-color'],
+  const frames = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile[aria-expanded=true]')['border-color'], rule(HTML, '.veh.follow .veh-tile')['border-top-color'], rule(CSS, '.sp-btn.on')['border-color'],
     rule(CSS, '.sp-row .hit[aria-pressed=true]')['border-color'], rule(CSS, '.shots-panel .filters button[aria-pressed=true]')['border-color'], rule(SV_CSS, '.sv-shells .aim-shell[aria-pressed=true]')['border-color']];
   frames.forEach((f, i) => assert.strictEqual(f, 'var(--ctl-frame-press)', 'pressed frame #' + i));
-  const pressed = [rule(HTML, '#replay-pick.heading-tile[aria-expanded=true]'), rule(HTML, '#replay-menu .battle-option[aria-selected=true]'), rule(HTML, '.veh.follow .veh-tile'),
+  const pressed = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile[aria-expanded=true]'), rule(TLC, '.bb-tl .bb-tl-menu .battle-option[aria-selected=true]'), rule(HTML, '.veh.follow .veh-tile'),
     rule(CSS, '.sp-btn.on'), rule(CSS, '.sp-row .hit[aria-pressed=true]'), rule(CSS, '.shots-panel .filters button[aria-pressed=true]'), rule(SV_CSS, '.sv-shells .aim-shell[aria-pressed=true]')];
   pressed.forEach((p, i) => assert.ok((p.background || p['background-color']) === 'var(--ctl-press)', 'pressed fill #' + i + ' ' + JSON.stringify(p)));
-  const radius = [rule(HTML, '#replay-pick.heading-tile'), rule(HTML, '.veh-tile'), rule(HTML, '.veh-chip'), rule(CSS, '.sp-btn'), rule(CSS, '.sp-row .hit'), rule(CSS, '.shots-panel .filters button'), rule(SV_CSS, '.sv-shells .aim-shell')];
+  const radius = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile'), rule(HTML, '.veh-tile'), rule(HTML, '.veh-chip'), rule(CSS, '.sp-btn'), rule(CSS, '.sp-row .hit'), rule(CSS, '.shots-panel .filters button'), rule(SV_CSS, '.sv-shells .aim-shell')];
   radius.forEach((p, i) => assert.strictEqual(p['border-radius'], 'var(--ctl-radius)', 'radius #' + i));
   assert.ok(rule(HTML, '.veh-tile:hover')['border-top-color'] === 'var(--ctl-frame-hover)', 'team tiles have a hover now');
   assert.ok(!/#354251/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, '')) && !/#4a3e1c|#302b23/.test(SV_CSS.replace(/\/\*[\s\S]*?\*\//g, '')), 'no grey-blue filter, no other pressed colour left');

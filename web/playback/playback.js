@@ -23,6 +23,27 @@
   // this page: what the code still writes into them goes to a detached stand-in, so the shared code paths stay as tested.
   var standIns = {};
   var $ = function (id) { return document.getElementById(id) || standIns[id] || (standIns[id] = document.createElement('input')); };
+  // THE TOP LINE (BACKLOG 171, the user 12-13.12: Bullba Hits and Bullba Replays one product at the top): web/topline.js
+  // builds it, the same module as in Hits; this page gives its data - the entry icons, its clearance (the team lists, the
+  // 460 px the line kept clear before: 230 a side), its quick-settings slot (the surroundings switch, foliage, team tint),
+  // the keep-forever star, its Settings content, its help words (playback.html #tl-parts) - and fills the battle tile and
+  // its list (replayHeading, renderReplayMenu). The Hits entry opens Hits on the last own shot at or before the moment
+  // shown (goHits); the window control steps the window's size and switches full screen (toggleFull).
+  var topLine = buildTopLine();
+  function buildTopLine() {
+    var parts = document.getElementById('tl-parts');
+    var t = window.BullbaTopLine.build({ page: 'replays', icons: { hits: 'menu-icon.png', replays: 'replays-icon.png' }, clearance: 230,
+      onGo: function (p) { if (p === 'hits') goHits(); },
+      battleTitle: parts.getAttribute('data-pick-title'), battleExtra: [document.getElementById('keep-replay')],
+      slot: ['tl-surround', 'tl-foliage', 'tl-tint'].map(function (id) { return document.getElementById(id); }),
+      settings: document.getElementById('settings'), settingsTitle: parts.getAttribute('data-settings-title'),
+      helpTitle: parts.getAttribute('data-help-title'),
+      window: { kept: 'battle, time and camera', onStep: function (n) { if (host.canSend()) host.send('bullba_hits', { action: 'windowSize', step: n }).catch(function () {}); },
+        onFull: function () { toggleFull(); }, onClose: function () { closeFull(); } } });
+    t.battle.pick.appendChild(document.getElementById('sel-battle'));
+    document.body.appendChild(t.root);
+    return t;
+  }
 
   function load(src) {
     return new Promise(function (ok, fail) {
@@ -3745,7 +3766,6 @@
   });
   $('sel-objects').onchange = function () { setObjectsMode(this.value); };
   $('sw-flash').onchange = function () { flashOn = this.checked; };
-  $('settings-btn').onclick = function () { var s = $('settings'); s.hidden = !s.hidden; this.classList.toggle('on', !s.hidden); };
 
   function fmt(s) { var neg = s < 0; s = Math.abs(s); var m = Math.floor(s / 60), r = Math.floor(s % 60); return (neg ? '-' : '') + m + ':' + (r < 10 ? '0' : '') + r; }
   // m:ss.s - the shots list's time (29.11 after 1.42, the user): the replay's shots, hits and positions stand on one 0.1 s
@@ -3841,6 +3861,18 @@
       if (host.game && host.canSend()) { host.send('bullba_hits', Object.assign({ action: 'openHits' }, shot)).catch(function (e) { console.warn('Bullba Hits openHits failed: ' + e.message); }); return; }
       location.href = BASE + 'Viewer.html#' + (host.game ? 'host=game&' : '') + 'battle=' + encodeURIComponent(BID) + '&at=' + shot.at + '&attacker=' + shot.attacker + '&target=' + shot.target + '&focus=' + shot.focus + (shot.shotId!=null?'&shotId='+encodeURIComponent(shot.shotId):'');
     };
+  }
+  // THE TOP LINE'S HITS ENTRY (BACKLOG 171): Hits on the player's own shot that hit - the last one at or before the moment
+  // shown, else the battle's first (BullbaShotRoute.ownShot, the opening rule's owner) - through the shots panel's own
+  // opener (hitsOpener); a battle Hits has no record of, or no own hit: Hits on that battle, else Hits as it opens
+  function goHits() {
+    var own = battle && battle.vehicles ? battle.vehicles.filter(function (v) { return v.own; })[0] : null;
+    var row = own ? BullbaShotRoute.ownShot(BullbaShotsPanel.rows(battle, own.id), t) : null;
+    var open = row ? hitsOpener(row, own.id) : null;
+    if (open) { open(); return; }
+    var known = BID && hitsKnown();
+    if (host.game && host.canSend()) { host.send('bullba_hits', known ? { action: 'openHits', battleId: BID } : { action: 'openHits' }).catch(function (e) { console.warn('Bullba Hits openHits failed: ' + e.message); }); return; }
+    location.href = BASE + 'Viewer.html' + (host.game || known ? '#' : '') + (host.game ? 'host=game' : '') + (known ? (host.game ? '&' : '') + 'battle=' + encodeURIComponent(BID) : '');
   }
   function jumpTo(j) {
     t = Math.min(tEnd, Math.max(0, j.t)); $('slider').value = t;
@@ -5132,6 +5164,7 @@
   var thisBattle = null;
   function battleSelect(index) {
     if (index !== undefined) INDEX = index;
+    if (INDEX && INDEX.version) topLine.setVersion(INDEX.version);
     var sel = $('sel-battle'), list = (INDEX && Array.isArray(INDEX.battles) ? INDEX.battles : []).filter(function (b) { return b && b.id; });
     var files = fileRows(), tied = {};
     files.forEach(function (f) { if (f.battle) tied[f.battle] = true; });
@@ -5166,10 +5199,7 @@
     noBattle();
     keepPaint();
   }
-  function replayMenu(open){
-    var menu=$('replay-menu');menu.hidden=!open;$('replay-pick').setAttribute('aria-expanded',String(open));
-    if(open){var row=menu.querySelector('[aria-selected=true]')||menu.querySelector('[role=option]');if(row)row.focus();}
-  }
+  function replayMenu(open){topLine.battle.open(open);}
   // 22.11 (the user after 1.28): a battle as the menu and its heading show it - the map (⚠ for a special mode), the vehicle's
   // tile (a file tied to a Hits battle takes the battle's full tile), the start day and time, the player (any player's replay)
   function battleView(id,record,isFile){
@@ -5222,13 +5252,14 @@
   // A battle no list names: its date and map once loaded (thisBattle), 'This battle' until then.
   function replayHeading(files){
     var f=BID?files.filter(function(x){return (x.battle||x.id)===BID;})[0]:null,b=!f&&BID&&INDEX&&Array.isArray(INDEX.battles)?INDEX.battles.filter(function(x){return x&&x.id===BID;})[0]:null;
-    var v=f?battleView(BID,f,true):b?battleView(BID,b,false):null,slot=$('replay-vehicle');
-    var title=$('replay-title');title.textContent=v?v.map:BID?thisBattle||'This battle':'Choose a replay';if(v&&v.special)title.insertBefore(BullbaRows.modeMark(v.special),title.firstChild);
-    $('replay-sub').textContent=v?[BullbaRows.whenText(v.whenParts),v.player].filter(Boolean).join(' · '):'';
+    var v=f?battleView(BID,f,true):b?battleView(BID,b,false):null,slot=topLine.battle.vehicle;
+    var title=topLine.battle.title;title.textContent=v?v.map:BID?thisBattle||'This battle':'Choose a replay';if(v&&v.special)title.insertBefore(BullbaRows.modeMark(v.special),title.firstChild);
+    topLine.battle.sub.textContent=v?[BullbaRows.whenText(v.whenParts),v.player].filter(Boolean).join(' · '):'';
     slot.replaceChildren();if(v&&v.vehicle)slot.appendChild(BullbaRows.vehicleTile(v.vehicle,true));
+    topLine.fit();
   }
   function renderReplayMenu(files,battles){
-    var menu=$('replay-menu');menu.replaceChildren();
+    var menu=topLine.battle.menu;menu.replaceChildren();
     replayHeading(files);
     function group(text){menu.appendChild(BullbaRows.node('div',text,'battle-list-group'));}
     // a row as Bullba Hits' battle row (app.js renderBattleList), battleRow
@@ -5239,16 +5270,7 @@
     // 29.11: the vehicle and format columns as wide as the list's longest name and widest mark (hit-rows.js fitColumns)
     BullbaRows.fitColumns(menu);
   }
-  $('replay-pick').onclick=function(){replayMenu($('replay-menu').hidden);};
-  $('replay-picker').addEventListener('keydown',function(e){
-    var menu=$('replay-menu');
-    if(e.key==='Escape'||e.key==='Tab'){replayMenu(false);if(e.key==='Escape'){$('replay-pick').focus();e.preventDefault();}return;}
-    if(['ArrowDown','ArrowUp','Home','End'].indexOf(e.key)<0)return;
-    e.preventDefault();if(menu.hidden){replayMenu(true);return;}
-    var rows=[].slice.call(menu.querySelectorAll('[role=option]')),i=rows.indexOf(document.activeElement),next=e.key==='Home'?0:e.key==='End'?rows.length-1:(i+(e.key==='ArrowDown'?1:-1)+rows.length)%rows.length;
-    if(rows[next])rows[next].focus();
-  });
-  document.addEventListener('pointerdown',function(e){if(!$('replay-picker').contains(e.target))replayMenu(false);});
+  // the tile's opening, its keys and its closing on a press elsewhere: the top line's own (web/topline.js)
   // A real header classification wins, including ordinary. Old prepared/index
   // labels are interpreted using the current shipped policy, never truthy-only
   // fallthrough. A row without evidence does not override a known lower source.
@@ -5446,17 +5468,11 @@
     if ((params.play === '1') !== playing) togglePlay();
   }
   function fullOn() { return FULL_VIEW || !!document.fullscreenElement; }
-  function fullLook() {
-    var on = fullOn(), b = $('fullscreen');
-    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
-    b.title = on ? 'Exit full screen\nBack to the window, with the same battle, time and camera.\n• Esc does the same'
-      : 'Full screen\nShows the replay over the whole screen, without the window\'s frame.\n• in the game the view opens again with the same battle, time and camera\n• this button or Esc returns to the window';
-    $('close-view').hidden = !FULL_VIEW;
-  }
+  function fullLook() { topLine.setWindow({ full: fullOn(), live: host.canSend() }); }
   function toggleFull() {
     if (host.game) {
       if (!host.canSend()) return;
-      host.send('bullba_hits', { action: 'fullscreen', on: !FULL_VIEW, state: viewState() }).catch(function (e) { console.warn('Bullba Hits fullscreen failed: ' + e.message); });
+      host.send('bullba_hits', { action: 'fullscreen', page: 'replays', on: !FULL_VIEW, state: viewState() }).catch(function (e) { console.warn('Bullba Hits fullscreen failed: ' + e.message); });
       return;
     }
     var d = document, r = null;
@@ -5464,10 +5480,9 @@
     else if (d.documentElement.requestFullscreen) r = d.documentElement.requestFullscreen();
     if (r && r.then) r.then(fullLook, function (e) { console.warn('Full screen refused: ' + e.message); });
   }
-  $('fullscreen').onclick = toggleFull;
-  $('close-view').onclick = function () {
-    if (host.game && host.canSend()) host.send('bullba_hits', { action: 'fullscreen', on: false, close: true }).catch(function (e) { console.warn('Bullba Hits close failed: ' + e.message); });
-  };
+  function closeFull() {
+    if (host.game && host.canSend()) host.send('bullba_hits', { action: 'fullscreen', page: 'replays', on: false, close: true }).catch(function (e) { console.warn('Bullba Hits close failed: ' + e.message); });
+  }
   document.addEventListener('fullscreenchange', fullLook);
   // Esc in the game's full-screen view: back to the window (outside the game the browser's own Esc leaves its full screen)
   window.addEventListener('keydown', function (e) { if (FULL_VIEW && e.key === 'Escape') { e.preventDefault(); toggleFull(); } });
@@ -5476,9 +5491,11 @@
   if (FULL_VIEW) setInterval(function () {
     if (!battle || !host.canSend()) return;
     var s = viewState(); if (s === toldState) return; toldState = s;
-    host.send('bullba_hits', { action: 'viewState', state: s }).catch(function () {});
+    host.send('bullba_hits', { action: 'viewState', page: 'replays', state: s }).catch(function () {});
   }, 2000);
   fullLook();
+  // the stored window step (one for both pages, web/topline.js) told to the mod once at the start, as Hits does
+  if (host.canSend()) host.send('bullba_hits', { action: 'windowSize', step: BullbaTopLine.windowStep() }).catch(function () {});
   // Opened with no battle (the viewer's own button): round 14 (the user, 19.11) - one list only, the selector at the top;
   // the separate panel of replays is gone (its rows, buttons with overflow:hidden in a flex column of 1200+ entries,
   // shrank to empty strips). The message in the middle points at the selector.

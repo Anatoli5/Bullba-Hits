@@ -118,7 +118,7 @@ checks += 10;
   assert.deepStrictEqual(Object.assign({}, W.pathSignLook({colour: 'x', opacity: 7})), {colour: 'grey', opacity: 1});
   checks += 14;
   // the page's controls: inside the Settings box (kept by its store), the same choices and defaults
-  const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8'), box = html.slice(html.indexOf('class="settings-content"'), html.indexOf('class="settings-actions"'));
+  const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8'), box = html.slice(html.indexOf('id="hits-settings"'), html.indexOf('class="settings-actions"'));
   const sel = /<select id="path-sign-colour"[^>]*>(.*?)<\/select>/.exec(box), range = /<input type="range" id="path-sign-opacity" min="(\d+)" max="(\d+)" value="(\d+)"/.exec(box);
   assert.ok(sel && range && !/id="path-sign-colour"[^>]*data-shared-setting/.test(box), 'both controls stand in the Settings box');
   assert.deepStrictEqual([...sel[1].matchAll(/value="(\w+)"/g)].map((m) => m[1]), Array.from(W.PATH_SIGN.colours), 'one option a colour');

@@ -15,7 +15,8 @@ const lines = [];
 const make = new Function('console', '$', 'ArmorCrits', 'recordsVersion', 'ArmorInspectorData', [
   'var effects=' + takeLiteral(fs.readFileSync(path.join(__dirname, '..', 'web', 'hit-rows.js'), 'utf8'), /var\s+effects=(\{[^}]*\})/, 'effects') + ';',
   'var partNames=' + takeLiteral(app, /partNames=(\[[^\]]*\])/, 'partNames') + ';',
-  'var verdictLines=0;function verdictStatus(){}function shellModeColumns(){return \'\';}function damageColumns(){return \'\';}',
+  // the page's version: on <html data-version> since BACKLOG 171 (app.js pageVersion), a stand-in here
+  'var verdictLines=0;function verdictStatus(){}function shellModeColumns(){return \'\';}function damageColumns(){return \'\';}function pageVersion(){return \'test\';}',
   takeFunction(app, 'logPart'), takeFunction(app, 'prefabColumns'), takeFunction(app, 'sceneColumns'), takeFunction(app, 'verdictLine'), 'return verdictLine;'].join('\n'));
 const line = make({info: function (s) { lines.push(s); }}, function () { return {getAttribute: function () { return 'test'; }}; },
   {columns: function () { return ''; }}, 'r', Data);

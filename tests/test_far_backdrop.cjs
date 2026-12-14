@@ -245,8 +245,9 @@ ok('top line: the surroundings switch, off by default; the sky choice off / draw
   const sw = /<label title="([^"]*)"><input type="checkbox" id="sw-surround"( checked)?> surroundings<\/label>/.exec(html);
   assert.ok(sw && !sw[2], 'the switch, off by default');
   assert.ok(/^Surroundings \(experimental\)&#10;[^&]+\.&#10;• /.test(sw[1]), 'title, one sentence, points: ' + (sw && sw[1].slice(0, 80)));
-  const top = html.indexOf('<div id="topline"'), at = html.indexOf('id="sw-surround"'), set = html.indexOf('<div id="settings"');
-  assert.ok(top > 0 && at > top && at < set, 'in the top line');
+  // in the top line's quick-settings slot (BACKLOG 171: playback.html #tl-parts, taken in by playback.js buildTopLine)
+  const top = html.indexOf('<span class="tl-pair" id="tl-surround">'), at = html.indexOf('id="sw-surround"'), set = html.indexOf('<div id="settings"');
+  assert.ok(top > 0 && at > top && at < set && /slot: \['tl-surround', 'tl-foliage', 'tl-tint'\]/.test(js), 'in the top line');
   const o = options('sel-sky');
   assert.deepStrictEqual(o.map(x => x.value), ['off', 'drawn', 'game']);
   assert.deepStrictEqual(o.filter(x => x.selected).map(x => x.value), ['off']);

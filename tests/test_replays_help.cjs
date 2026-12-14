@@ -17,10 +17,13 @@ function ok(cond, what, detail) { assert.ok(cond, what + (detail === undefined ?
 const unent = (s) => s.replace(/&#10;/g, '\n').replace(/&gt;/g, '>').replace(/&lt;/g, '<').replace(/&amp;/g, '&');
 
 // (1) the help's words
-const dot = /<button[^>]*id="help-replays"[^>]*>/.exec(HTML);
-ok(!!dot, 'the help dot is on the top line');
-ok(/data-help-for="help-replays"/.test(dot[0]), 'it lists itself alone: no per-element list', dot[0].slice(0, 160));
-const words = unent(/title="([^"]*)"/.exec(dot[0])[1]), lines = words.split('\n');
+// BACKLOG 171: the dot is the shared top line's (web/topline.js, #bb-tl-help); this page gives its words (#tl-parts
+// data-help-title -> buildTopLine helpTitle)
+const TLJS = fs.readFileSync(path.join(WEB, 'topline.js'), 'utf8');
+const dot = /<div id="tl-parts"[^>]*\sdata-help-title="([^"]*)"/.exec(HTML);
+ok(!!dot && /helpTitle: parts\.getAttribute\('data-help-title'\)/.test(JS) && /'bb-tl-help'/.test(TLJS), 'the help dot is on the top line');
+ok(/setAttribute\('data-help-for', 'bb-tl-help'\)/.test(TLJS), 'it lists itself alone: no per-element list');
+const words = unent(dot[1]), lines = words.split('\n');
 ok(lines[0] === 'Help mode' && /^Click an element to get its help\./.test(lines[1]), 'one short key to the help mode', lines.slice(0, 2));
 const at = lines.indexOf('Scene controls');
 ok(at > 2 && lines[at - 1] === '', 'a field of its own: the scene controls, after a gap', at);

@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.51'
+VERSION = '1.52'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -1900,7 +1900,7 @@ def open_replays(battle_id=None, shot=None):
     window (presentation.open_viewer_view)."""
     try:
         from local_armor_inspector import presentation
-        if battle_id is None and presentation.fullscreen_open():
+        if battle_id is None and presentation.fullscreen_page() == presentation.REPLAYS:
             LOG.info('%s full screen already open; left as it is', REPLAYS_NAME)
             return
         if battle_id is None and presentation.window_open(presentation.REPLAYS):
@@ -1920,6 +1920,13 @@ def page_window(window, battle_id=None, shot=None, viewer_shot=None):
     opens on it. `viewer_shot` (21.11, BACKLOG 118): Hits' hit for the viewer's shot view (open_replays)."""
     from local_armor_inspector import presentation
     if window == presentation.REPLAYS: return open_replays(battle_id, viewer_shot)
+    # BACKLOG 171: the top line's page switch in full screen - Hits takes the standing full-screen view (its shot, its
+    # battle, or as it opens), the replay viewer goes with it
+    if presentation.fullscreen_open() and presentation.fullscreen_page() != presentation.HITS:
+        state = shot[len('host=game&'):] if shot and shot.startswith('host=game&') else ''
+        try: presentation.navigate_full(presentation.HITS, VIEWER_PATH, state)
+        except Exception: LOG.exception('Could not show Bullba Hits in the full-screen view; its window opens')
+        else: return
     if shot:
         try: presentation.open_in_game(VIEWER_PATH, shot)
         except Exception: LOG.exception('Could not open the local HTML viewer on a shot')

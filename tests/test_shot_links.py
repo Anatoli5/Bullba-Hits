@@ -20,12 +20,12 @@ class ShotLinks(unittest.TestCase):
         import os
         from types import SimpleNamespace
         source = (ROOT / 'mod/local_armor_inspector/presentation.py').read_text(encoding='utf-8')
-        names = {'command_value', 'viewer_shot', 'shot_fragment', 'page_url', 'full_fragment', 'open_viewer_view'}
+        names = {'command_value', 'viewer_shot', 'shot_fragment', 'page_url', 'full_fragment', 'open_viewer_view', 'navigate_full', 'fullscreen_page'}
         tree = ast.parse(source)
         tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
         urls, closed = [], []
-        ns = dict(re=re, os=os, pathname2url=pathname2url, _page_entry=0,
-                  _viewer={}, _full={'view':SimpleNamespace(getBrowser=lambda:SimpleNamespace(navigate=urls.append))},
+        ns = dict(re=re, os=os, pathname2url=pathname2url, _page_entry=0, _paths={},
+                  _viewer={}, _full={'window':'replays','view':SimpleNamespace(getBrowser=lambda:SimpleNamespace(navigate=urls.append))},
                   fullscreen_open=lambda:True, close_other=closed.append, REPLAYS='replays')
         exec(compile(tree, 'presentation-routing', 'exec'), ns)
         command = SimpleNamespace(custom_parameters=dict(at=1010,attacker=7,target=9,focus=7,shotId='101',shotIndex=1))

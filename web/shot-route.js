@@ -59,7 +59,21 @@
     var type = last && last.vehicle && last.vehicle.type;
     return type && idOf(String(type)) === String(params.vehicle) ? 'battles' : 'vehicle';
   }
-  var api = {parse:parse,encode:encode,match:match,opening:opening,waitsIndex:waitsIndex};
+  // WHERE BULLBA HITS OPENS FROM REPLAYS (BACKLOG 171, the user 13.12: the top line's Hits entry): the player's own shot
+  // that hit, the last one at or before the moment the replay shows (`now`, the playback clock), else the battle's first;
+  // null when he hit nothing (Hits then opens on the battle). `rows`: the shots panel's rows of his vehicle
+  // (playback/shots-panel.js rows: view 'outgoing' with its hits, t on the playback clock).
+  function ownShot(rows, now) {
+    var shots = (Array.isArray(rows) ? rows : []).filter(function (r) { return r && r.view === 'outgoing' && r.hits && r.hits.length && Number.isFinite(r.t); });
+    if (!shots.length) return null;
+    var last = null, first = shots[0];
+    shots.forEach(function (r) {
+      if (r.t < first.t) first = r;
+      if (r.t <= now && (!last || r.t >= last.t)) last = r;
+    });
+    return last || first;
+  }
+  var api = {parse:parse,encode:encode,match:match,opening:opening,waitsIndex:waitsIndex,ownShot:ownShot};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.BullbaShotRoute = api;
 }());

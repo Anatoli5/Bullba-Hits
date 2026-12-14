@@ -26,6 +26,41 @@
   // Vehicle tile (web/hit-rows.js): tier, name, nation flag, class and role.
   var tierRomans=Rows.tierRomans,classNames=Rows.classNames,roleFamilies=Rows.roleFamilies,roleNames=Rows.roleNames,nationNames=Rows.nationNames;
   var vehicleNation=Rows.vehicleNation,vehicleWords=Rows.vehicleWords,vehicleTile=Rows.vehicleTile;
+  // THE TOP LINE (BACKLOG 171, the user 12-13.12: Hits and Replays one product at the top): web/topline.js builds it, the
+  // same module as in Replays; this page gives its data - the entry icons, its clearance (the left column, 300 px + 8),
+  // Display for the quick-settings slot, its Settings box, its help words - and fills the battle tile and its list
+  // (renderHeading, renderVehicleHeading, renderBattleList). The hidden #battles stays the battles' state holder, in the tile.
+  var topLine=buildTopLine();
+  function buildTopLine(){
+    var display=$('armor-mode')&&$('armor-mode').closest('label');
+    var t=window.BullbaTopLine.build({page:'hits',icons:{hits:'web/menu-icon.png',replays:'web/replays-icon.png'},clearance:308,
+      onGo:function(p){if(p==='replays')goReplays();},
+      battleTitle:'Recorded battles\nOpens the list of the recorded battles, newest first: the map, the vehicle you played and when the battle started.\n• Vehicles mode (left panel): the vehicle shown here, nothing to open',
+      slot:display?[display]:[],settings:$('hits-settings'),
+      settingsTitle:'Settings\nOpens or closes the page’s settings, in blocks: Status, Armour colours, Detail, Aim and shots, Camera and model, Panels, Labs, Notes.\n• Status: the statistics log and the preparation of characteristics and models\n• Display stands in the line beside it; with too little room it moves under Quick settings here',
+      // as Replays' (the user 29.11: no list of the line's elements here - each explains itself in the help mode)
+      helpTitle:'Help mode\nClick an element to get its help. Esc or this ? again leaves.\n• The top line: each of its parts says what it does\n• The page: every cluster has its own ?',
+      onSettings:function(){placeAsks();},
+      window:{kept:'battle and hit',onStep:function(n){sendCommand('windowSize',{step:n});},onFull:function(){toggleFull();},onClose:function(){closeFull();}}});
+    if(display)display.classList.add('bb-tl-label');
+    document.body.appendChild(t.root);
+    if($('battles'))t.battle.pick.appendChild($('battles'));
+    return t;
+  }
+  // The preparation's question (Start / Later) opens under the Settings button (variant S1 of the preview), the button
+  // carrying a thin bar while a preparation runs (sweepWidget paints it, settingsBusy)
+  function placeAsks(){
+    var r=topLine.settingsButton.getBoundingClientRect();
+    ['ttx-sweep-ask','models-sweep-ask'].forEach(function(id){var a=$(id);if(!a||a.hidden)return;
+      a.style.top=Math.round(r.bottom+8)+'px';a.style.right=Math.max(8,Math.round(window.innerWidth-r.right))+'px';});
+  }
+  function settingsBusy(share){
+    var b=topLine.settingsButton,bar=b.querySelector('.bb-sum-bar');
+    if(share==null){b.classList.remove('bb-busy');if(bar)bar.remove();return;}
+    if(!bar){bar=node('span',undefined,'bb-sum-bar');bar.appendChild(node('i'));b.appendChild(bar);}
+    b.classList.add('bb-busy');bar.firstChild.style.width=(Math.max(0,Math.min(1,share))*100).toFixed(1)+'%';
+  }
+  function pageVersion(){return document.documentElement.getAttribute('data-version')||'dev';}
   // ============================ Vehicles mode =============================
   // The side panel works in two modes. “Battles” is the recorded history, unchanged to the pixel.
   // “Vehicles” is the client's own catalogue: filter pills at the top, every vehicle of the client below,
@@ -572,9 +607,9 @@
     // Without a browsed vehicle the heading names the hit's target that is still on screen.
     var v=modelVehicle||(activeHit&&!activeHit.vehicle?activeHit.target:null),date=v&&Number.isFinite(v.exportedAt)?new Date(v.exportedAt*1000).toLocaleDateString('en-GB'):'';
     var tag=v?SOURCE_TAG[v.source]||'':'';
-    $('scene-kind').textContent='VEHICLE'+(tag?' \u00b7 '+tag:'')+(date?' \u00b7 '+date:'');
-    $('battle-map').textContent=v?(v.name||'Unknown vehicle'):'Pick a vehicle';
-    var slot=$('heading-vehicle');slot.replaceChildren();if(v)slot.appendChild(vehicleTile(v));
+    topLine.battle.sub.textContent='Vehicle'+(tag?' \u00b7 '+tag:'')+(date?' \u00b7 '+date:'');
+    topLine.battle.title.textContent=v?(v.name||'Unknown vehicle'):'Pick a vehicle';
+    var slot=topLine.battle.vehicle;slot.replaceChildren();if(v)slot.appendChild(vehicleTile(v));topLine.fit();
   }
 
   // ---- the mode switch ---------------------------------------------------
@@ -586,7 +621,7 @@
     $('battles-pane').hidden=mode!=='battles';$('vehicles-pane').hidden=mode!=='vehicles';
     // One heading tile in both modes: in Battles it is the battle picker, in Vehicles the same slot carries
     // the vehicle name (renderVehicleHeading) with no caret and nothing to open.
-    $('battle-pick').disabled=mode!=='battles';if(mode!=='battles')openBattleList(false);
+    topLine.battle.button.disabled=mode!=='battles';if(mode!=='battles')topLine.battle.open(false);
     storeSidebar();
     // THE SCENE IS NOT TOUCHED (user, 03.10; before him 19.09 and audit APP1-03): no tile is laid again, no scene painter
     // runs, nothing is loaded, cleared or put on screen, and no pick still on its way is dropped - an empty scene stays
@@ -884,16 +919,10 @@
     candidates.forEach(function(c,i){var mode=ArmorShotContext.modeLabel?ArmorShotContext.modeLabel(hit,c):'';
       var o=node('option',(shellNames[c.kind]||c.kind)+' · '+c.name+(mode?' · '+mode:'')+(c.gunInstallation>0?' · ability gun':'')+(c.emuGun?' · '+c.emuGunName:''));o.value='saved:'+i;choice.appendChild(o);});
     Object.keys(shellNames).forEach(function(kind){var o=node('option',shellNames[kind]+' — manual');o.value=kind;choice.appendChild(o);});
-    // P2/P4 (22.09): a shooter whose vehicle is built twice brings both sets of shells. The chip of a
-    // second-mode shell carries ◐ beside the ● of the shell that flew and the ◌ of an assumed one - no
-    // new words on the tile; the client's own name for the state (straight / angled armour, no screen /
-    // screen, the Gorilla's low charge) and what it means are in the tooltip. A picked gun's shell (24.09) wears ⇆.
-    // The chip itself (label, tooltip): web/shot-shell.js chip since 21.11 - the replay viewer's shot bar has the same one.
-    $('shell-quick').replaceChildren();candidates.forEach(function(c,i){
-      var b=BullbaShotShell.chip(c,{actual:i===shotContext.index,assumed:i===shellAssumed,second:c.vehicleMode===1,
-        mode:ArmorShotContext.modeLabel?ArmorShotContext.modeLabel(hit,c):'',assumedWhy:shellAssumedWhy,assumedNotes:shellAssumedNotes,gunNotes:shotContext.gunNotes},
-        function(){choice.value='saved:'+i;selectShell();});
-      b.dataset.shell='saved:'+i;$('shell-quick').appendChild(b);});
+    // P2/P4 (22.09): a shooter whose vehicle is built twice brings both sets of shells; a second-mode shell wears ◐ beside
+    // the ● of the shell that flew and the ◌ of an assumed one, a picked gun's shell (24.09) ⇆. The heading's chips that wore
+    // them left (BACKLOG 175, the user 13.12): the shooter's shell icons are the switches and carry the marks as a badge,
+    // the chip's words in their tooltip (paintGunShells; the marks and the words: web/shot-shell.js, the one owner).
     paintGunShells();
   }
   // The spall-liner factor of the vehicle under fire: the hit's target, or the browsed vehicle's own record.
@@ -4101,7 +4130,7 @@
     pop.style.left = '';
     var width = document.documentElement.clientWidth || window.innerWidth || 0, p = pop.getBoundingClientRect();
     if (p.left >= MANUAL_EDGE) return;
-    pop.setAttribute('data-place', 'above');
+    pop.setAttribute('data-place', 'below');   // the shooter's row is on top since BACKLOG 175
     p = pop.getBoundingClientRect();
     var shift = p.right > width - MANUAL_EDGE ? width - MANUAL_EDGE - p.right : 0;
     if (p.left + shift < MANUAL_EDGE) shift = MANUAL_EDGE - p.left;
@@ -4122,18 +4151,24 @@
       c.alpha > 0 ? '• Damage: ' + Math.round(c.alpha) + ' HP' : null,
       c.gunInstallation > 0 ? '• Ability gun' + (c.gun ? ': ' + c.gun : '') : null, c.emuGun ? '• Gun: ' + c.emuGunName : null, '', '• Click: use this shell']);
   }
+  // THE SHOOTER'S SHELL ICONS ARE THE SWITCHES OF THE SHOWN SHELL (BACKLOG 175, the user 13.12): every shell of `candidates`
+  // (the one list - the record's, a picked gun's with ⇆), with the emulation or without it; the marks the heading's chips
+  // wore (● the hit's, ◌ assumed, ◐ second mode, ✦ ability gun, ⇆ picked gun) as a badge, the chip's words in the tooltip.
+  function gunShellFlags(c, i) {
+    return {actual: !!shotContext && i === shotContext.index, assumed: i === shellAssumed, second: c.vehicleMode === 1,
+      mode: ArmorShotContext.modeLabel ? ArmorShotContext.modeLabel(activeHit, c) : '', assumedWhy: shellAssumedWhy, assumedNotes: shellAssumedNotes, gunNotes: shotContext ? shotContext.gunNotes : []};
+  }
   function paintGunShells() {
     var box = $('aim-gun-shells');
     if (!box) return;
     box.replaceChildren();
-    // The gun the emulation fires (24.09): with a gun picked on the characteristics panel, only its own shells.
     var shown = 0;
     candidates.forEach(function (c, i) {
-      if ((c.emuGun || '') !== emuShellGun) return;
       shown++;
-      // The tile (web/hit-rows.js shellTile, the Replays shot view's too): the type's icon, the ability-gun mark of the
-      // heading list (so one glance matches the other), pressed by aria-pressed.
-      var b = Rows.shellTile(c, { pressed: $('shell-choice').value === 'saved:' + i, title: shellIconTitle(c), label: shellNames[c.kind] || c.kind,
+      var f = gunShellFlags(c, i), mark = BullbaShotShell.marks(c, f);
+      // The tile (web/hit-rows.js shellTile, the Replays shot view's too): the type's icon, pressed by aria-pressed.
+      var b = Rows.shellTile(c, { pressed: $('shell-choice').value === 'saved:' + i, mark: mark,
+        title: shellIconTitle(c) + '\n\n' + BullbaShotShell.chipTitle(c, f), label: shellNames[c.kind] || c.kind,
         onclick: function () { $('shell-choice').value = 'saved:' + i; selectShell(); } });
       b.dataset.shell = 'saved:' + i;
       box.appendChild(b);
@@ -6483,7 +6518,7 @@
     // load state waits for ⌖ here as well (the user's word, 23.09).
     showEl($('fun-gun'), live && funOn());
     paintGunLoad();
-    showEl($('aim-gun'), live && !!candidates.length);
+    // The shell block (BACKLOG 175) is not the emulation's: it stands in the row always, as the heading's fields did.
     // The manual estimate of 0.7.13 is the fallback and nothing more: it appears exactly when the user
     // asked for the emulation and this record cannot give it.
     var fallback = !!(modelled && aimOn && !a), wasHidden = $('aim-block').hidden;
@@ -6559,7 +6594,7 @@
     if(missing.length){var met=v.part!=null&&missing.indexOf(v.part)!==-1||((hit.points||[]).some(function(p,pi){return (v.pi==null||pi<=v.pi)&&missing.indexOf(p.part)!==-1;}));
       partial=' partial='+missing.map(function(id){return logPart(id,parts);}).join(',')+' partialRay='+(met?1:0);}
     partial+=prefabColumns(parts);
-    console.info('Bullba Hits verdict: battle='+battleId+' hit='+hit.id+' point='+v.index+' part='+logPart(v.part,parts)+partial+' server='+String(effects[v.effect]||v.effect).replace(/ /g,'_')+' ours='+ours+' angle='+(r.angle!=null?Math.round(r.angle):'-')+' eff='+(r.effective!=null?Math.round(r.effective):'-')+' pen='+Math.round(shell.penetration)+' shell='+shell.kind+' dir='+v.source+' chordDev='+(v.chordDev==null?'-':(v.chordDev*180/Math.PI).toFixed(1))+(v.contact?' contact='+v.contact:'')+' mode='+mode+shellModeColumns(hit,shell)+damageColumns(hit,r,shell)+ArmorCrits.columns(hit,v)+sceneColumns(hit)+' v='+($('app-version').getAttribute('data-version')||'dev').replace(/\s+/g,'_')+' rec='+(recordsVersion||'-'));
+    console.info('Bullba Hits verdict: battle='+battleId+' hit='+hit.id+' point='+v.index+' part='+logPart(v.part,parts)+partial+' server='+String(effects[v.effect]||v.effect).replace(/ /g,'_')+' ours='+ours+' angle='+(r.angle!=null?Math.round(r.angle):'-')+' eff='+(r.effective!=null?Math.round(r.effective):'-')+' pen='+Math.round(shell.penetration)+' shell='+shell.kind+' dir='+v.source+' chordDev='+(v.chordDev==null?'-':(v.chordDev*180/Math.PI).toFixed(1))+(v.contact?' contact='+v.contact:'')+' mode='+mode+shellModeColumns(hit,shell)+damageColumns(hit,r,shell)+ArmorCrits.columns(hit,v)+sceneColumns(hit)+' v='+pageVersion().replace(/\s+/g,'_')+' rec='+(recordsVersion||'-'));
     verdictLines++;verdictStatus();}
   // The scene a line was cast in (11.11): none written - the snapshot, as every line before; scene=replay - the scene
   // rebuilt from the replay (the automatic pass: only a hit with no snapshot, the death camera; a view: whenever it is the
@@ -6701,7 +6736,7 @@
   // written and every opening checks its battle, as before 04.10. Losing the store (the game's update of 01.10 wiped the
   // browser's profile) costs one pass over a battle that is opened again.
   var VERDICT_STORE='bullba-verdicts';
-  function verdictStamp(){return ($('app-version').getAttribute('data-version')||'dev')+'|'+(recordsVersion||'-');}
+  function verdictStamp(){return pageVersion()+'|'+(recordsVersion||'-');}
   function verdictMarks(){
     try{var s=JSON.parse(window.localStorage.getItem(VERDICT_STORE));if(s&&s.v===1&&s.stamp===verdictStamp()&&s.battles&&typeof s.battles==='object'&&!Array.isArray(s.battles))return s;}catch(e){}
     return {v:1,stamp:verdictStamp(),battles:{}};
@@ -6970,6 +7005,7 @@
     $('shell-choice').title=sourceTitle;if(shellGroup)shellGroup.title=sourceTitle;
     document.querySelectorAll('[data-shell]').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.shell===choice));});
     var kind=c?c.kind:choice;document.querySelectorAll('#shell-types [data-kind]').forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.kind===kind));});
+    paintShellLine(c,kind,sourceTitle);
     // 'chance' and 'damage' both colour the armour on the same palette and share every check below; only the
     // labels differ. A record without an alpha cannot be coloured by damage: the page falls back to the chance
     // and says so where the missing-parameter notice already is.
@@ -6992,7 +7028,17 @@
     paintFun();   // the health bar is painted on the chance scale, so a palette or Display change repaints it
     ttxShellChanged();   // the characteristics panel's DPM and shell row follow the shell - only when it changed
   }
-  var shellGroup=document.querySelector('.shell-fields');
+  var shellGroup=$('shell-line');
+  // THE SHELL LINE (BACKLOG 175): after the icons the chosen shell's marking - its name, or "Manual <kind>" for figures by hand -
+  // and at the line's end ONE kind sign ("AP ▾", the kind switch's own look) that opens the four kinds (#shell-kind-menu).
+  function shellLineWords(c,kind){return {name:c?c.name:kind&&shellNames[kind]?'Manual '+shellNames[kind]:'Pick a shell',kind:shellNames[c?c.kind:kind]||''};}
+  function paintShellLine(c,kind,why){
+    var w=shellLineWords(c,kind),name=$('shell-name'),sign=$('shell-kind');
+    if(name.textContent!==w.name)name.textContent=w.name;
+    name.title=(c?c.name+'\nThe shell in use.':'Manual shell\nThe figures as entered, with the laws of its kind.')+(why?'\n\n'+why:'');
+    if(sign.getAttribute('data-kind')===w.kind)return;
+    sign.setAttribute('data-kind',w.kind);sign.replaceChildren(document.createTextNode(w.kind||'Type'),node('span','▾','shell-caret'));
+  }
   var ricochetTint=.5; // the Ricochet tint row of Settings, 0 (off)..1.5; the panels' ricochet colours follow the map
   // Display = Expected damage, with a shell that carries an alpha: the panels read as a share of alpha and take their colours
   // from the same quantity the map is drawn with. Set by updateShell, read everywhere the numbers are written.
@@ -7148,7 +7194,7 @@
   // pages use; a row shows them in two lines, Rows.whenCell). No hit count (user, 19.09).
   function battleWhen(seconds){return Rows.whenText(Rows.whenParts(seconds));}
   function renderBattleList(){
-    var list=$('battle-list'),id=$('battles').value;list.replaceChildren();
+    var list=topLine.battle.menu,id=$('battles').value;list.replaceChildren();
     if(!battleSummaries.length){list.appendChild(node('p','No battles yet.','empty'));return;}
     battleSummaries.forEach(function(b){
       var o=node('button',undefined,'battle-option');o.type='button';o.setAttribute('role','option');
@@ -7158,7 +7204,7 @@
       o.appendChild(node('span',(b.map||'Unknown map')+(b.damaged?' \u26a0':''),'battle-option-map'));
       var slot=node('span',undefined,'battle-option-vehicle');if(b.vehicle)slot.appendChild(vehicleTile(b.vehicle,true));
       // 28.11 (the user, D-128): no Replays link in a row any more - the open battle goes to Replays by the selected hit's
-      // link beside the model tile (placeReplayLink), any battle by Replays' own list
+      // entry in the top line's tile (goReplays), any battle by Replays' own list
       o.appendChild(slot);o.appendChild(Rows.whenCell(Rows.whenParts(b.startedAt)));
       var line=[b.vehicle&&b.vehicle.name,battleWhen(b.startedAt)].filter(Boolean).join(' \u00b7 ');
       o.title=(b.map||'Unknown map')+(line?'\n'+line:'')+(b.damaged?'\nDamaged: '+b.damaged+' recorded definition'+(b.damaged===1?' is':'s are')+' missing':'');
@@ -7173,7 +7219,7 @@
   // battle ('openReplays'); once the viewer stands the mod closes this window (21.11, BACKLOG 118: never two pages
   // together); outside the game (no mod) the viewer opens here. shot (replayShot, or null): the viewer opens on that shot.
   function openPlayback(id,shot){
-    openBattleList(false);
+    topLine.battle.open(false);
     if(host.game&&host.canSend()){
       sendCommand('openReplays',Object.assign({battleId:id},shot||{}));
       return;
@@ -7185,38 +7231,18 @@
   // the same slot carries the vehicle name (renderVehicleHeading), so it is left alone there.
   function syncBattlePick(){
     var id=$('battles').value,row=battleSummary(id);
-    if(sidebarMode==='battles')$('battle-map').textContent=row?(row.map||'Unknown map'):(current&&current.map)||(battleSummaries.length?'Pick a battle':'No battles yet');
-    [].forEach.call($('battle-list').querySelectorAll('[role=option]'),function(o){o.setAttribute('aria-selected',String(o.getAttribute('data-id')===id));});
-  }
-  function openBattleList(open){
-    var list=$('battle-list'),button=$('battle-pick');
-    if(open&&button.disabled)open=false;
-    list.hidden=!open;button.setAttribute('aria-expanded',String(open));
-    if(!open)return;
-    var row=list.querySelector('[aria-selected=true]')||list.querySelector('[role=option]');
-    if(row)row.focus();
+    if(sidebarMode==='battles')topLine.battle.title.textContent=row?(row.map||'Unknown map'):(current&&current.map)||(battleSummaries.length?'Pick a battle':'No battles yet');
+    [].forEach.call(topLine.battle.menu.querySelectorAll('[role=option]'),function(o){o.setAttribute('aria-selected',String(o.getAttribute('data-id')===id));});
+    topLine.fit();
   }
   function pickBattle(id){
-    openBattleList(false);$('battle-pick').focus();
+    topLine.battle.open(false);topLine.battle.button.focus();
     var picker=$('battles');
     // The battle already open: a native select fires no change for its own option either.
     if(!id||picker.value===id)return;
     picker.value=id;syncBattlePick();picker.dispatchEvent(new Event('change'));
   }
-  $('battle-pick').onclick=function(){openBattleList($('battle-list').hidden);};
-  // Arrows walk the rows, Enter picks (the row is a button), Escape and Tab hand the focus back to the tile.
-  // Closing on a click elsewhere is the page's one popover handler, at the bottom of this file.
-  document.querySelector('.heading-pick').addEventListener('keydown',function(e){
-    if(e.key==='Escape'||e.key==='Esc'||e.key==='Tab'){
-      if($('battle-list').hidden)return;
-      if(e.key!=='Tab')e.preventDefault();
-      openBattleList(false);$('battle-pick').focus();return;}
-    var rows=[].slice.call($('battle-list').querySelectorAll('[role=option]'));
-    if(!rows.length||$('battle-list').hidden)return;
-    var at=rows.indexOf(document.activeElement),step=e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0;
-    if(step){e.preventDefault();rows[Math.max(0,Math.min(rows.length-1,at+step))].focus();return;}
-    if(e.key==='Home'||e.key==='End'){e.preventDefault();rows[e.key==='Home'?0:rows.length-1].focus();}
-  });
+  // The tile's opening, its keys and its closing on a press elsewhere: the top line's own (web/topline.js), as in Replays.
   // ====================== The vehicle the battle is read from ======================
   // The recorder writes every hit the client showed, not only the player's own, and a roster of the battle's
   // vehicles. The picker chooses whose seat the list is read from: his hits and the hits on him - any vehicle
@@ -7448,14 +7474,14 @@
   function renderHeading(){
     var stamp=current?battleStamp(current.startedAt):'',own=ownVehicle();
     if(sidebarMode!=='battles')return own; // the Vehicles mode writes its own heading
-    $('scene-kind').textContent='BATTLE'+(stamp?' \u00b7 '+stamp:'');
+    topLine.battle.sub.textContent='Battle'+(stamp?' \u00b7 '+stamp:'');
     // The battle name IS the picker now. refresh() and $('battles').onchange already leave it on the
     // open battle; this only catches the paths that reach loadBattle() another way (the mode switch,
     // the WebMCP tool), and never sets a value the list does not carry - that would blank the heading.
     var picker=$('battles');
     if(current&&picker.value!==current.id&&[].some.call(picker.options,function(o){return o.value===current.id;}))picker.value=current.id;
     syncBattlePick();
-    var slot=$('heading-vehicle');slot.replaceChildren();if(own)slot.appendChild(vehicleTile(own));
+    var slot=topLine.battle.vehicle;slot.replaceChildren();if(own)slot.appendChild(vehicleTile(own));topLine.fit();
     return own;
   }
   // Two overlays inside the scene: the vehicle whose collision model is drawn stays centred over it, the
@@ -8160,17 +8186,13 @@
       b.title=(view==='incoming'?'Incoming from '+((other||{}).name||'?'):'Outgoing at '+((other||{}).name||'?'))+'\n• Result: '+said+(critWords?'\n• Critical damage: '+critWords:'')+(only?'\n• Scene: '+only.row:'');
       b.onclick=function(){selectHit(h.id).catch(function(){});};container.appendChild(b);});
     flush(Infinity);
-    placeReplayLink();
   }
   // The pressed row of the list, without building the list again (audit APP1-08: opening a battle built it twice).
-  function markHits(){var rows=$('hits').children||[];for(var i=0;i<rows.length;i++){var id=rows[i].getAttribute&&(rows[i].getAttribute('data-hit')||rows[i].getAttribute('data-event'));if(id!==null&&id!==undefined)rows[i].setAttribute('aria-pressed',String(id===String(selected)&&!poseDetached));}placeReplayLink();}
-  // THE SELECTED HIT IN THE 3D REPLAY VIEWER (21.11, BACKLOG 118): the rows' link to the other page (hit-rows.js openLink -
-  // the widget the viewer's shot view carries back here), opening the viewer on this hit's shot view; the whole-battle menu
-  // link stays independent. 27.11: the link left the pressed row for a button of its own (rows.css .view-jump), shown while a
-  // hit is selected. 28.11 (the owner: by the battle tile nobody can tell it is about this shot): it stands in the scene, in
-  // the Collision model tile's row right before the tile (#model-tile's parent), hung off the row's left end so the row and
-  // its tiles do not move (placeJump, in the layout pass). replayShot: the command's fields of a hit - its gameTime
-  // (the viewer finds its shot by it, the attacker and the target: playback.js openShotParam), the vehicle in focus - or null.
+  function markHits(){var rows=$('hits').children||[];for(var i=0;i<rows.length;i++){var id=rows[i].getAttribute&&(rows[i].getAttribute('data-hit')||rows[i].getAttribute('data-event'));if(id!==null&&id!==undefined)rows[i].setAttribute('aria-pressed',String(id===String(selected)&&!poseDetached));}}
+  // THE SELECTED HIT IN THE 3D REPLAY VIEWER (21.11, BACKLOG 118): opens the viewer on this hit's shot view. Its button stood
+  // beside the Collision model tile (28.11, D-128); since BACKLOG 171 it is the top line's Replays entry (goReplays).
+  // replayShot: the command's fields of a hit - its gameTime (the viewer finds its shot by it, the attacker and the target:
+  // playback.js openShotParam), the vehicle in focus - or null; also the full-screen view's state (hitsViewState).
   function replayShot(h){
     if(!current||!h||h.synthetic||h.damageEvent||!Number.isFinite(h.gameTime)||h.attackerId==null||h.targetId==null)return null;
     var focus=focusVehicle!=null?focusVehicle:playerId();
@@ -8178,21 +8200,6 @@
     var context=ArmorShotContext.resolve(h,current.shotEvents||[],current),tr=context&&context.tracer;
     if(tr&&tr.shotId!=null)route.shotId=String(tr.shotId);
     return route;
-  }
-  // The selected hit's link to Replays (beside the model tile): Hits' one way into Replays since the battle rows lost
-  // theirs (28.11, D-128)
-  function placeReplayLink(){
-    var old=$('hits-replay-link');if(old){old.remove();scheduleLayout(LAYOUT_MODS);}
-    if(!current)return;
-    var id=current.id,tile=$('model-tile');
-    (current.hits||[]).forEach(function(h){
-      if(h.id!==selected||poseDetached)return;
-      var route=replayShot(h);if(!route)return;
-      var link=Rows.openLink('Open shot in Bullba Replays','Bullba Replays\nPlays this recorded shot episode from release to contact.\n• An ambiguous or missing shot is not replaced by a neighbouring shot',
-        function(){openPlayback(id,route);},'button','web/replays-icon.png');
-      link.id='hits-replay-link';link.classList.add('view-jump');tile.parentNode.insertBefore(link,tile);
-      scheduleLayout(LAYOUT_MODS);
-    });
   }
   // ===================== THE TWO SCENES OF A HIT (11.11) =====================
   // The user, 11.11 (docs/PRODUCT.md, the battle log from the replay): a hit of a battle made from its replay keeps the
@@ -8485,7 +8492,7 @@
   function refresh(how){
     if(how)pollHow=how;
     if(polling)return Promise.resolve();polling=true;
-    return ArmorInspectorData.index().then(function(index){var pv=$('app-version').getAttribute('data-version');recordsVersion=index.version||'';$('app-version').textContent=[pv!=='dev'?pv:'',index.version&&index.version!==pv?'records '+index.version:''].filter(Boolean).join(' \u00b7 ');if(index.application!=='local.armor_inspector'||!Array.isArray(index.battles))throw new Error('Invalid battle list');verdictStatus();
+    return ArmorInspectorData.index().then(function(index){var pv=pageVersion();recordsVersion=index.version||'';topLine.setVersion([pv!=='dev'?pv:index.version||'',index.version&&pv!=='dev'&&index.version!==pv?'records '+index.version:''].filter(Boolean).join(' \u00b7 '));if(index.application!=='local.armor_inspector'||!Array.isArray(index.battles))throw new Error('Invalid battle list');verdictStatus();
       var revs=index.battles.some(function(b){return b&&b.rev;});
       var stamp=(revs?'':String(index.updatedAt||''))+':'+index.battles.map(function(b){return b.id+'/'+b.hits+'/'+(b.rev||'')+(b.stale?'/stale':'');}).join(',');if(stamp===indexStamp)return;indexStamp=stamp;
       var battles=index.battles,prior=$('battles').value;$('battles').replaceChildren();
@@ -8810,7 +8817,8 @@
   $('shell-choice').onchange=selectShell;
   ['caliber','palette','armor-mode'].forEach(function(id){$(id).onchange=updateShell;});
   // Shell type switch: the entered penetration and calibre stay, only the type's law changes.
-  document.querySelectorAll('#shell-types [data-kind]').forEach(function(b){b.onclick=function(){$('shell-choice').value=b.dataset.kind;selectShell();};});
+  // a kind picked in the kind sign's column (BACKLOG 175): a manual shell of that kind; the column closes
+  document.querySelectorAll('#shell-types [data-kind]').forEach(function(b){b.onclick=function(){$('shell-choice').value=b.dataset.kind;$('shell-kind-menu').open=false;selectShell();};});
   $('penetration').oninput=function(){if($('shell-choice').value.indexOf('saved:')!==0)manualPen=this.value;updateShell();};
   $('alpha').oninput=function(){if($('shell-choice').value.indexOf('saved:')!==0)manualAlpha=this.value;updateShell();};
   $('battles').onchange=function(){loadBattle(this.value,false,'pick').catch(function(e){warnings([e.message]);});};
@@ -9940,7 +9948,12 @@
     if (mode) mode.title = 'Mode\nThe target’s second mode: which mode’s figures this panel shows.';
     var more = c.querySelector('#ttx-more-button-target');
     if (more) more.title = 'All characteristics\nThe target’s, in the garage’s own groups: firepower with its gun’s shells, survivability, mobility, concealment and spotting.';
+    // The top-right corner beside the top line holds the panel of the row on top (BACKLOG 171 / 175, the user 13.12, as on the
+    // preview): the shooter's row is on top since 175, so the shooter's panel stands there - a child of the workspace, not
+    // pushed down by the line - and the target's panel at the scene's bottom-right, by the collision model's row.
     src.parentNode.insertBefore(c, src.nextSibling);
+    var ws = document.querySelector('.workspace');
+    if (ws) ws.appendChild(src);
   }
   function buildTtxPanel() {
     ttxCloneTarget();
@@ -10074,9 +10087,10 @@
     ['bullba-tint-on','ricochet-tint-on',legacyFlag],['bullba-dots-spacing','ricochet-dots',String],
     ['bullba-dots','ricochet-dots-on',legacyFlag],['bullba-edges','part-edges',String],['bullba-outline','zone-outline',String]];
   function legacyFlag(v){return v==='on'||v==='1'||v==='true';}
-  var settingsBox=document.querySelector('.settings-menu .settings-content');
+  var settingsBox=$('hits-settings');
   // A control the MOD owns (data-mod-setting: Replays kept, BACKLOG 107) is shown from its file, not remembered here.
-  var settingControls=settingsBox?[].slice.call(settingsBox.querySelectorAll('input[id],select[id]')):[];
+  // Display stands in the top line's slot (or under its Quick settings): a control of this box all the same
+  var settingControls=settingsBox?[].slice.call(settingsBox.querySelectorAll('input[id],select[id]')).concat($('armor-mode')&&!settingsBox.contains($('armor-mode'))?[$('armor-mode')]:[]):[];
   settingControls=settingControls.filter(function(el){return !el.hasAttribute('data-mod-setting')&&!el.hasAttribute('data-shared-setting');});
   // A parsed box -> its values, after this page's migrations (settings-store.js reads and parses it).
   function settingsRead(box){
@@ -10143,30 +10157,53 @@
     keepOnReset:function(){return !!(aimUserNames().length||Object.keys(aimStore.custom).length||Object.keys(aimStore.pairs).length);}});
   function persistNow(){settingStore.saveNow();}
   function persistSettings(){settingStore.save();}
-  // THE GAME WINDOW'S SIZE (BACKLOG 94, user 12.11): − and + in the header step it, from the whole screen (step 1 of 7)
-  // through the usual size (2), the hangar's vehicle carousel left free - one row (3), two rows (4) - to three smaller
-  // ones. The step is a setting like the others (#window-size-value in the Settings box: remembered, restored, reset);
-  // its own handler tells the mod, which sizes the open window and opens the next one at that size (the mod knows the
-  // screen, the interface scale and the carousel; the page does not). Outside the game nothing can size the window:
-  // the buttons stand disabled and say why.
-  var WINDOW_STEPS=7,WINDOW_STEP_WORDS=['the whole screen','the usual size','a one-row vehicle carousel free','a two-row vehicle carousel free','smaller','smaller still','the smallest'];
-  function windowStep(){var n=Math.round(Number($('window-size-value').value));return n>=0&&n<WINDOW_STEPS?n:1;}
-  function paintWindowSize(){
-    var n=windowStep(),live=host.canSend(),now='\n• Now: step '+(n+1)+' of '+WINDOW_STEPS+', '+WINDOW_STEP_WORDS[n];
-    var away=live?'':'\n• Here: the browser sizes its own window; these work in the game';
-    $('window-smaller').disabled=!live||n>=WINDOW_STEPS-1;$('window-larger').disabled=!live||n<=0;
-    $('window-smaller').title='Smaller window\nMakes the game’s window of this page one step smaller.'+now
-      +'\n• Steps 3 and 4: the hangar’s vehicle carousel stays free below - one row, two rows\n• Kept with the other settings'+away;
-    $('window-larger').title='Larger window\nMakes the game’s window of this page one step larger.'+now
-      +'\n• Step 1: the whole screen\n• Kept with the other settings'+away;
+  // THE GAME WINDOW (BACKLOG 94, user 12.11; BACKLOG 171, 13.12: ONE window control in both pages, the top line's): − and +
+  // step the window's size from the whole screen (step 1 of 7) through the usual size (2), the hangar's vehicle carousel
+  // left free - one row (3), two rows (4) - to three smaller ones; the step is one stored value for both pages
+  // (web/topline.js windowStep), told to the mod, which sizes the open window and opens the next one at that size. The
+  // stored step is told once at the start (as the Settings' restore did when the step was one of them). Full screen: in the
+  // game the mod reopens this page in the client's frameless full-screen view and back (presentation.enter_fullscreen,
+  // the replay viewer's since 20.11); what the page shows travels in its fragment - the battle and the selected hit
+  // (hitsViewState) -, told to the mod every 2 s while full so the view's own Esc returns to it. Outside the game: the
+  // browser's own full screen. Outside the game the steps stand disabled and say why.
+  var FULL_VIEW=fragment().view==='full';
+  function hitsViewState(){
+    var id=current?current.id:($('battles').value||''),parts=['battle='+encodeURIComponent(id)];
+    var h=current&&!poseDetached?(current.hits||[]).filter(function(x){return x.id===selected;})[0]:null,r=h?replayShot(h):null;
+    if(r){parts.push('at='+r.at,'attacker='+r.attacker,'target='+r.target,'focus='+r.focus);if(r.shotId!=null)parts.push('shotId='+r.shotId);}
+    return parts.join('&');
   }
-  $('window-size-value').onchange=function(){paintWindowSize();sendCommand('windowSize',{step:windowStep()});};
-  function stepWindow(by){
-    var el=$('window-size-value'),n=Math.max(0,Math.min(WINDOW_STEPS-1,windowStep()+by));if(n===windowStep())return;
-    el.value=String(n);el.dispatchEvent(new Event('change'));   // its handler, and the Settings' one save
+  function fullOn(){return FULL_VIEW||!!document.fullscreenElement;}
+  function paintWindow(){topLine.setWindow({live:host.canSend(),full:fullOn()});}
+  function toggleFull(){
+    if(host.game){if(host.canSend())sendCommand('fullscreen',{page:'hits',on:!FULL_VIEW,state:hitsViewState()});return;}
+    var d=document,r=null;
+    if(d.fullscreenElement)r=d.exitFullscreen?d.exitFullscreen():null;
+    else if(d.documentElement.requestFullscreen)r=d.documentElement.requestFullscreen();
+    if(r&&r.then)r.then(paintWindow,function(e){if(window.console)console.warn('Full screen refused: '+e.message);});
   }
-  $('window-smaller').onclick=function(){stepWindow(1);};
-  $('window-larger').onclick=function(){stepWindow(-1);};
+  function closeFull(){if(host.game&&host.canSend())sendCommand('fullscreen',{page:'hits',on:false,close:true});}
+  document.addEventListener('fullscreenchange',paintWindow);
+  // Esc in the game's full-screen view: back to the window - unless it closes something open first (the help mode, a list)
+  window.addEventListener('keydown',function(e){
+    if(!FULL_VIEW||e.key!=='Escape'||e.defaultPrevented)return;
+    if(!topLine.battle.menu.hidden||document.documentElement.hasAttribute('data-help-mode')||document.querySelector('.toolbar-more[open]'))return;
+    e.preventDefault();toggleFull();});
+  var toldState='';
+  if(FULL_VIEW)setInterval(function(){
+    if(!host.canSend())return;var st=hitsViewState();if(st===toldState)return;toldState=st;
+    sendCommand('viewState',{page:'hits',state:st});},2000);
+  if(host.canSend())sendCommand('windowSize',{step:BullbaTopLine.windowStep()});
+  paintWindow();
+  // THE TILE'S REPLAYS BUTTON (BACKLOG 171: the selected hit's link to Replays, which stood beside the Collision model
+  // tile since 28.11, D-128, moved into the top line's tile): the selected hit's shot in Bullba Replays, else the open
+  // battle, else Replays' own list of battles
+  function goReplays(){
+    var h=current&&!poseDetached?(current.hits||[]).filter(function(x){return x.id===selected;})[0]:null,route=h?replayShot(h):null;
+    if(current){openPlayback(current.id,route);return;}
+    if(host.game&&host.canSend()){sendCommand('openReplays',{});return;}
+    window.location.href='web/playback.html'+(host.game?'#host=game':'');
+  }
   function restoreSettings(){settingStore.restore();}
   // True while the wheel is turning a slider or a number box (from its first notch until the turn's one 'change'); the camera
   // callback reads it to put the shell off until the turn stops. The sliders' and boxes' turn: the pages' shared handler
@@ -10219,7 +10256,7 @@
   // reports its one-row width — and nothing is painted in between.
   // 20.09: Settings has moved to the header row, so it is no longer measured here (nor in layoutToolbar, which
   // never carried it): the heading is two blocks and one gap.
-  var heading=document.querySelector('.scene-heading'),headingBattle=document.querySelector('.heading-battle');
+  var heading=document.querySelector('.scene-heading'),headingBattle=null;   // the battle tile left for the top line (BACKLOG 171)
   function natural(el){
     if(!el)return 0;
     var s=el.style,pos=s.position,w=s.width,vis=s.visibility,wrap=s.flexWrap;
@@ -10228,14 +10265,9 @@
     s.position=pos;s.width=w;s.visibility=vis;s.flexWrap=wrap;
     return out;
   }
-  function layoutHeading(){
-    if(!heading||!shellGroup||!heading.clientWidth)return;
-    var style=window.getComputedStyle(heading),gap=parseFloat(style.columnGap)||0;
-    var room=heading.clientWidth-(parseFloat(style.paddingLeft)||0)-(parseFloat(style.paddingRight)||0);
-    heading.classList.remove('stacked');
-    var need=natural(headingBattle)+natural(shellGroup)+gap;
-    heading.classList.toggle('stacked',need>room);
-  }
+  // The heading held the battle tile and the shell fields; since BACKLOG 171 / 175 they stand in the top line and the shooter's
+  // row, and the heading is the top line's room above the scene (style.css): nothing of it is measured any more.
+  function layoutHeading(){}
   // Toolbar overflow (18.09): the row never wraps. Each group carries data-tb — its keep priority, 1 kept
   // longest — and layoutToolbar() hands the highest numbers to the “More” popover until the rest fit on one
   // line, taking them back when the window widens. insertBefore moves the nodes themselves, so every id and
@@ -10281,7 +10313,7 @@
     // The tile is centred with a transform, which offsetLeft does not see: its painted right edge comes from
     // the rectangles, measured against the viewport's own.
     var edge=14,gap=12,left=edge,band=circleBand(),box0=box.getBoundingClientRect(),t0=null;
-    slot.style.top='';
+    slot.style.bottom='';
     if(tile&&tile.getBoundingClientRect().width>0){t0=tile.getBoundingClientRect();left=Math.max(edge,t0.right-box0.left+gap);}
     slot.style.left=left+'px';
     group.fit(box.clientWidth-edge-band-left);
@@ -10291,7 +10323,7 @@
     var width=slot.getBoundingClientRect().width;
     if(left+width>box.clientWidth-edge-band){
       slot.style.left=Math.max(edge,box.clientWidth-edge-band-width)+'px';
-      if(t0)slot.style.top=(t0.bottom-box0.top+8)+'px';
+      if(t0)slot.style.bottom=(box0.bottom-t0.top+8)+'px';   // the bottom band since BACKLOG 175: above the row
     }
   }
   // THE MODEL ROW (23.09): the tile's head (the tile, ⌖, the help dot) and the strip - the emulated gun's load whenever
@@ -10317,52 +10349,37 @@
     if(narrow){var tile=$('model-tile');return Math.max(natural(tile),natural($('fun-mode-toggle'))+36);}
     var s=row.style,m=s.maxWidth,w=s.width;s.maxWidth='none';s.width='max-content';var out=row.offsetWidth;s.maxWidth=m;s.width=w;return out;
   }
-  // The jump to Bullba Replays (placeReplayLink) stands right before the Collision model tile, out of the row's flow
-  // (rows.css: absolute, its gap to the tile its margin-right), so the row is centred and laid out as without it. The room it
-  // needs left of the tile; and its place: its right edge a gap before the tile's left edge, as tall as the tile - in every
-  // form of the row, the tile being where it is (data-narrow centres the head's lines).
-  function jumpRoom(){
-    var link=$('hits-replay-link'),tile=$('model-tile');if(!link||!tile||tile.hidden)return 0;
-    return link.offsetWidth+(parseFloat(getComputedStyle(link).marginRight)||0);
-  }
-  function placeJump(){
-    var link=$('hits-replay-link'),tile=$('model-tile');if(!link||!tile||tile.hidden||!link.parentNode)return;
-    var h=link.parentNode.getBoundingClientRect(),t=tile.getBoundingClientRect(),s=link.style;
-    s.right=(h.right-t.left)+'px';s.top=(t.top-h.top)+'px';s.height=t.height+'px';s.bottom='auto';
-  }
+  // BACKLOG 175 (the user 13.12, O1 of the preview): the collision model's row stands in the BOTTOM band now, the shooter's on
+  // top; the forms are the same, measured against the target's panel at the bottom-right: 'top' (in the band - the word kept
+  // for the callers), 'under' (over the target's panel when it is one line high), 'low' (left, above that panel).
   function layoutModelRow(){
     var row=$('model-row'),box=$('viewport');
     if(!row||!box||!box.clientWidth)return 'top';
-    var s=row.style;s.left='';s.transform='';s.top='';s.width='';s.maxWidth='';
+    var s=row.style;s.left='';s.transform='';s.top='';s.bottom='';s.width='';s.maxWidth='';
     if($('model-tile').hidden){rowForm(row,ROW_FORMS[0]);return 'top';}
-    var w=box.clientWidth,b0=box.getBoundingClientRect(),L=14,low=12,tp=ttxTargetRect(),jump=jumpRoom();
-    TOP_TILES.forEach(function(id){var p=$(id),r=p&&!p.hidden?p.getBoundingClientRect():null;if(r&&r.width>0){L=Math.max(L,r.right-b0.left+8);low=Math.max(low,r.bottom-b0.top+8);}});
-    L+=jump;   // the jump to Bullba Replays hangs off the row's left end (placeJump): the row keeps that room free of the info panels
-    var R=tp?tp.left-b0.left-8:w-14,under=tp&&tp.height<60?tp.bottom-b0.top+8:null;
+    var w=box.clientWidth,b0=box.getBoundingClientRect(),L=14,tp=ttxTargetRect();
+    var R=tp?tp.left-b0.left-8:w-14,over=tp&&tp.height<60?b0.bottom-tp.top+8:null,low=tp?b0.bottom-tp.top+8:12;
     // The strip on its own line is all a stack changes: with no strip the stacked form is the same as the line.
     var strip=$('fun-strip'),forms=strip&&!strip.hidden?ROW_FORMS:ROW_FORMS.filter(function(f){return !f[0]||f[1];});
     var place=null;
     for(var i=0;i<forms.length&&!place;i++){
       var f=forms[i];rowForm(row,f);
       var rw=rowWidth(row,f[2]),cx=(w-rw)/2;
-      if(!f[2]&&cx>=L&&cx+rw<=R)place={left:null,top:null,how:'top'};
-      // A narrow form takes the whole band (width R-L), so it starts at the band's left edge: centred by its own natural width it
-      // ran past the band's right end into the target's panel (12.11: seen once the ⌖-less strip left the row, BACKLOG 92).
-      else if(rw<=R-L)place={left:f[2]?L:L+(R-L-rw)/2,top:null,how:'top',width:f[2]?R-L:0};
-      else if(under!==null&&rw<=w-14-L)place={left:f[2]?L:w-14-rw,top:under,how:'under',width:f[2]?w-14-L:0};
+      if(!f[2]&&cx>=L&&cx+rw<=R)place={left:null,bottom:null,how:'top'};
+      // A narrow form takes the whole band (width R-L), so it starts at the band's left edge (12.11, BACKLOG 92).
+      else if(rw<=R-L)place={left:f[2]?L:L+(R-L-rw)/2,bottom:null,how:'top',width:f[2]?R-L:0};
+      else if(over!==null&&rw<=w-14-L)place={left:f[2]?L:w-14-rw,bottom:over,how:'under',width:f[2]?w-14-L:0};
     }
-    if(!place)place={left:14+jump,top:low,how:'low',width:f[2]?Math.max(rw,L-jump-22):0};
+    if(!place)place={left:14,bottom:low,how:'low',width:f[2]?Math.max(rw,w-28):0};
     if(place.left!==null){s.left=place.left+'px';s.transform='none';}
-    if(place.top!==null)s.top=place.top+'px';
+    if(place.bottom!==null)s.bottom=place.bottom+'px';
     if(place.width){s.width=place.width+'px';s.maxWidth=place.width+'px';}
     return place.how;
   }
   function layoutMods(){
     // First: where the row stands decides the band's edge. A row that found no place in the top band beside the target's
     // whole panel folds that panel into its ▤ and is placed again (the folding pattern of the modifier groups).
-    placeJump();   // first too: its width follows the tile's height, and the row's place keeps that width free
     if(layoutModelRow()==='low'&&ttxTargetRect()&&!TTX_TARGET.folded){ttxWith(TTX_TARGET,function(){ttxFold(true);});layoutModelRow();}
-    placeJump();
     // Measured against the model tile's whole ROW since 22.09: the health bar and its ↺ stand in it, so
     // the room left for the group starts to the right of them, not of the tile.
     placeMods(targetMods,$('target-mods-slot'),modelOnScreen()?$('model-row')||$('model-tile'):null);
@@ -10374,8 +10391,9 @@
   // the row instead of overlapping (user, 20.09). Measured, not guessed: the row's width depends on what it shows.
   // ONE rule for both bottom corners (23.09): the pose tile on the left and the characteristics panel on the right
   // (its mirror) each step up above the shooter row when the row would ride over them. Returns whether it rose.
+  // BACKLOG 175: the bottom band holds the collision model's row now, so the bottom-left pose tile steps up above that row.
   function layoutCorner(el){
-    var row=document.querySelector('.shooter-row');if(!el||el.hidden)return false;
+    var row=$('model-row');if(!el||el.hidden)return false;
     el.style.bottom='';
     if(!row||!row.offsetWidth)return false;
     var p=el.getBoundingClientRect(),r=row.getBoundingClientRect();
@@ -10398,19 +10416,35 @@
     var x=Math.round((room/2-SHOOTER_TILE_AT-inRow)*100)/100;
     x=width>room-24?12:Math.max(12,Math.min(room-12-width,x));
     if(row.style.left!==x+'px'){row.style.left=x+'px';row.style.transform='none';}
+    if(row.style.top)row.style.top='';
+  }
+  // THE SHOOTER'S ROW IN THE TOP BAND (BACKLOG 175): where it would ride over what stands at the top - the hit line and cursor
+  // tiles on the left, the shooter's characteristics panel in the corner - it steps down under them (as the model's row did).
+  function shooterRowDrop(){
+    var row=document.querySelector('.shooter-row'),box=$('viewport');
+    if(!row||!box||!row.offsetWidth)return;
+    var r=row.getBoundingClientRect(),b0=box.getBoundingClientRect(),top=null;
+    TOP_TILES.concat(['ttx-panel']).forEach(function(id){var o=$(id),q=o&&!o.hidden?o.getBoundingClientRect():null;
+      if(q&&q.width>0&&q.height>0&&q.right+8>r.left&&q.left-8<r.right&&q.bottom>r.top&&q.top<r.bottom)top=Math.max(top||0,q.bottom-b0.top+8);});
+    var want=top!==null?Math.round(top)+'px':'';
+    if(row.style.top!==want)row.style.top=want;
   }
   function layoutPose(){layoutCorner($('pose-info'));}
   // The characteristics panel: measured in its full form first; raised over the shooter row on a scene lower than
   // ~420 px or narrower than ~720 px it folds into one button instead (spec 3.4.2), the modifier groups' mechanism.
+  // The characteristics panel (the shooter's, top-right since BACKLOG 175): measured in its full form first; where it would
+  // cover the shooter's row on a scene lower than ~420 px or narrower than ~720 px it folds into one button (spec 3.4.2);
+  // on a larger scene the row steps down under it instead (shooterRowDrop).
   function layoutTtx(){
-    var panel=$('ttx-panel'),box=$('viewport');if(!panel||panel.hidden)return;
+    var panel=$('ttx-panel'),box=$('viewport'),row=document.querySelector('.shooter-row');if(!panel||panel.hidden)return;
     ttxFold(false);
-    if(ttxModeOnly){layoutCorner(panel);return;}   // the mode button and its "?" alone fold into nothing
-    var raised=layoutCorner(panel);
-    if(raised&&box&&(box.clientHeight<420||box.clientWidth<720)){ttxFold(true);layoutCorner(panel);}
+    if(ttxModeOnly)return;   // the mode button and its "?" alone fold into nothing
+    if(!box||!row||!row.offsetWidth||!(box.clientHeight<420||box.clientWidth<720))return;
+    var p=panel.getBoundingClientRect(),r=row.getBoundingClientRect();
+    if(p.right+10>r.left&&p.left-10<r.right&&p.bottom>r.top&&p.top<r.bottom)ttxFold(true);
   }
-  // The target's panel (11.11), top-right: whole where it stands clear of the shooter's panel, the shooter row and the pose
-  // tile below it, on a scene of at least 720 x 420 (the shooter's own threshold); else folded into ▤ - the same mechanism.
+  // The target's panel (11.11; bottom-right since BACKLOG 175): whole where it stands clear of the shooter's panel, the
+  // shooter row and the pose tile, on a scene of at least 720 x 420 (the shooter's own threshold); else folded into ▤ - the same mechanism.
   // layoutMods may fold it too, when the model row finds no room beside it.
   function layoutTtxTarget(){
     ttxWith(TTX_TARGET,function(){
@@ -10441,14 +10475,13 @@
   var layoutTask; // no initialiser, as tbParts
   function layoutFrame(){var p=tbParts;tbParts=0;
       if(p&LAYOUT_HEADING)layoutHeading();if(p&LAYOUT_TOOLBAR)layoutToolbar();
-      if(p&(LAYOUT_POSE|LAYOUT_TTX))layoutShooterRow();   // first: both corners are measured against the row
-      if(p&LAYOUT_POSE)layoutPose();
-      // The shooter row decides both corners, so what moves the pose tile lays the panel out again too.
-      if(p&(LAYOUT_POSE|LAYOUT_TTX))layoutTtx();
-      // The top band last (11.11): the target's panel is measured against the shooter's below it, the model row and the
-      // target's modifier group against the target's panel.
-      if(p&(LAYOUT_MODS|LAYOUT_POSE|LAYOUT_TTX)){layoutTtxTarget();layoutMods();}}
+      // BACKLOG 175: the top band - the shooter's row, the shooter's panel in the corner (folds first on a small scene), then
+      // the row steps down under what still covers it; the bottom band - the target's panel, the model's row and the target's
+      // group against it; the bottom-left pose tile last, above the model's row.
+      if(p&(LAYOUT_POSE|LAYOUT_TTX)){layoutShooterRow();layoutTtx();shooterRowDrop();}
+      if(p&(LAYOUT_MODS|LAYOUT_POSE|LAYOUT_TTX)){layoutTtxTarget();layoutMods();layoutPose();}}
   window.addEventListener('resize',function(){scheduleLayout();}); // not the handler itself: the Event would be read as a mask
+  window.addEventListener('resize',placeAsks);
   // Closing on a click outside is written out here: the settings menu has no such handler to reuse. Every
   // popover of the page is a .toolbar-more <details>, the toolbar's own and the modifier groups' alike, and
   // the battle list of the heading tile rides on the same handler rather than bringing a third mechanism.
@@ -10457,12 +10490,10 @@
   // by the time this runs, and `contains(e.target)` then read that click as one from outside and closed the
   // menu under the user. composedPath() is taken when the dispatch starts, so it still names the menu.
   function clickedIn(e,box){var path=e.composedPath?e.composedPath():null;return path&&path.length?path.indexOf(box)>=0:box.contains(e.target);}
-  document.addEventListener('click',function(e){document.querySelectorAll('.toolbar-more[open]').forEach(function(d){if(!clickedIn(e,d))d.open=false;});
-    var pick=document.querySelector('.heading-pick');
-    if(pick&&!$('battle-list').hidden&&!clickedIn(e,pick))openBattleList(false);});
-  layoutHeading();layoutToolbar();layoutShooterRow();layoutPose();layoutTtx();layoutTtxTarget();layoutMods();
+  document.addEventListener('click',function(e){document.querySelectorAll('.toolbar-more[open]').forEach(function(d){if(!clickedIn(e,d))d.open=false;});});
+  layoutHeading();layoutToolbar();layoutShooterRow();layoutTtx();shooterRowDrop();layoutTtxTarget();layoutMods();layoutPose();
   if(host.interrupted){$('host-note').hidden=false;$('host-note').textContent='The previous session was interrupted during “'+host.interrupted.action+'» ('+(host.interrupted.host==='game'?'in the game':'in the browser')+', '+new Date(host.interrupted.at).toLocaleString('en-GB')+'). Mention this when reporting.';}
-  (function(){var pv=$('app-version').getAttribute('data-version');if(pv!=='dev')$('app-version').textContent=pv;}());
+  (function(){var pv=pageVersion();if(pv!=='dev')topLine.setVersion(pv);}());
   host.done();
   // The catalogue is read once at start when the fragment names a vehicle, whatever the remembered mode is.
   restoreSidebar();
@@ -10533,6 +10564,7 @@
       var ask=host.game&&!w.running&&(w.forced||show&&!w.asked&&spec.mayAsk(s));
       w.ask(ask?s:null,count,total);
       if(spec.after)spec.after(w,s,count,total);
+      w.share=show?count/Math.max(1,total):null;sweepsBusy();
       // What a started sweep waits for (the mod's 'waiting', BACKLOG 55): one more point of the bar's tooltip.
       var wait=running&&s?sweepWaitWords(s.waiting):'';
       var key=show?count+'/'+total+'/'+wait:'';
@@ -10552,6 +10584,7 @@
       var go=$(id+'-go');go.textContent=words[2]||'';go.hidden=!words[2];
       $(id+'-later').textContent=words[2]?'Later':'OK';
       if(box.hidden)box.hidden=false;
+      placeAsks();   // under the top line's Settings button
     };
     $(id+'-go').onclick=function(){w.running=true;w.forced=false;w.saidAt=Date.now();$(id+'-ask').hidden=true;openSentAt=0;sweepTick();
       sendCommand('sweepStart',spec.command);w.paint(w.state);};
@@ -10559,6 +10592,8 @@
     $(id+'-stop').onclick=function(){w.running=false;w.saidAt=Date.now();w.asked=true;sendCommand('sweepStop',spec.command);w.paint(w.state);};
     return w;
   }
+  // The Settings button's thin bar (S1): the share done of the preparation shown, the characteristics' first
+  function sweepsBusy(){var w=[typeof ttxSweep!=='undefined'?ttxSweep:null,typeof modelsSweep!=='undefined'?modelsSweep:null].filter(function(x){return x&&x.share!=null;})[0];settingsBusy(w?w.share:null);}
   // What a started sweep waits for, in words (the progress file's 'waiting', BACKLOG 55); '' when nothing holds it.
   function sweepWaitWords(w){
     if(!w)return '';

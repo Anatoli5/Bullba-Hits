@@ -174,6 +174,8 @@ function verdictModule(appSource, deps, rowsSource) {
     takeFunction(appSource, 'queueVerdicts'),
     takeFunction(appSource, 'drainVerdicts'),
     takeFunction(appSource, 'verdictStatus'),
+    // the page's stamped version (BACKLOG 171: on <html data-version>, app.js pageVersion): this tool's own reading
+    'function pageVersion(){return $(\'app-version\').getAttribute(\'data-version\')||\'dev\';}',
     'return {queueVerdicts:queueVerdicts,pending:function(){return verdictQueue.length>0||verdictBusy;},lines:function(){return verdictLines;}};'
   ];
   const names = ['$', 'console', 'document', 'window', 'setTimeout', 'ArmorInspectorData', 'ArmorShotContext',
