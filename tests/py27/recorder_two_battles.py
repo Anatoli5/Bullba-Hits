@@ -619,6 +619,7 @@ def run(temp):
     presentation.open_in_game = lambda path, fragment='': opened.append(fragment)
     mod.picker_descriptor = lambda type_name: descriptor(type_name)
     recorder.request_vehicle = lambda descr, source: requested.append((descr.type.name, source))
+    mod._probe_asked = True     # the first open's one-time '&probe=upload' (probe_fragment) is not what these checks are about
     try:
         hangar.isPresent, hangar.item = (lambda: True), NS(descriptor=NS(type=NS(name='usa:A1_Entry')))
         preview.isPresent = lambda: True

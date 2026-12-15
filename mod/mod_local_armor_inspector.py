@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.52'
+VERSION = '1.53'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -1876,7 +1876,8 @@ def open_viewer():
     asked for (on_hangar_vehicle); a previewed one is asked for here (owned - its hangar configuration, else the top one,
     picker_descriptor). The page opens waiting for that vehicle: if its export is still queued, it goes first (page_waits).
     The hangar's own vehicle is marked 'hangar=1' (BACKLOG 178, the user 13.12): the page opens on the newest battle's
-    hits instead when that battle was played in it (web/shot-route.js opening); a previewed vehicle is not marked."""
+    hits instead when that battle was played in it (web/shot-route.js opening); a previewed vehicle is not marked - the
+    preview owner holding the hangar's own vehicle (the post-battle screen, 2.4.2.1) counts as the hangar (shown_vehicle)."""
     try:
         from local_armor_inspector.presentation import open_in_game
         type_name, source = shown_vehicle()
@@ -1955,16 +1956,28 @@ def shown_vehicle():
     CurrentVehicle.g_currentPreviewVehicle (a _CurrentPreviewVehicle: isPresent() = item is not None) holds the vehicle
     of the vehicle preview / Vehicle Hub, which clears it on exit (VehicleHubState._onExited -> selectNoVehicle(),
     2.4.1.1 bytecode); g_currentVehicle stays the hangar's during a preview. Read by getattr, so a client without the
-    preview owner falls back to the hangar. One log line names the source."""
+    preview owner falls back to the hangar. One log line names the source.
+
+    The preview owner holding the hangar's own vehicle type is the hangar's vehicle (BACKLOG 178, the user 14.12): from
+    2.4.2.1 the post-battle results screen puts the battle's vehicle there (battle_results/states.pyc
+    PostBattleResultsEntryProto._onEntered -> g_currentPreviewVehicle.selectVehicle(vehicle.intCD, ...), the inventory
+    copy of the vehicle played; _onExited and RandomHangar._onShown clear it; 2.4.2.1 bytecode), so right after a battle
+    the button found a 'preview' of the very tank selected in the hangar. The model asked for is the same either way
+    (picker_descriptor: an owned vehicle's hangar configuration, which the hangar hook has already asked for)."""
     try:
         import CurrentVehicle
-        for owner, source in ((getattr(CurrentVehicle, 'g_currentPreviewVehicle', None), 'preview'),
-                              (CurrentVehicle.g_currentVehicle, 'hangar')):
+        def type_of(owner):
             item = owner.item if owner is not None and owner.isPresent() else None
-            if item is not None and item.descriptor is not None:
-                type_name = str(item.descriptor.type.name)
-                LOG.info('Bullba Hits opens on %s, the %s vehicle', type_name, source)
-                return type_name, source
+            return str(item.descriptor.type.name) if item is not None and item.descriptor is not None else None
+        hangar = type_of(CurrentVehicle.g_currentVehicle)
+        preview = type_of(getattr(CurrentVehicle, 'g_currentPreviewVehicle', None))
+        if preview is not None and preview != hangar:
+            LOG.info('Bullba Hits opens on %s, the preview vehicle', preview)
+            return preview, 'preview'
+        if hangar is not None:
+            LOG.info('Bullba Hits opens on %s, the hangar vehicle%s', hangar,
+                     ' (also in the preview owner: the post-battle screen or its own preview)' if preview else '')
+            return hangar, 'hangar'
     except Exception:
         LOG.exception('Hangar vehicle unavailable; the viewer opens on the battles')
     return None, None

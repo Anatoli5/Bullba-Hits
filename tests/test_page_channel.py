@@ -616,6 +616,72 @@ class PickerDescriptorTests(unittest.TestCase):
             modmain.export_picked_vehicle('germany:G42_Maus')
 
 
+class ModsListButtonTests(unittest.TestCase):
+    """BACKLOG 178: the mods list button marks the hangar's own vehicle 'hangar=1' (the page then opens on the newest
+    battle's hits when it was played in it, web/shot-route.js opening, tests/test_hits_opening.cjs); a real preview of
+    another vehicle opens on that vehicle and asks for its model (BACKLOG 93).
+
+    The user's case of 14.12.2026 19:55 (client 2.4.2.1, build 1.52): after a battle in his K-91 the button opened the
+    vehicle list - the post-battle results screen (battle_results/states.pyc PostBattleResultsEntryProto._onEntered,
+    2.4.2.1 bytecode) puts the battle's own vehicle into g_currentPreviewVehicle, so the preview owner held the very
+    vehicle selected in the hangar and the mod took it for a preview."""
+
+    K91 = 'ussr:R144_K_91'
+
+    def owner(self, type_name):
+        item = types.SimpleNamespace(descriptor=types.SimpleNamespace(type=types.SimpleNamespace(name=type_name)))
+        return types.SimpleNamespace(isPresent=lambda: type_name is not None, item=item if type_name else None)
+
+    def press(self, hangar, preview):
+        """The button pressed in this lobby state: (fragment opened, model requests, the log line naming the source)."""
+        opened, requested, prioritised = [], [], []
+        current = types.ModuleType('CurrentVehicle')
+        current.g_currentVehicle, current.g_currentPreviewVehicle = self.owner(hangar), self.owner(preview)
+        recorder = types.SimpleNamespace(request_vehicle=lambda descr, source: requested.append((descr, source)),
+                                         prioritise=prioritised.extend)
+        with patch.dict(sys.modules, dict(TOP_LEVEL, CurrentVehicle=current)), \
+                patch.object(modmain, '_recorder', recorder), patch.object(modmain, 'UPLOAD_PROBE', False), \
+                patch.object(modmain, 'picker_descriptor', lambda type_name: 'descr:' + type_name), \
+                patch.object(presentation, 'open_in_game', lambda path, fragment='': opened.append(fragment)), \
+                self.assertLogs('local.armor_inspector', 'INFO') as logs:
+            modmain.open_viewer()
+        line = [m for m in logs.output if 'Bullba Hits opens on' in m]
+        return opened, requested, line
+
+    def test_after_a_battle_the_post_battle_preview_of_the_hangar_vehicle_opens_its_hits(self):
+        # 14.12 19:55: the preview owner holds the hangar's own K-91, the newest battle was played in it
+        opened, requested, line = self.press(self.K91, self.K91)
+        self.assertEqual(opened, ['host=game&vehicle=ussr-R144_K_91&hangar=1'])
+        self.assertEqual(requested, [])                    # the hangar hook already asked for its model
+        self.assertEqual(len(line), 1)
+        self.assertIn('the hangar vehicle', line[0])
+
+    def test_a_preview_of_another_vehicle_opens_its_list_and_asks_for_its_model(self):
+        opened, requested, line = self.press(self.K91, 'germany:G56_E-100')
+        self.assertEqual(opened, ['host=game&vehicle=germany-G56_E-100'])
+        self.assertEqual(requested, [('descr:germany:G56_E-100', 'preview')])
+        self.assertIn('the preview vehicle', line[0])
+
+    def test_no_preview_the_hangar_vehicle_is_marked(self):
+        opened, requested, line = self.press(self.K91, None)
+        self.assertEqual((opened, requested), (['host=game&vehicle=ussr-R144_K_91&hangar=1'], []))
+        self.assertIn('the hangar vehicle', line[0])
+
+    def test_a_preview_with_no_hangar_vehicle_is_a_preview(self):
+        opened, requested, _ = self.press(None, self.K91)
+        self.assertEqual((opened, requested), (['host=game&vehicle=ussr-R144_K_91'], [('descr:ussr:R144_K_91', 'preview')]))
+
+    def test_no_vehicle_at_all_opens_the_battles(self):
+        opened = []                                        # nothing is logged here, so press() (assertLogs) is not used
+        current = types.ModuleType('CurrentVehicle')
+        current.g_currentVehicle, current.g_currentPreviewVehicle = self.owner(None), self.owner(None)
+        with patch.dict(sys.modules, dict(TOP_LEVEL, CurrentVehicle=current)), patch.object(modmain, '_recorder', None), \
+                patch.object(modmain, 'UPLOAD_PROBE', False), \
+                patch.object(presentation, 'open_in_game', lambda path, fragment='': opened.append(fragment)):
+            modmain.open_viewer()
+        self.assertEqual(opened, ['host=game'])
+
+
 class GunDispersionBackfillTests(unittest.TestCase):
     """Records older than 0.6.29 carry no gunDispersion; the descriptor still has it."""
 

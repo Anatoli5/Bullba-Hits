@@ -2,6 +2,10 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.53 (2026-12-15)
+
+- Hits: right after a battle the mods list button opens that battle's hits again when its vehicle is still selected in the garage (client 2.4.2.1 made it open the vehicle list).
+
 ## 1.52 (2026-12-14)
 
 - Hits and Replays: one top line in both pages - the Hits / Replays buttons with the page's name and version, the battle tile with its list, the page's quick settings, Settings, the window buttons and help; the Hits / Replays buttons switch pages.
