@@ -2474,6 +2474,24 @@
       rec.part = rec.parts[0] || null;
       vehicles.push(rec);
     });
+    // 17.12 (J2): outside the game a vehicle read from the game files after the scene was built replaces its box (or a
+    // prepared file of another client) in place - its parts drawn again, the colours, the muzzles and the list redone
+    lateVehicles = function (key, md) {
+      var changed = false;
+      models[key] = md; delete geos[key];
+      vehicles.forEach(function (rec) {
+        rec.parts.forEach(function (p, i) {
+          if ((p.life.key || p.life.type) !== key) return;
+          var np = buildPart(rec, p.life);
+          np.group.visible = p.group.visible; np.view = p.view;
+          if (rec.veiled) { np.mat.colorWrite = false; np.mat.depthWrite = false; }
+          if (p.group.parent) p.group.parent.remove(p.group);
+          rec.parts[i] = np; if (rec.part === p) rec.part = np; changed = true;
+        });
+      });
+      if (!changed) return;
+      setVehicleColor(); computeMuzzles(); renderList(true);
+    };
     function buildPart(rec, life) {
       var modelKey = life.key || life.type, md = models[modelKey] || { model: false }, role = rec.role;
       var mat = hitsMaterial(TEAM_COLOR[role]);
@@ -3843,7 +3861,11 @@
   // the replay's time, the gameTime a Hits battle made from this replay stamps (replay_records.game_time); Hits looks the
   // hit up by attacker, target and that time (web/app.js openShot). In the game the mod opens or tells Hits' window
   // ('openHits'), outside it this window goes to Hits' page.
-  function hitsKnown() { return !!(INDEX && Array.isArray(INDEX.battles) && INDEX.battles.some(function (x) { return x && x.id === BID; })); }
+  function hitsKnown() {
+    if (INDEX && Array.isArray(INDEX.battles) && INDEX.battles.some(function (x) { return x && x.id === BID; })) return true;
+    // 17.12 (J2): outside the game Hits builds a battle of any replay of the folder itself (web/battle/build-page.js)
+    return !!(outside() && window.BullbaBuiltBattle && FILES && (FILES.files || []).some(function (f) { return f && (f.id === BID || f.battle === BID); }));
+  }
   // a row's shot in the pages' common words (21.11, BACKLOG 118: also this page's 'shot' fragment value, openShotParam):
   // {at: the hit on the server's clock, attacker, target, focus: the vehicle whose list it is}, or null
   function shotParam(row, id) {
@@ -3894,7 +3916,7 @@
   var shotView = null, episodeSpeed = null;
   function shotViewer() {
     if (shotView || !window.BullbaShotView || !window.ArmorViewer || !battle) return shotView;
-    var known = INDEX && Array.isArray(INDEX.battles) && INDEX.battles.some(function (x) { return x && x.id === BID; });
+    var known = hitsKnown();
     shotView = BullbaShotView.create({ view: $('view'), camera: camera, renderer: renderer, battle: battle, hitsBattle: known ? BID : null, battleId: BID, dataBase: BASE,
       vehicle: function (id) { return fxById[id] || null; },
       // the vehicle as it is at time `at` (its span's part: model, groups), null when not known then (BACKLOG 128)
@@ -4844,6 +4866,7 @@
     var arena = b.meta.map, gameplay = b.meta.gameplay;
     return MapBuildPage.obtain({ arena: arena, gameplay: gameplay, minimapFit: !!MapBuild.MINIMAP_RENDERED[arena], rawRoot: BASE + 'mapraw/', builderBase: PAGE_BASE + 'playback/',
       client: FILE && FILE.record && FILE.record.client || null, ask: host.canSend() ? askMap : null,
+      reader: !host.canSend() && GAMEV ? GAMEV.reader : null,   // 17.12: outside the game the map's files through the game folder
       maxTexture: renderer.capabilities.maxTextureSize,   // 23.11: the objects' atlas fits this renderer (mapbuild9.js fitAtlas)
       extent: settingStore.peek($('sel-extent')) === 'chunks' ? 'chunks' : null,   // 29.11 (BACKLOG 148): Settings > outside's extent
       progress: function (text) { $('msg').textContent = text; } }).then(function (r) {
@@ -4992,7 +5015,8 @@
         if (!configOf[t] || !configOf[t].compDescr) { m[t].reason = 'no recorded descriptor'; return false; }
         return true;
       });
-      if (!missing.length || !host.canSend()) return m;
+      if (!host.canSend()) return outsideVehicles(raw, m, configOf);   // 17.12 (J2): the game files instead of the mod
+      if (!missing.length) return m;
       $('msg').textContent = 'Preparing the models of ' + missing.length + ' vehicle' + (missing.length > 1 ? 's' : '') + '...';
       var rows = missing.map(function (t) { return { type: configOf[t].type, descr: configOf[t].compDescr }; });
       // the wait ends when every asked variant is listed as made or as not made (the mod's word, or its variants file)
@@ -5005,6 +5029,45 @@
         return m2; }); }, function () { return m; });
     });
     });
+  }
+
+  // 17.12.2026 (BACKLOG 111 / 131 part J2): outside the game a vehicle the mod never prepared - or prepared under another
+  // client than the replay's or the installed one - is read from the game folder (web/playback/vehicle-files.js over
+  // part E's BattleVehicles, in a worker, kept in IndexedDB). What IndexedDB holds is drawn at once; the rest is drawn as
+  // a box (or from the older prepared file) and replaced in the scene as each is read (lateVehicles), so the battle is
+  // shown without waiting for them. A prepared file current for the replay's or the installed client stays first.
+  var lateVehicles = null;
+  function outsideVehicles(raw, m, configOf) {
+    if (!GAMEV || !window.BullbaPlaybackVehicles || !window.BullbaGameFolder) return m;
+    raw = raw || {};
+    var installed = clientVersion(GAMEV.client), replayClient = FILE && FILE.defsVersion || null, wants = [];
+    Object.keys(m).forEach(function (k) {
+      var c = configOf[k], veh = raw[k] && raw[k].veh;
+      if (!c || !c.compDescr) return;
+      if (m[k].model && veh && [installed, replayClient].indexOf(clientVersion(veh.clientVersion)) >= 0) return;
+      wants.push({ key: k, compact: c.compDescr });
+    });
+    if (!wants.length) return m;
+    var job = BullbaPlaybackVehicles.obtain(GAMEV.reader, wants, { client: GAMEV.client });
+    function take(k, doc) {
+      var md; try { md = vehicleModel(doc.veh, doc.models); } catch (e) { console.warn('Bullba Replays: vehicle ' + k + ' from the game files: ' + e.message); return null; }
+      md.from = 'game files';
+      raw[k] = { veh: doc.veh, models: doc.models };   // the hits are placed on it too (effects) when it is here in time
+      return md;
+    }
+    return job.cached.then(function (got) {
+      Object.keys(got).forEach(function (k) { var md = take(k, got[k]); if (md) m[k] = md; });
+      if (wants.some(function (w) { return !got[w.key]; })) {
+        job.later(function (k, doc, err) {
+          if (got[k]) return;
+          if (!doc) { if (m[k] && !m[k].model) m[k].reason = 'not in the game files: ' + err; return; }
+          var md = take(k, doc); if (!md) return;
+          m[k] = md;
+          if (lateVehicles) lateVehicles(k, md);
+        }).catch(function (e) { console.warn('Bullba Replays: the vehicles could not be read from the game files: ' + (e && e.message || e)); });
+      }
+      return m;
+    }, function () { return m; });
   }
 
   // ------------------------------------------------------------------ the battle file: data/playback/<id>.js
@@ -5050,6 +5113,35 @@
       listeners.push(listen); again();
     });
   }
+  // 17.12.2026 (BACKLOG 111, part F2): outside the game (an ordinary browser, no mod to ask) the page reads the game's
+  // folder itself - given once (web/game-folder.js: the prompt stands where the message line is), then the replays list
+  // (replay-files.js scan), each battle's file (battleInfo), its source and definitions (battle-page.js) and the map's
+  // files (mapbuild-page.js) come through its reader. In the game none of this runs (host.canSend()).
+  var GAME = null, GAMEV = null;
+  function outside() { return !host.canSend() && !!window.BullbaGameFolder && !!window.BullbaReplayFiles; }
+  function gameFolder() {
+    if (GAME) return GAME;
+    var m = $('msg'), was = m.textContent;
+    GAME = BullbaGameFolder.stored().then(function (rd) {
+      if (rd) return rd;
+      m.textContent = '';
+      return BullbaGameFolder.open({ parent: document.body, what: 'Bullba Replays' }).then(function (r) { if (!m.textContent) m.textContent = was; return r; });
+    }).then(function (rd) {
+      return rd.text('version.xml').catch(function () { return ''; }).then(function (t) {
+        var v = /<version>([^<]*)<\/version>/.exec(t);
+        return (GAMEV = { reader: rd, client: v ? v[1].trim() : null });
+      });
+    });
+    return GAME;
+  }
+  function outsideFile(bid) {
+    return gameFolder().then(function (g) {
+      $('msg').textContent = 'Reading the replay file...';
+      return Promise.resolve(FILES || loadFiles()).then(function (files) {
+        return BullbaReplayFiles.battleInfo(g.reader, bid, files, { client: g.client });
+      });
+    }).then(function (b) { if (b && b.error) { var e = new Error(b.error); e.final = true; throw e; } return b; });
+  }
   function ask(bid) {
     if (!host.canSend()) return Promise.resolve(false);
     return host.send('bullba_hits', { action: 'playback', battleId: bid }).then(function () { return true; }, function (e) { console.warn('Bullba Hits playback command failed: ' + e.message); return false; });
@@ -5070,10 +5162,10 @@
     return w.then(function (v) { return v || readFile(bid); });
   }
   function battleFile(bid, token) {
-    return readFile(bid).catch(function () {
+    return (outside() ? outsideFile(bid) : readFile(bid).catch(function () {
       if (!host.canSend()) throw new Error('This battle is not prepared for the 3D replay yet. Open it here from Bullba Hits in the game once.');
       return untilMade(bid);
-    }).then(function (b) {
+    })).then(function (b) {
       if (token != null && token !== choiceToken) throw { cancelled: true };
       return confirmMode(bid, BullbaReplayMode.opening(modeFor(bid, b), true)).then(function (ok) {
         if (!ok || (token != null && token !== choiceToken)) throw { cancelled: true };
@@ -5085,8 +5177,9 @@
   // them again (playback.current checks they are there) and says so
   function battleBuilt(info, force) {
     var o = { info: info, dataBase: BASE + 'data/', builderBase: PAGE_BASE + 'playback/', force: !!force, progress: function (m) { $('msg').textContent = m; } };
+    if (GAMEV && outside()) o.reader = GAMEV.reader;   // 17.12: outside the game the source through the folder's reader
     return BattlePage.obtain(o).catch(function (e) {
-      if (!e.missing) throw e;
+      if (!e.missing || o.reader) throw e;
       if (!host.canSend()) throw new Error('The replay files of this battle are missing. Open it here from Bullba Hits in the game once.');
       return untilMade(info.id).then(function () { $('msg').textContent = 'Opening the replay...'; return BattlePage.obtain(o); });
     });
@@ -5536,6 +5629,9 @@
   // `later(files)` gets it when it differs (the selector repainted)
   var FILES_AGAIN = [1500, 5000, 15000];
   function loadFiles(later) {
+    // 17.12: outside the game the replays folder itself (the mod's list is as old as its last scan in the game)
+    if (outside()) return gameFolder().then(function (g) { return BullbaReplayFiles.scan(g.reader, { client: g.client }); }).catch(function (e) {
+      console.warn('Bullba Replays: the replays folder could not be read: ' + (e && e.message || e)); return null; });
     var now = loadData('data/replay-files.js', 'replayFiles').catch(function () { return null; });
     if (!host.canSend()) return now;
     host.send('bullba_hits', { action: 'replayFiles' }).catch(function (e) { console.warn('Bullba Hits replayFiles failed: ' + e.message); });

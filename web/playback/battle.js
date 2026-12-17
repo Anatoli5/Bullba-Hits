@@ -10,7 +10,9 @@
    effects(collector, battle, defs, info, docs) -> adds hits, marks, muzzles to the battle. */
 (function () {
   'use strict';
-  var FORMAT = 13;                // 13, 12.12-13.12 (BACKLOG 142, outputs/onslaught-points-2026-12-12.md): Onslaught's points
+  var FORMAT = 14;                // 14, 17.12: the component type base read also from a gapped own vehicle (own hit
+                                  // directions of 7 of 95 battles), a shell ended by a map object's ShotsReceiver
+                                  // 13, 12.12-13.12 (BACKLOG 142, outputs/onslaught-points-2026-12-12.md): Onslaught's points
                                   // of interest - place, kind and radius (battle.points), their state over time
                                   // (pointStates) and the actions used (pointUses)
                                   // 12, 29.11 (outputs/tracer-gun-agreement-2026-11-29.md): each shot's gunIndex (shotFields
@@ -268,7 +270,9 @@
       this.tracers.set(key, [t, a.shooterID, a.refStartPoint.slice(), a.velocity.slice(), a.gravity, a.isRicochet || 0,
         a.shellTypeIdx === undefined ? -1 : a.shellTypeIdx, +(a.shellCaliber || 0), a.effectsIndex === undefined ? null : a.effectsIndex,
         Number.isFinite(+a.gunIndex) ? +a.gunIndex : 0]);
-    } else if (k === 'method' && (ev.name === 'explodeProjectile' || ev.name === 'stopTracer')) {
+    } else if ((k === 'method' && (ev.name === 'explodeProjectile' || ev.name === 'stopTracer')) ||
+        (k === 'component_method' && ev.component === 'ShotsReceiver' && ev.name === 'receiveShot')) {
+      // receiveShot (17.12): a shell that ends on a map object with that component, sent instead of explodeProjectile
       a = ev.args;
       // the first tracer of this shotID's chain (the shot, then its ricochets) still without an end takes it
       var ends = this.ends, endKey = (this.live.get(a.shotID) || [a.shotID]).filter(function (k) { return !ends.has(k); })[0];
@@ -277,8 +281,8 @@
       // of 21 entries: bits 31-16 the chunk id (chunkId above), 15-8 the item index's LOW byte, 7-0 the material kind (71 a
       // tree, 73 a fragile or a structure's first module, 75.. further modules). A stopTracer has no list (null). Decoded by
       // shot-context.js explosionObjects, the same function Hits reads its records with
-      var dd = ev.name === 'explodeProjectile' ? shotContext().explosionObjects(a.damagedDestructibles || []) : null;
-      if (endKey !== undefined) ends.set(endKey, [t, a.endPoint.slice(), dd]);
+      var dd = ev.name !== 'stopTracer' ? shotContext().explosionObjects(a.damagedDestructibles || []) : null;
+      if (endKey !== undefined) ends.set(endKey, [t, (a.endPoint || a.hitPoint).slice(), dd]);
     } else if (k === 'method' && ent === 'Vehicle' && ev.name === 'showDamageFromShot') {
       a = ev.args;
       var points = (a.hitPoints || []).map(function (q) { return [BigInt(q.segment), +(q.caliber || 0), Math.trunc(num(q.networkID || 0)), q.shellType === undefined ? -1 : q.shellType]; });
@@ -995,7 +999,8 @@
     pl.forEach(function (p) {
       var md = (doc.models || {})[p.modelKey];
       if (!md) return;
-      var m = new Model(md), res = p.resource || md.resource, box = boxes[res];
+      // 17.12 (J2): a part read from the game files outside the game carries its own client box (vehicle-files.js)
+      var m = new Model(md), res = p.resource || md.resource, box = boxes[res] || (veh.from === 'game files' && Array.isArray(p.clientBox) && p.clientBox.length === 6 ? [p.clientBox.slice(0, 3), p.clientBox.slice(3, 6)] : null);
       var grp = p.name === 'turret' ? 1 : (p.name === 'gun' ? 2 : 0);
       var off = grp === 1 ? tt.slice(12, 15) : (grp === 2 ? gt.slice(12, 15) : [0, 0, 0]);
       out.parts[p.id] = { model: m, box: box || m.vertexBox, approx: !box, tr: p.transform, off: off, grp: grp };
@@ -1095,5 +1100,33 @@
   var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, deathAt:deathAt, wreckFrom:wreckFrom, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer, poiPoints: poiPoints, POI_KINDS: POI_KINDS, poiStates: poiStates, poiUses: poiUses, poiStateAt: poiStateAt, poiApplication: poiApplication, POI_ACTION: POI_ACTION,
     DELAY: DELAY, AIM_HALF: AIM_HALF, AIM_TURN: AIM_TURN, AIM_SLIDE: AIM_SLIDE, SPOT_AHEAD: SPOT_AHEAD, posSpan: posSpan, gunSpan: gunSpan, aimWhy: aimWhy, spreadTicks: spreadTicks, TICK: TICK, IN_FLIGHT: IN_FLIGHT, aimAt: aimAt, aimTable: aimTable, aimBlend: aimBlend,
     setInflate: function (fn) { inflate = fn; } };
+  // the hit point geometry, also the rebuilt hit scene's (web/battle/scene.js)
+  Object.assign(api, { Model: Model, decodeSegment: decodeSegment, collideHitPoint: collideHitPoint, facing: facing });
+  // 17.12 (BACKLOG 111): which client's definitions fit a replay - the replay header's version does not tell (several
+  // definitions files of one version as the client's packages changed): the one leaving the fewest events undecoded.
+  // list: [{name, value}] in the order of preference; the first that leaves none is taken at once (one decode)
+  function undecoded(defs, stream) {
+    var n = 0, NO = 'no synchronous inflate in the page';
+    // as build decodes: the battle results and arena updates stay undecoded with every definitions file (not counted)
+    D.setInflate(function () { throw new Error(NO); });
+    try {
+      new D.Decoder(defs.schemaObject || (defs.schemaObject = new D.Schema(defs.schema)), { skip: new Map(LEAN_TYPES), skipProperties: LEAN_PROPERTIES })
+        .decode(stream, function (ev) {
+          if (ev.error && String(ev.error).indexOf(NO) >= 0) return;
+          if (ev.ev === 'undecoded' || ev.ev === 'component_undecoded' || (ev.note && /no \.def|beyond/.test(ev.note))) n++;
+        });
+    } catch (e) { return Infinity; }
+    return n;
+  }
+  function fittingDefs(list, stream) {
+    var best = null;
+    for (var i = 0; i < list.length; i++) {
+      var n = undecoded(list[i].value, stream);
+      if (!best || n < best.undecoded) best = { name: list[i].name, value: list[i].value, undecoded: n };
+      if (n === 0) break;
+    }
+    return best;
+  }
+  Object.assign(api, { undecoded: undecoded, fittingDefs: fittingDefs });
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else self.PlaybackBattle = api;
 })();

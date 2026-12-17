@@ -206,7 +206,7 @@ function links(o) {
   const made = [], R2 = { openLink(name, title, open, tag, icon) { const a = { name, title, open, tag, icon, attr: {}, setAttribute(k, v) { this.attr[k] = v; } }; made.push(a); return a; } };
   const loc = { href: '' }, sent = [];
   const host = { game: !!o.game, canSend: () => !!o.game, send(c, p) { sent.push([c, p]); return Promise.resolve(); } };
-  const env = { BullbaRows: R2, INDEX: o.index, BID: 'b1', battle: { meta: { serverStart: 1000 } }, host, BASE: '../', location: loc };
+  const env = { BullbaRows: R2, INDEX: o.index, BID: 'b1', battle: { meta: { serverStart: 1000 } }, host, BASE: '../', location: loc, outside: () => false, FILES: null };
   const kit = new Function(...Object.keys(env), ['hitsKnown', 'shotParam', 'hitsOpener', 'hitsLink'].map((n) => takeFunction(PBSRC, n)).join('\n') + '\nreturn { hitsLink: hitsLink };')(...Object.values(env));
   return { kit, loc, sent };
 }

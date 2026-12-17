@@ -22,6 +22,9 @@
     if(key==='modelsSweep')return 'data/models-sweep.js';
     // The mod's replay folder (BACKLOG 107, 18.11.2026): its limit and which battles still have their replay.
     if(key==='replays')return 'data/replays.js';
+    // A battle's replay files the mod wrote for Replays (data/playback/<id>.js): Hits builds a battle the mod did not publish
+    // from them in the game (web/battle/build-page.js, 17.12.2026).
+    if(/^playback:[-a-zA-Z0-9_]{1,100}$/.test(key))return 'data/playback/'+key.slice(9)+'.js';
     // A definition of the shared store (BACKLOG 27, 12.11.2026): definitions/<kind>/<content hash>.js beside data/.
     var shared=/^definition:(armor|pitch|static):([a-f0-9]{32}(?:[a-f0-9]{32})?)$/.exec(key);
     if(shared)return 'definitions/'+shared[1]+'/'+shared[2]+'.js';
@@ -36,7 +39,8 @@
       var timer=setTimeout(function(){finish(new Error('Could not read the local file.'));},15000);
       script.onload=function(){finish(entry.received?null:new Error('Data file is corrupted: '+path));};
       // A momentary read failure (file being replaced by the recorder, browser hiccup) gets two retries before it is reported.
-      script.onerror=function(){if(entry.retries<RETRIES){entry.retries++;clearTimeout(timer);script.remove();delete pending[key];setTimeout(function(){read(key,entry.retries).then(resolve,reject);},400);return;}finish(new Error('Not found '+path+'. Open Viewer.html from mods/configs/local.armor_inspector after running the game with the mod.'));};
+      script.onerror=function(){if(entry.retries<RETRIES){entry.retries++;clearTimeout(timer);script.remove();delete pending[key];setTimeout(function(){read(key,entry.retries).then(resolve,reject);},400);return;}
+        var missing=new Error('Not found '+path+'. Open Viewer.html from mods/configs/local.armor_inspector after running the game with the mod.');missing.missing=true;finish(missing);};
       // A fresh URL avoids reusing a snapshot between polls.
       script.src=BASE+path+'?read='+Date.now()+'-'+(++serial);
     });
@@ -184,13 +188,38 @@
     hits.forEach(function(hit){if(hit)settlePrefabs(hit);});
     return value;
   }
+  // A BATTLE THE MOD HAS NOT PUBLISHED (17.12.2026, BACKLOG 131): its file is not there - the page builds it from its replay
+  // (web/battle/build-page.js: the game folder's replay outside the game, the mod's Replays files in it) and reads that as
+  // it reads a published one. Neither there: the read fails as before. A published battle is always read from its file: it
+  // holds what only the in-battle recorder saw. buildProgress(text): the builder's words while it works (app.js).
+  var buildProgress=null;
+  function built(id,error){
+    if(!(error&&error.missing)||!window.BullbaBuiltBattle)throw error;
+    return window.BullbaBuiltBattle.obtain(id,{progress:function(text){if(buildProgress)buildProgress(text,id);}}).then(function(b){
+      if(buildProgress)buildProgress('',id);
+      if(!b)throw error;
+      return expandBattle(b);
+    },function(e){if(buildProgress)buildProgress('',id);throw e;});
+  }
   function readBattle(id){
     // One expansion per read: two callers asking at once share it.
     if(battleReads[id])return battleReads[id];
     var done=function(){delete battleReads[id];};
-    var promise=battleReads[id]=read('battle:'+id).then(withShared);
+    var promise=battleReads[id]=read('battle:'+id).then(withShared,function(error){return built(id,error);});
     promise.then(done,done);
     return promise;
+  }
+  // The battle list: the mod's index; outside the game also the game folder's replays it lacks (build-page.js list), each
+  // a row 'fromReplay' that is built when it is opened.
+  function readIndex(){
+    return read('index').then(function(index){
+      if(!window.BullbaBuiltBattle||!index||!Array.isArray(index.battles))return index;
+      return window.BullbaBuiltBattle.list(index).then(function(rows){
+        if(!rows.length)return index;
+        var battles=index.battles.concat(rows).sort(function(a,b){return (Number(b&&b.startedAt)||0)-(Number(a&&a.startedAt)||0);});
+        return Object.assign({},index,{battles:battles});
+      },function(){return index;});
+    });
   }
   function receive(payload){
     if(!Array.isArray(payload)||payload.length!==2)return;
@@ -473,5 +502,5 @@
   // expandBattle is published so the offline tools that read a battle file straight from disk
   // (tools/check_shot_selection.cjs, tests/test_ballistics.cjs) use this one
   // reader instead of a second copy of the rules.
-  window.ArmorInspectorData={receive:receive,index:function(){return read('index');},battle:readBattle,vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,partBody:partBody,modelIdentity:modelIdentity,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,setBase:function(prefix){BASE=String(prefix||'');}};
+  window.ArmorInspectorData={receive:receive,index:readIndex,battle:readBattle,playback:function(id){return read('playback:'+id);},buildProgress:function(fn){buildProgress=fn||null;},vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,partBody:partBody,modelIdentity:modelIdentity,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,setBase:function(prefix){BASE=String(prefix||'');}};
 }());

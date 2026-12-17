@@ -4,6 +4,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/Replays.html
 !/CHANGELOG.md
 !/THIRD_PARTY.md
 !/mod/
@@ -51,6 +52,7 @@ __pycache__/
 !/tools/build_equipment_catalogue.py
 !/tools/build_vehicle_modes.py
 !/tools/build_battle_modes.py
+!/tools/build_battle_names.py
 !/tools/build_aim_sounds.py
 !/tools/check.py
 !/tools/havok_parity.py

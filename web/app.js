@@ -8506,7 +8506,7 @@
         // battles' to clear; the read made for the Hits list alone writes nothing on the scene.
         if(activeHit?!activeHit.vehicle:!vehiclePick&&pollHow!=='list'){++generation;sceneCleared();renderHits();message('New hits appear here after a battle.');warnings([]);return;}
         renderHits();return;}
-      battles.forEach(function(b){var option=node('option',new Date(b.startedAt*1000).toLocaleDateString('en-GB')+' \u00b7 '+b.map+' \u00b7 '+b.hits);option.value=b.id;$('battles').appendChild(option);});var id=battles.some(function(b){return b.id===prior;})?prior:battles[0].id;$('battles').value=id;
+      battles.forEach(function(b){var option=node('option',new Date(b.startedAt*1000).toLocaleDateString('en-GB')+' \u00b7 '+b.map+(b.hits!=null?' \u00b7 '+b.hits:''));option.value=b.id;$('battles').appendChild(option);});var id=battles.some(function(b){return b.id===prior;})?prior:battles[0].id;$('battles').value=id;
       renderBattleList();syncBattlePick();
       // The open battle is as it was (its revision): nothing to read. A vehicle of it shown without its model yet is looked
       // for again - that fallback used to come back only with a read of the battle another publish caused.
@@ -8523,6 +8523,13 @@
       return loadBattle(id,current&&current.id===id,pollHow);
     }).catch(function(e){$('connection').textContent='No local records';if(!current&&sceneFree()){message(e.message);warnings([e.message]);}}).then(function(){polling=false;pollHow=null;});
   }
+  // A battle the mod has not published is built from its replay when it is opened (local-data.js, 17.12.2026, BACKLOG 131):
+  // its words stand on an empty scene while the builder works, and go when it is done.
+  var buildWords=false;
+  ArmorInspectorData.buildProgress(function(text){
+    if(text&&!activeHit&&!vehiclePick){buildWords=true;message(text,true);}
+    else if(!text&&buildWords){buildWords=false;if(!activeHit)message('');}
+  });
   try{viewer=new ArmorViewer($('viewport'));}catch(e){message('WebGL unavailable: '+e.message);}
   if(viewer)viewer.setAutoFrame($('auto-frame').checked); // OFF by default (user, 22.09; it was on since 18.09)
   if(viewer)viewer.zoomLock=$('zoom-lock').checked;

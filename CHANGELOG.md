@@ -2,6 +2,13 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.54 (2026-12-17)
+
+- Replays and Hits: in some battles the hits on your own vehicle came out of the replay without their damage direction, critical hits and fire - the replay held them, the reader lost them; they are read now. A shell that ends on a wall or building piece of some maps ends there instead of having no end.
+- Hits: a battle without a Bullba Hits record of its own is built from its replay when you open it, and kept by the page; outside the game the battle list also shows every replay of the game folder you gave.
+- Replays outside the game: open `Replays.html` in the Bullba Hits folder in Chrome or Edge, choose the World of Tanks folder once (the page shows which one and refuses a wrong one), and any replay of the game's replays folder plays with the game closed - its battle, its map and every vehicle read from the game's own files (a vehicle not read yet stands as a box for a moment and is drawn as soon as it is read; later visits have them at once), and the shot view and the jumps between Hits and Replays work for these battles too. The page only reads the folder.
+- Hits: a battle built from a replay of another game version says so - its armor, gun and shell figures come from the installed version's files and may differ from the battle's.
+
 ## 1.53 (2026-12-15)
 
 - Hits: right after a battle the mods list button opens that battle's hits again when its vehicle is still selected in the garage (client 2.4.2.1 made it open the vehicle list).

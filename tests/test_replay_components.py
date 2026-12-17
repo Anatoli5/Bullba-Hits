@@ -183,6 +183,18 @@ class ReplayComponentsTests(unittest.TestCase):
         self.assertEqual(table.failures, {})
         self.assertEqual(table.lookup(0x49), (None, None))   # the last id is no member
 
+    def test_type_base_from_a_gapped_own_vehicle(self):
+        # 17.12: OwnVehicle's creation packet of the battle of 16.12.2026 00:50 - its 35 ids come in two runs
+        # ('8f 05 97'), not in one; the base was then left at the default 53 for the stream's 51, and every component of
+        # the battle (hit directions, battle events, fire) was read as another one. Second packet: one run of 35 ('a5').
+        for hexes in ('6200000003700364023300008f059782030084ff07b6010000803f0000803f0101fb6f00000100000000',
+                      '6200000001880184023300 00a582030084ff07c0010000803f0000803f0101fb6f00000100000000'):
+            p = bytes.fromhex(hexes)
+            stream = struct.pack('<IIf', len(p), 0x32, 0.0) + p
+            registry = FakeRegistry({'OwnVehicle': type('S', (), {'members': 34})()})
+            registry.BASE_2_4_1_1 = 53
+            self.assertEqual(rc.calibrate_base(stream, registry), 51)
+
     def test_method_order_comes_from_the_state(self):
         table = rc.ObjectTable(FakeRegistry({'Pair': spec_pair()}))
         # two methods, both present; the state says wire 0 = sorted 1 ('one'), wire 1 = sorted 0 ('none')

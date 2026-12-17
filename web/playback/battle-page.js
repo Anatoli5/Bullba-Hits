@@ -8,7 +8,12 @@
         inflates the source, decodes it, builds the battle and posts it; effects(docs) - docs[type] = {veh, models}, the
         page's own vehicle and model files - places the hit points there, keeps the whole battle in IndexedDB and
         resolves with the hits, marks and muzzles (also put on `battle`).
-   A source or definitions file that cannot be read rejects with err.missing = true (the mod writes them again). */
+   A source or definitions file that cannot be read rejects with err.missing = true (the mod writes them again).
+   17.12.2026 (BACKLOG 111, outside the game): o.reader (web/game-folder.js) and an info made by the page
+   (replay-files.js battleInfo: source.path, defsList) - the source is read through the reader (its size and CRC are the
+   IndexedDB key as before), the worker's scripts too (BullbaGameFolder.worker: the browser refuses importScripts of
+   file://), and the worker takes the definitions file that fits the replay (PlaybackBattle.fittingDefs); its name and
+   the count of events it left undecoded come back as result.defs. */
 (function () {
   'use strict';
   var DB = 'bullba-playback', STORE = 'battles';
@@ -41,17 +46,23 @@
         if (d.cmd === 'build') {
           // shot-context.js first: battle.js decodes an explosion's objects with it (one owner of that decode)
           importScripts(d.base + '../shot-context.js', d.base + 'decoder.js', d.base + 'battle.js');
-          var info = d.info;
-          var defs = data(d.dataBase + 'playback/' + info.defs + '.js', 'playback-defs:' + info.defs);
-          var src = data(d.dataBase + 'playback/' + info.source.file, 'playback-source:' + info.id);
+          var info = d.info, defs = null, fit = null, bytes;
+          if (!d.bytes) defs = data(d.dataBase + 'playback/' + info.defs + '.js', 'playback-defs:' + info.defs);
+          if (d.bytes) bytes = d.bytes;
+          else { var src = data(d.dataBase + 'playback/' + info.source.file, 'playback-source:' + info.id); bytes = PlaybackBattle.unb64(src); src = null; }
           T.load = performance.now() - t; t = performance.now();
-          var bytes = PlaybackBattle.unb64(src); src = null;
           var stream = await PlaybackBattle.source(info.source.kind, bytes, info.id);
           T.source = performance.now() - t; t = performance.now();
+          if (!defs) {   // 17.12: the definitions that fit this replay (outside the game: every client's the mod left)
+            fit = PlaybackBattle.fittingDefs(d.defsList, stream);
+            if (!fit) throw new Error('no definitions of the game\'s data fit this replay');
+            defs = fit.value; info.defs = fit.name;
+            T.defs = performance.now() - t; t = performance.now();
+          }
           var r = PlaybackBattle.build(defs, info, stream);
           T.decode = performance.now() - t;
           state = { defs: defs, info: info, built: r, sig: d.sig, times: T };
-          self.postMessage({ battle: r.battle, times: T });
+          self.postMessage({ battle: r.battle, times: T, defs: fit && { name: fit.name, undecoded: fit.undecoded } });
         } else if (d.cmd === 'effects') {
           var fx = PlaybackBattle.effects(state.built.collector, state.built.battle, state.defs, state.info, d.docs);
           state.times.effects = performance.now() - t; t = performance.now();
@@ -71,28 +82,37 @@
       } catch (err) { self.postMessage({ error: String(err && err.message || err), stack: String(err && err.stack || ''), missing: !!(err && err.missing) }); }
     };
   }
-  function ask(w, msg) {
+  function ask(w, msg, transfer) {
     return new Promise(function (ok, fail) {
       w.onmessage = function (e) {
         var r = e.data;
         if (r.error) { var err = new Error(r.error); err.missing = r.missing; err.workerStack = r.stack; fail(err); } else ok(r);
       };
       w.onerror = function (e) { fail(new Error('battle worker: ' + (e.message || e))); };
-      w.postMessage(msg);
+      w.postMessage(msg, transfer || []);
     });
   }
   window.BattlePage = {
     obtain: async function (o) {
-      var info = o.info, t0 = performance.now(), sig = [info.source.size, info.source.crc, PlaybackBattle.FORMAT].join(':');
+      var info = o.info, t0 = performance.now(), rd = o.reader || null, bytes = null;
+      // outside the game: the source through the game folder's reader (its size and CRC known only once read)
+      if (rd) { try { bytes = await BullbaReplayFiles.source(rd, info); } catch (e) { var m = new Error('The replay file could not be read: ' + (e && e.message || e)); throw m; } }
+      var sig = [info.source.size, info.source.crc, PlaybackBattle.FORMAT].join(':');
       var db = await idb(), rec = o.force ? null : await get(db, info.id);
       if (rec && rec.sig === sig) return { battle: rec.battle, effects: null, lacked: rec.lacked || [], info: { source: 'IndexedDB', ms: +(performance.now() - t0).toFixed(0) } };
       if (o.progress) o.progress('Reading the replay...');   // 23.11 (D1): said only when the replay is really decoded
-      var url = URL.createObjectURL(new Blob(['(' + workerMain.toString() + ')();'], { type: 'text/javascript' }));
-      var w = new Worker(url), done = function () { w.terminate(); URL.revokeObjectURL(url); };
+      var builder = new URL(o.builderBase, base).href, files = null, defsList = null;
+      if (rd) {
+        files = await BullbaGameFolder.scripts(rd, [builder + '../shot-context.js', builder + 'decoder.js', builder + 'battle.js']);
+        defsList = (await BullbaReplayFiles.definitions(rd, info)).map(function (x) { return { name: x.name, value: x.value }; });
+      }
+      var w = BullbaGameFolder.worker(workerMain, files), done = function () { w.stop(); };
       var r;
-      try { r = await ask(w, { cmd: 'build', base: new URL(o.builderBase, base).href, dataBase: new URL(o.dataBase, base).href, info: info, sig: sig }); }
-      catch (e) { done(); throw e; }
-      var result = { battle: r.battle, info: { source: 'built', times: r.times } };
+      try {
+        r = await ask(w, { cmd: 'build', base: builder, dataBase: new URL(o.dataBase, base).href, info: info, sig: sig, bytes: bytes, defsList: defsList }, bytes ? [bytes.buffer] : []);
+      } catch (e) { done(); throw e; }
+      if (r.defs) info.defs = r.defs.name;
+      var result = { battle: r.battle, defs: r.defs || null, info: { source: 'built', times: r.times } };
       result.effects = function (docs) {
         return ask(w, { cmd: 'effects', docs: docs }).then(function (x) {
           done(); Object.assign(result.battle, x.effects); result.info.times = x.times;

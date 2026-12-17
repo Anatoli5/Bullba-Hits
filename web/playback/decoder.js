@@ -627,18 +627,24 @@ function battleResults(p) {
 }
 
 function calibrateBase(stream, schema) {
+  // OwnVehicle's type number = the base: the component without a label whose state lists members + 1 ids - in one run
+  // ('a5') or, the numbers around them being taken, in several ('8f 05 97'; replay_objects.calibrate_base, 17.12)
   const own = schema.comp('OwnVehicle');
   if (!own) return schema.base;
-  const head = 0x80 | (own.members + 3);
-  const pat = [0, 0, head, 0x82];
+  const pat = [0, 0];
   let off = 0; const n = stream.length;
   while (off + 12 <= n) {
     const size = U32(stream, off), ptype = U32(stream, off + 4);
     if (off + 12 + size > n) break;
     if (ptype === 0x32) {
       const p = stream.subarray(off + 12, off + 12 + size);
-      let i = find(p, pat);
-      while (i >= 2) { if (p[i - 2] === 2) return p[i - 1]; i = find(p, pat, i + 1); }
+      for (let i = find(p, pat); i >= 0; i = find(p, pat, i + 1)) {
+        if (i < 4 || p[i - 2] !== 2) continue;
+        const cid = i >= 6 ? U16BE(p, i - 6) : 0; let ids;
+        try { ids = ObjectTable.prototype.memberIds(p, i + 2, cid); } catch (e) { continue; }
+        if (ids.length === own.members + 1 && cid < ids[0] && ids[ids.length - 1] - ids[0] < 0x8000 &&
+            ids.every((v, k) => !k || ids[k - 1] < v)) return p[i - 1];
+      }
     }
     off += 12 + size;
   }
@@ -903,5 +909,6 @@ function decryptStream(data, sched) {
 }
 
 function setInflate(fn) { INFLATE = fn; }
-const ReplayDecoder = { Schema, Decoder, canonEvent, canon, setInflate, blowfishSchedule, decryptStream, REPLAY_KEY, decodeGunAngles };
+const ReplayDecoder = { Schema, Decoder, canonEvent, canon, setInflate, blowfishSchedule, decryptStream, REPLAY_KEY, decodeGunAngles, calibrateBase,
+  safeUnpickle, PyDict, PySet, Stub };   // 17.12: the pickle reader and its classes for web/battle/records.js
 if (typeof module !== 'undefined' && module.exports) module.exports = ReplayDecoder; else self.ReplayDecoder = ReplayDecoder;

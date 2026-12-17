@@ -48,6 +48,7 @@ function open(inGame) {
     host: { canSend: () => inGame, send: (to, c) => { sent.push(c); return Promise.resolve(); } },
     // the in-game wait: the mod's word never comes (no executeJavascript), the look reads the variants file
     waitFor: (test, look) => look(),
+    outsideVehicles: (raw, m) => m,   // 17.12 (J2): outside the game the game files' vehicles (playback.js), not asked here
   };
   vm.runInNewContext(cut(SRC, 'loadVehicles') + '\n' + cut(SRC, 'vehiclesFor'), box);
   return box.vehiclesFor(battle, null).then((m) => ({ m: m, sent: sent, msg: msg.textContent }));

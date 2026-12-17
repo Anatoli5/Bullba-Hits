@@ -664,18 +664,24 @@ def battle_results(p):
 
 
 def calibrate_base(stream, reg):
-    """The type number of OwnVehicle (dynamic component 0) = the base: the component whose state header says
-    34 members (one run of 35 ids = 0x80 | 37), the member count of OwnVehicle in this client; default 53 (2.4.1.1)."""
+    """The type number of OwnVehicle (dynamic component 0) = the base: the component without a label whose state lists
+    members + 1 = 35 ids, OwnVehicle's member count in this client; default 53 (2.4.1.1). The ids come in one run
+    ('a5') or, the numbers around them being taken, in several ('8f 05 97': 7 of 95 battles of 11-16.12.2026)."""
     own = reg.spec('OwnVehicle')
-    head = 0x80 | (own.members + 1 + 2) if own else None   # a run byte 0x80|n holds n - 2 ids
+    if own is None: return reg.BASE_2_4_1_1
     for ptype, clock, p in rd.iter_packets(stream):
-        if ptype != 0x32 or head is None:
-            continue
-        i = p.find(bytearray([0, 0, head, 0x82]))
-        while i >= 2:
-            if p[i - 2] == 2:
-                return p[i - 1]
-            i = p.find(bytearray([0, 0, head, 0x82]), i + 1)
+        if ptype != 0x32: continue
+        p = bytearray(p)
+        i = p.find(b'\x00\x00')
+        while i >= 0:
+            if i >= 4 and p[i - 2] == 2:
+                cid = (p[i - 6] << 8) | p[i - 5] if i >= 6 else 0
+                try: ids = ObjectTable._member_ids(p, i + 2, cid)[0]
+                except (IndexError, ValueError): ids = ()
+                if len(ids) == own.members + 1 and cid < ids[0] and ids[-1] - ids[0] < 0x8000 and \
+                        all(a < b for a, b in zip(ids, ids[1:])):
+                    return p[i - 1]
+            i = p.find(b'\x00\x00', i + 1)
     return reg.BASE_2_4_1_1
 
 

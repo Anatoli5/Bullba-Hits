@@ -422,6 +422,7 @@
     return out;
   }
   MB.havokBodies = havokBodies;
+  MB.TagFile = TagFile;   // web/battle/vehicles.js reads the vehicles' collision files with it (17.12.2026)
 
   // ---------------------------------------------------------------- visual models (visual_model, objects_visual)
   function mdlOf(P, path) {

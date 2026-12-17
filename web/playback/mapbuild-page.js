@@ -15,7 +15,12 @@
         posts it back. A build that needed a resource held back (or a LOD the mod copied in part) asks the mod once more for
         the whole set (o.ask({..., whole: true})) and builds again.
    The main thread only waits: the build never runs on it. o: {arena, gameplay, minimapFit, rawRoot, builderBase, client,
-   ask, progress(text), maxTexture, extent ('chunks' or none, 29.11)}. MapBuildPage.manifest(arena, rawRoot) -> Promise: the arena's manifest loaded. */
+   ask, progress(text), maxTexture, extent ('chunks' or none, 29.11)}. MapBuildPage.manifest(arena, rawRoot) -> Promise: the arena's manifest loaded.
+   17.12.2026 (BACKLOG 111, outside the game): o.reader (web/game-folder.js) and no o.ask - the mod's raw set is read
+   through the reader when it is there in RAW_VERSION (its parts handed to the worker as files: the browser refuses
+   importScripts of file://), else the worker reads the map's files from the game's packages itself (map-raw.js, the
+   port of map_raw.py, over the folder's handle) and builds from them in memory; nothing is written into the game
+   folder. The worker is started by BullbaGameFolder.worker, the pages' one starter. */
 (function () {
   'use strict';
   var DB = 'bullba-map-build', STORE = 'products', MAP_RECORDS = /^(arena|relief|fit|map|built)\|/;
@@ -73,12 +78,23 @@
       var d = e.data, T = {}, t = performance.now(), t0 = t;
       try {
         importScripts(d.base + 'sky.js', d.base + 'mapbuild.js', d.base + 'mapbuild9.js');   // sky.js: the panorama's horizon row (29.11) T.loadBuilder = performance.now() - t; t = performance.now();
-        var raw = new MapBuild.Raw(); raw.manifest = d.manifest;
-        self.MapRaw = { put: function (n, s) { raw.put(n, s); }, manifest: function () {} };
-        var loaded = {}, resMs = 0;
-        function part(i) { if (!loaded[i]) { loaded[i] = true; importScripts(d.rawBase + d.manifest.parts[i]); } }
-        raw.loadRes = function (en) { var q = performance.now(); part(en.part); resMs += performance.now() - q; };
-        d.manifest.files.forEach(function (f) { part(f.part); });
+        var raw = new MapBuild.Raw(), loaded = {}, resMs = 0;
+        if (d.port) {
+          // 17.12 (outside the game, no raw set of the mod): the map's files read from the game's packages here
+          importScripts(d.base + '../game-folder.js', d.base + '../battle/vehicles.js', d.base + 'replay-files.js', d.base + 'map-raw.js');
+          var set = await BullbaMapRaw.collect(BullbaGameFolder.reader(d.port.handle), d.arena, { whole: d.port.whole,
+            progress: function (stage, done, total) { self.postMessage({ progress: { stage: stage, done: done, total: total } }); } });
+          d.manifest = set.manifest; d.keys = MapBuild.keys(set.manifest, d.gameplay, d.extent);
+          raw.manifest = set.manifest; raw.bytes = set.bytes;
+          raw.loadRes = function (en) { throw new Error('the map file ' + en.path + ' was not read'); };
+          T.readPackages = performance.now() - t; t = performance.now();
+        } else {
+          raw.manifest = d.manifest;
+          self.MapRaw = { put: function (n, s) { raw.put(n, s); }, manifest: function () {} };
+          var part = function (i) { if (!loaded[i]) { loaded[i] = true; importScripts(d.rawBase + d.manifest.parts[i]); } };
+          raw.loadRes = function (en) { var q = performance.now(); part(en.part); resMs += performance.now() - q; };
+          d.manifest.files.forEach(function (f) { part(f.part); });
+        }
         T.loadRawScripts = performance.now() - t; t = performance.now();
         var db = await idb(), pkeys = MapBuild.productKeys(d.manifest);
         var have = await getAll(db, [d.keys.arena, d.keys.fit].concat(pkeys));
@@ -105,7 +121,7 @@
         T.idbWrite = performance.now() - t; T.productsWritten = newProducts.length; T.workerTotal = performance.now() - t0;
         var tr = new Set(); buffers({ a: res.arena, m: res.map }, tr, new Set());
         var parsed = {}; Object.keys(MapBuild.counts.parsed).forEach(function (k) { var m = MapBuild.counts.parsed[k], v = Object.keys(m).map(function (n) { return m[n]; }); parsed[k] = { files: v.length, maxTimes: Math.max.apply(null, v) }; });
-        self.postMessage({ arena: res.arena, map: res.map, times: T, buildTimes: res.times, built: { arena: !have[d.keys.arena], relief: !!res.relief, fit: !!res.fit, map: true },
+        self.postMessage({ arena: res.arena, map: res.map, keys: d.keys, times: T, buildTimes: res.times, built: { arena: !have[d.keys.arena], relief: !!res.relief, fit: !!res.fit, map: true },
           counts: { rawDecoded: Object.keys(MapBuild.counts.rawDecoded).length, rawDecodedTwice: rawDecodedTwice, resScriptsLoaded: MapBuild.counts.resLoaded, resInManifest: (d.manifest.res || []).length,
             resHeld: (d.manifest.res || []).filter(function (x) { return x.held; }).length, partsLoaded: Object.keys(loaded).length, parts: d.manifest.parts.length,
             parsed: parsed, stages: MapBuild.counts.stages, productsBuilt: MapBuild.counts.cacheBuilt, productsReused: MapBuild.counts.cacheHit } }, Array.from(tr));
@@ -134,15 +150,35 @@
   function hydrated(db, M) {
     return getAll(db, MapBuild.kindRecordKeys(M.trees.kinds)).then(function (rec) { M.trees.kinds = MapBuild.hydrateKinds(M.trees.kinds, rec); return Object.keys(rec).length; });
   }
-  function build(o, man, keys) {
-    var rawBase = new URL(o.rawRoot, base).href + o.arena + '/', builder = new URL(o.builderBase, base).href;
-    var url = URL.createObjectURL(new Blob(['(' + workerMain.toString() + ')();'], { type: 'text/javascript' }));
-    var w = new Worker(url);
+  // man null with o.reader: the port (the worker reads the packages); `whole`: no LOD read in part (the builder needed one)
+  var PORT_STAGES = { terrain: 'the terrain', objects: 'the objects and plants' };
+  async function build(o, man, keys, whole) {
+    var rawBase = new URL(o.rawRoot, base).href + o.arena + '/', builder = new URL(o.builderBase, base).href, files = null, rd = o.reader;
+    if (rd) {
+      var scripts = ['sky.js', 'mapbuild.js', 'mapbuild9.js'].concat(man ? [] : ['../game-folder.js', '../battle/vehicles.js', 'replay-files.js', 'map-raw.js']);
+      files = await BullbaGameFolder.scripts(rd, scripts.map(function (n) { return builder + n; }));
+      if (man) for (var i = 0; i < man.parts.length; i++) files[rawBase + man.parts[i]] = await rd.file(BullbaGameFolder.MOD_DIR + '/mapraw/' + o.arena + '/' + man.parts[i]);
+    }
+    var w = BullbaGameFolder.worker(workerMain, files);
     window.__mapWorker = { started: performance.now() };
     return new Promise(function (ok, fail) {
-      w.onmessage = function (e) { ok(e.data); }; w.onerror = function (e) { fail(new Error('map build worker: ' + (e.message || e))); };
-      w.postMessage({ base: builder, rawBase: rawBase, manifest: man, keys: keys, gameplay: o.gameplay, minimapFit: !!o.minimapFit, maxTexture: o.maxTexture || 0, extent: o.extent || null });
-    }).then(function (r) { w.terminate(); URL.revokeObjectURL(url); window.__mapWorker.done = performance.now(); return r; });
+      w.onmessage = function (e) {
+        var pr = e.data && e.data.progress;
+        if (pr) { if (o.progress) o.progress('Reading the map from the game files: ' + (PORT_STAGES[pr.stage] || pr.stage) + (pr.total ? ' (' + pr.done + ' / ' + pr.total + ')' : '') + '...'); return; }
+        ok(e.data);
+      };
+      w.onerror = function (e) { fail(new Error('map build worker: ' + (e.message || e))); };
+      w.postMessage({ base: builder, rawBase: rawBase, manifest: man, keys: keys, arena: o.arena, gameplay: o.gameplay, minimapFit: !!o.minimapFit, maxTexture: o.maxTexture || 0, extent: o.extent || null,
+        port: man ? null : { handle: rd.handle, whole: !!whole } });
+    }).then(function (r) { w.stop(); window.__mapWorker.done = performance.now(); return r; });
+  }
+  // the mod's raw set read through the game folder's reader (outside the game), or null when it is not there in RAW_VERSION
+  async function readManifest(rd, arena) {
+    try {
+      var t = await rd.text(BullbaGameFolder.MOD_DIR + '/mapraw/' + arena + '/manifest.js'), m = JSON.parse(t.slice(t.indexOf('(') + 1, t.lastIndexOf(')')));
+      // a set with resources held back was made for the game's own IndexedDB, not this browser's: the packages then
+      return m && m.version === RAW_VERSION && !(m.res || []).some(function (e) { return e.held; }) ? m : null;
+    } catch (e) { return null; }
   }
   window.MapBuildPage = {
     manifest: manifest,
@@ -174,7 +210,22 @@
         }
         return manifest(o.arena, o.rawRoot);
       }
-      var man = await raw(false), keys = MapBuild.keys(man, o.gameplay, extent);
+      // 17.12: outside the game the mod's raw set when it is there, else the game's packages (the worker reads them)
+      if (o.reader && !o.ask) {
+        var held = await readManifest(o.reader, o.arena);
+        if (!held) {
+          T.manifestAndKeys = performance.now() - t; t = performance.now();
+          progress('Reading the map from the game files...');
+          var p = await build(o, null, null);
+          if (p.error && p.heldMissing) { p = await build(o, null, null, true); T.rebuiltWhole = true; }
+          if (p.error) throw new Error('map build: ' + p.error);
+          var at = Date.now();
+          await put(db, builtKey, { keys: p.keys, client: o.client || null, builder: MapBuild.VERSION, builtAt: at });
+          T.worker = performance.now() - t; T.total = performance.now() - t0;
+          return { arena: p.arena, map: p.map, info: { source: 'built', from: 'packages', keys: p.keys, builtAt: at, times: T, worker: p.times, build: p.buildTimes, built: p.built, counts: p.counts } };
+        }
+      }
+      var man = o.reader && !o.ask ? held : await raw(false), keys = MapBuild.keys(man, o.gameplay, extent);
       T.manifestAndKeys = performance.now() - t; t = performance.now();
       // 2. stored under the raw set's keys (built before this record existed, or under another client's record)
       var got = await getAll(db, [keys.arena, keys.map]);

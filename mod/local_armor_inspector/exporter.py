@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.53'
+VERSION = '1.54'
 RESOURCE = re.compile(r'^(?:[A-Za-z0-9_-]+/)?vehicles/[A-Za-z0-9_/-]+\.(?:model|havok)\Z')
 IDENTIFIER = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
 # The interface icons of the aim configuration (equipment, perks, shells) ship with the page in web/icons
@@ -137,6 +137,25 @@ ASSETS = ('Viewer.html', 'web/style.css', 'web/icon.svg', 'web/viewer.js', 'web/
           'web/armor-line.js',
           # the replay limit's rules and words both pages share (20.11: Hits' Settings and list, the viewer's Settings and star)
           'web/replay-limit.js',
+          # outside the game (17.12.2026, BACKLOG 111): the game folder given once and read by the pages, the replays
+          # folder's list and a battle's file made by the page, the map's files read from the game's packages, and
+          # Bullba Replays' own entry beside Viewer.html
+          'web/game-folder.js',
+          'web/playback/replay-files.js',
+          'web/playback/map-raw.js',
+          'web/playback/vehicle-files.js',
+          'Replays.html',
+          # Bullba Hits' battle built by the page from its replay when the mod has not published one (17.12.2026, BACKLOG
+          # 131): the replay's records, the other vehicles' aim circles, the hits' scenes, the battle's assembly, the
+          # vehicles' data from the game's files, the client's names table and the builder with its page side
+          'web/battle/records.js',
+          'web/battle/aim-other.js',
+          'web/battle/scene.js',
+          'web/battle/assemble.js',
+          'web/battle/vehicles.js',
+          'web/battle/names.js',
+          'web/battle/build.js',
+          'web/battle/build-page.js',
           'web/vendor/three.LICENSE', 'web/vendor/three-mesh-bvh.umd.js',
           # THIRD_PARTY.md ships with the page and points at these two: the packed-XML reader's licence and
           # the vendor manifest with the sources and hashes of three.js / three-mesh-bvh (inspection, 20.09).

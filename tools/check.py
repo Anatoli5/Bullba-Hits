@@ -102,7 +102,8 @@ def check_lists(result):
     listed = set(assets)
     for asset in assets:
         path = 'web/index.html' if asset == 'Viewer.html' else asset
-        if asset != 'Viewer.html' and not re.match(r'^(web|licenses)/[A-Za-z0-9_./-]+$', asset):
+        # a top-level page beside Viewer.html ships from the repository's root (Replays.html, 17.12.2026)
+        if asset != 'Viewer.html' and not re.match(r'^(web|licenses)/[A-Za-z0-9_./-]+$|^[A-Za-z0-9_-]+\.html$', asset):
             result.fail('ASSETS entry malformed (a missing comma joins two names): %r' % asset)
         elif not os.path.isfile(os.path.join(ROOT, path)):
             result.fail('ASSETS entry is not a file: ' + asset)

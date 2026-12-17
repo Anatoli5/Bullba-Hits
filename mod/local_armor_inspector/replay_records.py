@@ -812,6 +812,16 @@ class Converter(object):
 
     def component_method(self, ev, t):
         comp, name, owner = ev.get('component'), ev.get('name'), ev.get('owner')
+        if comp == 'ShotsReceiver' and name == 'receiveShot':
+            # 17.12: a shell that ends on a map object with this component: the game sends this instead of
+            # Avatar.explodeProjectile (its client then explodes the projectile itself). 'matKind' is the raw number.
+            a = dict(method_args(ev))
+            a['endPoint'] = a.get('hitPoint')
+            self.endpoint(a, t, 'explosion', {'direction':vec(a.get('hitDir')), 'speed':num(a.get('speed')),
+                                              'matKind':int(a.get('matKind') or 0),
+                                              'damagedDestructibles':[int(v) for v in a.get('damagedDestructibles') or ()],
+                                              'receiver':owner})
+            return
         if comp != 'OwnVehicle': return
         if name == 'showOwnVehicleHitDirection':
             a = method_args(ev)
