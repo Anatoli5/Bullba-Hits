@@ -9,7 +9,7 @@
 // to the magazine; "may fire" is gunBlock's reload rule (real reload: no shot while aimReload runs).
 // The guns are the records' own aim blocks, as the mod exports them (copied here so the test runs without the local
 // fixtures; where those are on the machine the copy is checked against them):
-//   - AMX 29 Bélier, the user's tank - an IMPROVED autoloader: 2 shells, 3 s apart, 15 s a shell, boostFraction 0.25
+//   - AMX 29 Bélier, the shooter he picked in Hits (not a tank he owns) - an IMPROVED autoloader: 2 shells, 3 s apart, 15 s a shell, boostFraction 0.25
 //     (tests/fixtures-local/models-absent-2026-10-04/data/vehicles/france-F147_AMX29_Belier.js);
 //   - Progetto M40 mod. 65 - a plain autoloader: 4 shells, 2.5 s apart, 10/12/14/16 s
 //     (tests/fixtures-local/ttx-offline/out/mod/ttx/italy-It08_Progetto_M40_mod_65.js);
@@ -92,6 +92,19 @@ ok('Bélier: one shell fired from a full magazine and 5 s of waiting (past the 3
   assert.strictEqual(g.rounds(105), 0, 'the second shot was the last shell: the magazine is empty');
   assert.strictEqual(g.may(108.1), false, 'with the magazine empty the next shot waits for a shell to load back, not for the gap');
   assert.strictEqual(g.rounds(200), 2, 'left alone, both shells are back');
+});
+
+// ---- the improved autoloader's cut (17.12: Wargaming's 1.11.1 article; boostFraction is the share of the time KEPT - 1 on a plain autoloader - so the Bélier's 0.25 is a 75 % cut) ----
+ok('Bélier: no cut from a full magazine (15 s); a shot once the loading round is within 2 s of its end cuts the next load by 75 % (3.75 s); before 3.5 s into the load no cut; halfway between, half of that (the page\'s even growth)', () => {
+  let g = gun(BELIER);
+  g.load(); g.shot(100);
+  assert.deepStrictEqual(g.loading(), {at: 100, until: 115}, 'from a full magazine the spent shell takes its 15 s');
+  g.shot(113.5);
+  assert.deepStrictEqual(g.loading(), {at: 113.5, until: 117.25}, 'charged: the load takes 15 x 0.25 = 3.75 s');
+  g = gun(BELIER); g.load(); g.shot(100); g.shot(103.2);
+  assert.deepStrictEqual(g.loading(), {at: 103.2, until: 118.2}, 'before the gap + 0.5 s: no cut');
+  g = gun(BELIER); g.load(); g.shot(100); g.shot(108.25);
+  assert.deepStrictEqual(g.loading(), {at: 108.25, until: 117.625}, 'halfway from 103.5 to 113 s: 37.5 % off, 9.375 s');
 });
 
 // ---- the plain autoloader: the same case ----------------------------------------------------------------------------------

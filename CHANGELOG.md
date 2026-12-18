@@ -2,6 +2,13 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.55 (2026-12-17)
+
+- Hits, shooting emulation: an improved autoreloader (AMX 29 Bélier, Progetto 54 and 66, Bisonte C45, Stone Sentinel, Toro, Rinoceronte) no longer gets its spent shell back within seconds of a single shot. From a full magazine the shell takes its standard time; a shot while a shell is loading cuts the next load, the more the longer that shell has been loading (Bélier: by up to 75 %).
+- Hits: Config now stands on the first line of the shooter's characteristics panel, between the mode button and the panel's switch, under the panel's one "?". The switch grows the same panel into all the characteristics and back; with both panels grown they share the room and no longer cover each other (the extended view was drawn across and under the other vehicle's panel). Each panel opens as it was left, short or extended.
+- Hits: a shell that went through the gun, a track or another screen no longer ends there on the picture: a dashed line shows its way on - to the main armour behind, or past the vehicle when there is none. The game names only the damaged module as the place of such a hit, so the armour the shell reached next was not shown, even on hits that cost HP.
+- Hits: the dashed flight of a shell now always ends at its arrowhead - in the scene rebuilt from the replay the two stood apart, up to tens of centimetres, which looked like two different shots.
+
 ## 1.54 (2026-12-17)
 
 - Replays and Hits: in some battles the hits on your own vehicle came out of the replay without their damage direction, critical hits and fire - the replay held them, the reader lost them; they are read now. A shell that ends on a wall or building piece of some maps ends there instead of having no end.

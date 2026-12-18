@@ -4299,10 +4299,10 @@
         out += '\n• Load back: one round at a time, each on its own timer — from empty ' +
           list.slice().reverse().map(function (v) { return sec(Number(v) * k); }).join(', ') + ' s' +
           '\n• A shot while a round is loading starts that load over';
-        if (boost > 0 && boost < 1) out += '\n• Improved autoreloader: a round fired after a rest loads the next one in ×' + aimNum(boost) + ' of its time (⌖ with ◔)' +
-          '\n• Rest: at least ' + sec(rl.interval + (Number(a.autoreload.boostStartTime) || 0)) + ' s into a round’s load and within ' +
-          sec(Number(a.autoreload.boostResidueTime) || 0) + ' s of its end, or a full magazine' +
-          '\nThe game’s numbers; this page reads ×' + aimNum(boost) + ' as the share of the time kept, not the share cut.';
+        if (boost > 0 && boost < 1) out += '\n• Improved autoreloader: a round fired while another is loading cuts the next load by up to ' + Math.round((1 - boost) * 100) + ' % (⌖ with ◔)' +
+          '\n• The cut grows from ' + sec(rl.interval + (Number(a.autoreload.boostStartTime) || 0)) + ' s into that load to its most ' +
+          sec(Number(a.autoreload.boostResidueTime) || 0) + ' s before its end; none from a full magazine' +
+          '\nThe game’s numbers; the even growth in between is this page’s assumption.';
       } else out += '\n• Clip reload: ' + sec(rl.reload) + ' s once it is empty';
     }
     if (!real) out += n > 1 ? '\n\n• Simplified (⌖ or ◔ off): a hold fires what the magazine holds, nothing loads back, the next press starts full'
@@ -4542,28 +4542,36 @@
   }
   // A round has just left the magazine (fireShot, after the count went down): a round starts loading back from
   // zero, in the time of the new count - whether or not one was loading; what that one had done is lost (the game's
-  // rule above). `fraction` (boostAt below) is the improved autoloader's cut of that load, 1 or nothing for every
+  // rule above). `fraction` (boostAt below) is the share of that load the improved autoloader keeps, 1 or nothing for every
   // other round.
   function refillShot(times, now, fraction) {
     var d = refillSeconds(times, aimClip) * (fraction > 0 && fraction < 1 ? fraction : 1);
     aimRefill = {at: now, until: now + d, times: times};
     panelWake();
   }
-  // THE IMPROVED AUTOLOADER (C2, 23.09; autoLoaderGunBoost - the seven guns whose aim.autoreload.boostFraction is
-  // below 1: Progetto 54 and 66, Bisonte C45, Stone Sentinel, Toro, Rinoceronte, Bélier). CLIENT RULE for the
-  // indicator (ammo_ctrl._AutoReloadingBoostStateCtrl): from the start of a round's load it WAITS until the clip
-  // interval + boostStartTime, CHARGES until the end of that load - boostResidueTime, and is CHARGED from there on;
-  // with the magazine full the last load is long over. A round fired while it is CHARGED "reduces the standard time
-  // for autoreloading the next shell" (the client's own text). OUR ASSUMPTION, which only a battle on the Bélier can
-  // confirm: the load that shot starts takes ×boostFraction of its time - the other reading, less by the
-  // fraction, differs only on the Bélier's 0.25 (3.75 s against 11.25 s of a 15 s round). The fraction of this shot,
-  // or 1: not an improved autoloader, or not rested long enough. Read before the round leaves the magazine.
+  // THE IMPROVED AUTOLOADER (C2, 23.09; reworked 17.12 - GUESS 03.12 in docs/DEFECTS.md, backlog 158; autoLoaderGunBoost -
+  // the seven guns whose aim.autoreload.boostFraction is below 1: Progetto 54 and 66, Bisonte C45, Stone Sentinel, Toro,
+  // Rinoceronte, Bélier). THE GAME'S RULE (Wargaming's article on update 1.11.1; the client's own text): a round fired
+  // WHILE another is loading cuts the time of the load that shot starts; the cut grows the longer that round has been
+  // loading and is at its most boostResidueTime before the round is in. boostFraction is the share of the time KEPT at the
+  // greatest cut: a plain autoloader carries 1 and the client takes "below 1" as "has the boost" (ammo_ctrl), so 1 is "no
+  // change" - the Italians' 0.5 is their 50 %, the Bélier's 0.25 a 75 % cut (3.75 s of a 15 s round; the user, 17.12: the
+  // game shows it growing 25 - 50 - 75 %, as the article's 16 - 33 - 50 % of a 0.5 gun). The tankopedia site prints the
+  // Bélier's as "25 % Maximum autoreloading boost" - the raw fraction, not the cut. CLIENT RULE for the indicator
+  // (ammo_ctrl._AutoReloadingBoostStateCtrl): from the start of a round's load it WAITS until the clip interval +
+  // boostStartTime, CHARGES until the end of that load - boostResidueTime, and is CHARGED from there on. With the magazine
+  // FULL nothing is loading, so there is no cut (inferred from the rule; until 17.12 this page gave the full cut there,
+  // so unhurried single shots never emptied the Bélier's magazine).
+  // OUR ASSUMPTION: between WAITS and CHARGED the cut grows evenly.
+  // Returns the share of the load's time KEPT by the round this shot starts loading: 1 - no cut. Read before the round
+  // leaves the magazine.
   function boostAt(a, interval, now) {
     var r = a && a.autoreload, f = r ? Number(r.boostFraction) : 1;
-    if (!(f > 0 && f < 1)) return 1;
-    if (!aimRefill) return f;
-    var wait = aimRefill.at + (Number(interval) || 0) + (Number(r.boostStartTime) || 0);
-    return now >= wait && now >= aimRefill.until - (Number(r.boostResidueTime) || 0) ? f : 1;
+    if (!(f > 0 && f < 1) || !aimRefill) return 1;
+    var from = aimRefill.at + (Number(interval) || 0) + (Number(r.boostStartTime) || 0),
+        most = aimRefill.until - (Number(r.boostResidueTime) || 0);
+    if (now < from) return 1;
+    return 1 - (1 - f) * (most > from ? Math.min(1, (now - from) / (most - from)) : 1);
   }
   // THE MAGAZINE AT A SHOT - the one owner of what a round does to the load of a gun of more than one round (fireShot calls
   // the two in this order; tests/test_magazine_reload.cjs drives the same two). `times`: the autoloader's per-round times
@@ -4580,7 +4588,7 @@
     if (times) {
       // An autoloader under real reload: the round leaves the magazine and one starts loading back - the one already
       // loading starts over - and the next round waits for the gap between rounds or, with the magazine empty, for that
-      // load, whose progress the ring then shows. An improved autoloader rested long enough loads that round faster (boostAt).
+      // load, whose progress the ring then shows. An improved autoloader fired while a round was loading loads that round faster (boostAt).
       var cut = boostAt(a, rl.interval, now);
       aimClip = Math.max(0, aimClip - 1);
       refillShot(times, now, cut);
@@ -6525,7 +6533,7 @@
     showEl($('aim-block'), fallback);
     if ([$('aim-config').hidden, tile.hidden, $('aim-gun').hidden, $('aim-block').hidden, $('fun-gun').hidden].join() !== shownBefore) scheduleLayout();
     // The gun chip of the characteristics panel lists the turrets itself while Config is away (ttxPaintPair).
-    if ($('aim-config').hidden !== configWas) ttxPaintChip();
+    if ($('aim-config').hidden !== configWas) { ttxPanelShow(); ttxPaintChip(); }   // the panel stands for Config too (ttxPanelShow)
     // Said once, when the block appears: writing it on every pass would wipe the result of the
     // Estimate button the moment the camera moved.
     if (fallback && wasHidden) $('spread-result').textContent = 'This shooter’s record carries no aiming parameters, so the circle cannot be computed. Old battles get them on the next game start; until then the manual radius above stands.';
@@ -9551,7 +9559,7 @@
     var show = ttxPanelShow();
     if (!show) {
       if (!target) ttxPaintTurrets(-1, -1);   // the Turret row of Config goes with the panel
-      ['ttx-pairs', 'ttx-more', 'ttx-fold'].forEach(function (id) { var d = T(id); if (d) d.open = false; });
+      ['ttx-pairs', 'ttx-fold'].forEach(function (id) { var d = T(id); if (d) d.open = false; });   // the extended view is a state of the panel: kept
       if (!target) paintXi();   // the mode button may stand alone (ttxPanelShow)
       return;
     }
@@ -9567,7 +9575,7 @@
     ttxPaintPair(index, rec);
     if (ttxLine) ttxPaintLine(ttxLine, ctx);
     Object.keys(ttxRows).forEach(function (slot) { ttxPaintRow(ttxRows[slot], ttxRowKey(slot, ctx.cur), ctx); });
-    if (T('ttx-more').open) ttxPaintFull(ctx);
+    if (ttxExtended()) ttxPaintFull(ctx);
   }
   // The target's mode button: only the panel's own ◐, for a pair with a second mode (the target has no mechanic to follow).
   function ttxPaintTargetMode(pair) {
@@ -9610,18 +9618,22 @@
       return on;
     }
     var seat = !$('shooter-tile').hidden, full = !!(TTX && ttxData && ttxData.configs && ttxData.configs.length && seat);
-    var only = !full && seat && !!xiNow();
+    // Config stands on the panel's line (BACKLOG 162): with no characteristics file the panel still stands for it.
+    var only = !full && seat && (!!xiNow() || ttxConfigShown());
     if (panel.hidden !== !(full || only)) { panel.hidden = !(full || only); scheduleLayout(LAYOUT_TTX); }
     if (only !== ttxModeOnly) { ttxModeOnly = only; panel.setAttribute('data-mode-only', only ? '1' : '0'); scheduleLayout(LAYOUT_TTX); }
     return full;
   }
   // Where the button stands: at the left end of the panel's tools, or - the panel folded into ▤ - on the panel itself
   // beside ▤, never hidden in the popover (27.09). The node moves; its listeners go with it.
+  // Config (the shooter's, BACKLOG 162) goes with it, right after it: on the line or beside ▤.
   function ttxModePlace() {
     var b = T('ttx-mode'), panel = T('ttx-panel'), tools = T('ttx-tools'), fold = T('ttx-fold');
+    var cfg = ttxSide === TTX_SHOOTER ? $('aim-config') : null;
     if (!b || !panel || !tools) return;
     if (ttxFolded) { if (b.parentNode !== panel) panel.insertBefore(b, fold && fold.parentNode === panel ? fold.nextSibling : panel.firstChild); }
     else if (b.parentNode !== tools) tools.insertBefore(b, tools.firstChild);
+    if (cfg && cfg.previousSibling !== b) b.parentNode.insertBefore(cfg, b.nextSibling);
   }
   // A title written only when its words change (el.title reads back what the page wrote, web/tooltips.js keeping it in
   // data-tip): no write, no mutation for the tooltip's observer, on every paint.
@@ -9887,6 +9899,7 @@
       cur.switchTime ? 'switchTime' : '', cur.autoSiege ? 'autoSiege' : '', 'terrainResistance']);
     rows(ttxSection(box, 'relativeCamouflage'), ['invisibilityStillFactor', 'invisibilityMovingFactor', 'invisibilityAfterShot']);
     rows(ttxSection(box, 'relativeVisibility'), ['circularVisionRadius']);
+    scheduleLayout(LAYOUT_TTX);   // its height is the layout pass's (layoutTtxShare)
   }
   // THE MODULES (12.10, user: the modules' durability goes into the file with the other characteristics). One line of
   // cells under Survivability in the expanded view, in the order of the game's damage panel: the client's own icon of
@@ -9943,8 +9956,12 @@
     if (!src || $('ttx-panel-target')) return;
     var c = src.cloneNode(true);
     [c].concat([].slice.call(c.querySelectorAll('[id]'))).forEach(function (e) { e.id = e.id + '-target'; });
+    // Config is the shooter's (BACKLOG 162: a target's Config is still to come): the copy's line has none, and its "?" does
+    // not name one.
+    var cfg = c.querySelector('#aim-config-target');
+    if (cfg) cfg.remove();
     [].slice.call(c.querySelectorAll('[data-help-for]')).forEach(function (d) {
-      d.setAttribute('data-help-for', d.getAttribute('data-help-for').split(' ').filter(function (id) { return id !== 'ttx-compact'; }).map(function (id) { return id + '-target'; }).join(' '));
+      d.setAttribute('data-help-for', d.getAttribute('data-help-for').split(' ').filter(function (id) { return id !== 'ttx-compact' && id !== 'aim-config'; }).map(function (id) { return id + '-target'; }).join(' '));
     });
     c.classList.add('ttx-target');
     c.setAttribute('role', 'group');
@@ -9999,12 +10016,32 @@
         if (!T('ttx-pairs').open) ttxPaintPairs();
       });
     };
-    T('ttx-more-button').onclick = function () {
-      ttxWith(side, function () {
-        if (T('ttx-more').open || !ttxData) return;
-        ttxPaintFull(ttxContext(ttxPairIndex()));
-      });
-    };
+    T('ttx-more-button').onclick = function () { ttxWith(side, function () { ttxSetExtended(!ttxExtended()); }); persistSettings(); };
+    // The extended view scrolls under the wheel; the target's panel stands in the scene, whose wheel would zoom instead.
+    T('ttx-full').addEventListener('wheel', function (e) { e.stopPropagation(); }, {passive: true});
+  }
+  // THE EXTENDED VIEW IS A STATE OF THE PANEL (D-139, BACKLOG 162; the user 10.12 / 17.12): the switch ▴ grows the same panel
+  // into the garage's groups in place of the compact figures and back - no popover over the other vehicle's panel. The head
+  // (the HP and the gun chip) stays, and so does the panel's background (the user 17.12: dense enough as it is). Each panel
+  // keeps its own state, remembered between sessions (the user 17.12) in the page's settings box beside the values (field
+  // `ttx`, written by the store's extra, read once after the settings' restore). How high each may grow is the layout
+  // pass's (layoutTtxShare).
+  function ttxExtended() { var b = T('ttx-more-button'); return !!b && b.getAttribute('aria-pressed') === 'true'; }
+  function ttxExtendedStored() { return {shooter: ttxWith(TTX_SHOOTER, ttxExtended), target: ttxWith(TTX_TARGET, ttxExtended)}; }
+  function ttxExtendedRestore() {
+    var s = settingStore.field('ttx');
+    if (!s || typeof s !== 'object') return;
+    if (s.shooter === true) ttxWith(TTX_SHOOTER, function () { ttxSetExtended(true); });
+    if (s.target === true) ttxWith(TTX_TARGET, function () { ttxSetExtended(true); });
+  }
+  function ttxSetExtended(on) {
+    var b = T('ttx-more-button'), panel = T('ttx-panel'), full = T('ttx-full'), compact = T('ttx-compact');
+    if (!b || !panel || !full || !compact) return;
+    b.setAttribute('aria-pressed', String(on));
+    if (on && ttxData) ttxPaintFull(ttxContext(ttxPairIndex()));
+    if (!on) full.replaceChildren();
+    full.hidden = !on; compact.hidden = on;
+    scheduleLayout(LAYOUT_TTX);
   }
   // Another shell on the page may change the DPM and the lit row of the shell table: painted only when the shell
   // itself changed, not on every distance step that runs updateShell.
@@ -10160,8 +10197,8 @@
   // that shows the switch at all (#aim-sound-dev, 10.10). The shooter presets a user saved and the build he made by hand
   // are his own data, not settings of this menu: a reset keeps them.
   var settingStore=BullbaSettings.bind({key:SETTINGS_KEY,version:7,controls:settingControls,read:settingsRead,legacy:settingsLegacy,
-    extra:function(){return {aim:aimStored()};},keep:function(el){return el.id!=='fun-mode'&&el.id!=='aim-sound-on';},
-    keepOnReset:function(){return !!(aimUserNames().length||Object.keys(aimStore.custom).length||Object.keys(aimStore.pairs).length);}});
+    extra:function(){return {aim:aimStored(),ttx:ttxExtendedStored()};},keep:function(el){return el.id!=='fun-mode'&&el.id!=='aim-sound-on';},
+    keepOnReset:function(){var x=ttxExtendedStored();return !!(x.shooter||x.target||aimUserNames().length||Object.keys(aimStore.custom).length||Object.keys(aimStore.pairs).length);}});
   function persistNow(){settingStore.saveNow();}
   function persistSettings(){settingStore.save();}
   // THE GAME WINDOW (BACKLOG 94, user 12.11; BACKLOG 171, 13.12: ONE window control in both pages, the top line's): − and +
@@ -10252,6 +10289,7 @@
   buildAimConfig();
   buildTtxPanel();
   restoreSettings();
+  ttxExtendedRestore();   // each characteristics panel short or extended, as it was left
   lightStrengthState();outlineState();   // the stored switches decide whether their own sliders are live
   // The stored presets are in place now, so the shooter on screen can be given his own again. The mode
   // itself needs no line here any more: restoreSettings() has already run the checkbox's own handler.
@@ -10453,6 +10491,40 @@
   // The target's panel (11.11; bottom-right since BACKLOG 175): whole where it stands clear of the shooter's panel, the
   // shooter row and the pose tile, on a scene of at least 720 x 420 (the shooter's own threshold); else folded into ▤ - the same mechanism.
   // layoutMods may fold it too, when the model row finds no room beside it.
+  // TWO EXTENDED PANELS NEVER COVER EACH OTHER (D-139, BACKLOG 162; the user 10.12 / 17.12). The shooter's panel stands at the
+  // top-right, the target's at the bottom-right, in one column; an extended view grows its panel toward the other. ttxShare
+  // gives each extended view its most height: room - the span from the top panel's top to the bottom panel's bottom (a
+  // hidden panel: the scene's edge), gap - the clearance kept between them, top/bottom - {fixed: the panel without its
+  // extended view, full: that view's whole height, 0 when not extended}. Both fit: no limit (Infinity). One extended: it
+  // takes what the other leaves. Both: a view shorter than half keeps its whole and the other takes the rest, else halves
+  // (the preview's E1, stacked). Never below 0. Each view scrolls what it does not show.
+  function ttxShare(room,top,bottom,gap){
+    var a=top.full||0,b=bottom.full||0,free=Math.max(0,room-gap-top.fixed-bottom.fixed);
+    if(a+b<=free)return {top:a?Infinity:0,bottom:b?Infinity:0};
+    if(!a)return {top:0,bottom:free};
+    if(!b)return {top:free,bottom:0};
+    var half=free/2;
+    if(a<=half)return {top:Infinity,bottom:free-a};
+    if(b<=half)return {top:free-b,bottom:Infinity};
+    return {top:Math.floor(half),bottom:free-Math.floor(half)};
+  }
+  var TTX_SHARE_GAP=10;
+  function layoutTtxShare(){
+    var box=$('viewport'),ws=document.querySelector('.workspace');if(!box||!box.clientHeight)return;
+    function measure(side){return ttxWith(side,function(){
+      var panel=T('ttx-panel'),full=T('ttx-full');if(!panel||panel.hidden||!full)return null;
+      // Folded into ▤, the view lives in the button's popover, under that popover's own cap.
+      if(ttxFolded||ttxModeOnly||!ttxExtended()){if(full.style.maxHeight)full.style.maxHeight='';return {panel:panel,full:null,rect:panel.getBoundingClientRect(),fixed:panel.getBoundingClientRect().height,whole:0};}
+      var r=panel.getBoundingClientRect();
+      return {panel:panel,full:full,rect:r,fixed:r.height-full.clientHeight,whole:full.scrollHeight};
+    });}
+    var s=measure(TTX_SHOOTER),t=measure(TTX_TARGET),b0=box.getBoundingClientRect(),w0=ws?ws.getBoundingClientRect():b0;
+    if(!s&&!t)return;
+    var topEdge=s?s.rect.top:w0.top+10,bottomEdge=t?t.rect.bottom:b0.bottom-12;
+    var lim=ttxShare(bottomEdge-topEdge,{fixed:s?s.fixed:0,full:s?s.whole:0},{fixed:t?t.fixed:0,full:t?t.whole:0},s&&t?TTX_SHARE_GAP:0);
+    [[s,lim.top],[t,lim.bottom]].forEach(function(o){if(!o[0]||!o[0].full)return;
+      var want=o[1]===Infinity?'none':Math.max(0,Math.floor(o[1]))+'px';if(o[0].full.style.maxHeight!==want)o[0].full.style.maxHeight=want;});
+  }
   function layoutTtxTarget(){
     ttxWith(TTX_TARGET,function(){
       var panel=T('ttx-panel'),box=$('viewport');if(!panel||panel.hidden||!box||!box.clientWidth)return;
@@ -10460,6 +10532,7 @@
       // again; the popover the user opened stays open.
       var open=ttxFolded&&T('ttx-fold').open;
       ttxFold(false);
+      layoutTtxShare();   // measured against the shooter's panel as it shares the room with this one unfolded (D-139)
       var fold=box.clientHeight<420||box.clientWidth<720,p=panel.getBoundingClientRect();
       [$('ttx-panel'),document.querySelector('.shooter-row'),$('pose-info')].forEach(function(o){
         if(fold||!o||o.hidden)return;var q=o.getBoundingClientRect();
@@ -10486,7 +10559,9 @@
       // the row steps down under what still covers it; the bottom band - the target's panel, the model's row and the target's
       // group against it; the bottom-left pose tile last, above the model's row.
       if(p&(LAYOUT_POSE|LAYOUT_TTX)){layoutShooterRow();layoutTtx();shooterRowDrop();}
-      if(p&(LAYOUT_MODS|LAYOUT_POSE|LAYOUT_TTX)){layoutTtxTarget();layoutMods();layoutPose();}}
+      // D-139: the two panels' extended views share the room once both have their final form; the shooter's row then
+      // steps down only under what the shooter's panel really covers.
+      if(p&(LAYOUT_MODS|LAYOUT_POSE|LAYOUT_TTX)){layoutTtxTarget();layoutMods();layoutTtxShare();shooterRowDrop();layoutPose();}}
   window.addEventListener('resize',function(){scheduleLayout();}); // not the handler itself: the Event would be read as a mask
   window.addEventListener('resize',placeAsks);
   // Closing on a click outside is written out here: the settings menu has no such handler to reuse. Every

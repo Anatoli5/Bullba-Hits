@@ -708,7 +708,9 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 /* The panel's own controls on a row of their own above the figures (user 24.09); under them the head - the HP and the
    gun chip - and the table. */
 .ttx-tools{display:flex;align-items:center;justify-content:flex-end;gap:6px}
-.ttx-tools>#ttx-mode{margin-right:auto}
+/* The first line (BACKLOG 162, the user 10.12 / 17.12): [mode button][Config] ... [the switch][?] - the spring after Config
+   takes the free room; the target's copy has no Config (ttxCloneTarget), its mode button stands before the spring. */
+.ttx-tools>.ttx-spring{margin-right:auto}
 .ttx-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 /* Panel v2 (23.09): the garage's own groups (params_helper PARAMS_GROUPS) - a thin rule with the group's glyph over its
    figures, the group's name in the rule's tooltip - in both views. ONE GRID OF THREE COLUMNS per view (user 23.09: the
@@ -750,7 +752,7 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 .ttx-row[data-battle] .ttx-val{text-decoration:underline dotted;text-underline-offset:3px}
 /* The head: the pair tile and the glyph buttons are the .swap-roles widget at the panel's size. */
 .ttx-panel .toolbar-more>summary,.ttx-panel .ttx-tools>.swap-roles{display:flex;align-items:center;gap:5px;min-height:0;padding:3px 7px;font-size:13px;line-height:1;border:1px solid rgba(157,174,191,.55);border-radius:6px;background:rgba(23,35,48,.15);color:inherit;white-space:nowrap}
-.ttx-panel .ttx-tools>.swap-roles[aria-pressed=true],.ttx-more[open]>summary.swap-roles{border-color:var(--gold);color:var(--gold);background:#302b23}
+.ttx-panel .ttx-tools>.swap-roles[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:#302b23}
 /* The second mode's switch (#ttx-mode, 23.09) is there only for a pair with a second mode. */
 .ttx-panel .ttx-tools>.swap-roles[hidden]{display:none}
 /* THE MODE BUTTON (27.09, user): ONE button for the shooter's second mode, second gun or mechanic, on this panel in both
@@ -764,7 +766,7 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 .ttx-panel #ttx-mode[aria-pressed=true]{border-color:var(--mode);color:#fff;background:var(--mode-fill)}
 .ttx-panel #ttx-mode[hidden]{display:none}
 .ttx-panel>#ttx-mode{align-self:flex-end;margin-left:6px}
-.ttx-panel[data-mode-only="1"] .ttx-head,.ttx-panel[data-mode-only="1"] .ttx-body,.ttx-panel[data-mode-only="1"] .ttx-more{display:none}
+.ttx-panel[data-mode-only="1"] .ttx-head,.ttx-panel[data-mode-only="1"] .ttx-body,.ttx-panel[data-mode-only="1"] .ttx-more,.ttx-panel[data-mode-only="1"] .ttx-full{display:none}
 #ttx-mode[data-busy="1"]{border-style:dashed}
 #ttx-mode[data-glow="1"]{box-shadow:0 0 0 2px var(--mode-ring)}
 #ttx-mode[data-passive="1"]{cursor:default}
@@ -776,7 +778,6 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 .ttx-panel #ttx-mode-target:hover{background:var(--mode-hover)}
 .ttx-panel #ttx-mode-target[aria-pressed=true]{border-color:var(--mode);color:#fff;background:var(--mode-fill)}
 .ttx-panel #ttx-mode-target[hidden]{display:none}
-.ttx-tools>#ttx-mode-target{margin-right:auto}
 .ttx-panel.ttx-target>#ttx-mode-target{align-self:flex-start;margin-left:6px}
 .ttx-panel .toolbar-more>summary::after,.ttx-pairs[data-many=false]>summary::after{content:none}
 .ttx-pairs[data-many=true]>summary::after{content:'\25be';color:var(--muted)}
@@ -788,7 +789,12 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 .ttx-mode{color:var(--muted);font-size:11px}
 /* Every popover of the panel opens upward from it and keeps to the right edge of the scene. */
 .ttx-panel .toolbar-popover{left:auto;right:0;top:auto;bottom:calc(100% + 6px)}
-.ttx-full{min-width:260px;max-height:min(70vh,560px);overflow:auto;column-gap:18px;row-gap:4px;padding:9px 12px 11px}
+/* THE EXTENDED VIEW GROWS THE PANEL IN PLACE (D-139, BACKLOG 162; it was a popover drawn across and under the other
+   vehicle's panel): shown instead of the compact figures, under the same head. Its height is the layout pass's
+   (app.js layoutTtxShare -> ttxShare: the two panels share the room between them, a gap kept, each scrolls the rest);
+   the max-height here stands only inside the folded panel's popover. */
+.ttx-full{min-width:260px;max-height:min(70vh,560px);overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;column-gap:18px;row-gap:4px;padding:2px 0}
+.ttx-full[hidden],.ttx-body[hidden]{display:none}
 .ttx-full .ttx-sec+.ttx-sec>.ttx-rule{margin-top:4px}
 .ttx-shells{grid-column:1/-1;display:flex;flex-direction:column;align-items:stretch}
 .ttx-shell-row{display:grid;grid-template-columns:28px repeat(3,minmax(46px,auto));column-gap:12px;align-items:center;justify-items:end;padding:1px 4px;border-radius:4px}
@@ -890,7 +896,7 @@ body>.sweep-ask{top:74px;right:24px}
 .model-row{top:auto;bottom:12px}
 #target-mods-slot{top:auto;bottom:12px}
 #target-mods-slot .mods-more .toolbar-popover{top:auto;bottom:calc(100% + 6px)}
-.shooter-row .aim-config .toolbar-popover{top:calc(100% + 6px);bottom:auto}
+.ttx-panel .aim-config .toolbar-popover{top:calc(100% + 6px);bottom:auto;left:auto;right:0}
 .aim-drive .toolbar-popover{top:0;bottom:auto}
 .aim-drive .toolbar-popover[data-place=below]{left:0;right:auto;top:calc(100% + 6px);bottom:auto}
 .workspace>#ttx-panel{top:10px;bottom:auto;right:14px;z-index:9;align-items:flex-start}

@@ -827,7 +827,7 @@
     this.root.updateMatrixWorld(true);
     // The recorded points, and the bounce of a ricochet that ends them - asked of the model as the record posed it,
     // which is the engine of this very moment (a carried pose is put on below).
-    var pts=Viewer.points(hit,context);pts.bounce=this.recordedBounce(pts);
+    var pts=Viewer.points(hit,context);pts.bounce=this.recordedBounce(pts);pts.exit=this.recordedExit(pts,hit);
     var box=new T.Box3().setFromObject(this.root);this.bounds=box.isEmpty()?null:box;this.centre=this.vehicleCentre();
     // The bounds and the centre are the rest pose's, as for any load (a drag never re-measures them), so a carried pose
     // goes on after them: one more build of the posed model, exactly the one a drag ends with (applyTurret).
@@ -1134,13 +1134,17 @@
     // angle: the tracer's tangent against the recorded line at the first contact (the segment, or the chord to the next
     // point where the chain rule took it) - said, not corrected.
     var angle=tangent.angleTo(first.line.clone().normalize());
-    // The contact the shell stopped at - the point nearest to S (a screen-then-armour hit often stops at the last; review
-    // 24.09); the flight is drawn to the FIRST contact, where the arrow and the camera's axis are: up to the time it reached
+    // The contact the shell stopped at - the point nearest to S (17.12: on a screen-then-armour hit that is the FIRST one, 273
+    // of 392 within 15 cm of it, 10 of the last); the flight is drawn to the FIRST contact, where the arrow and the camera's axis are: up to the time it reached
     // that one (the stretch between the two at the tangent's speed). The pose gap is measured at the stop's own contact.
     var stopAt=pts.reduce(function(b,p){return p.pos.distanceTo(Sl)<b.pos.distanceTo(Sl)?p:b;},first),shift=exact?new T.Vector3():stopAt.pos.clone().sub(Sl);
     function carry(p){return local(p).add(shift);}
     var reach=Math.max(0,t-stopAt.pos.distanceTo(first.pos)/Math.max(1e-6,v.clone().add(new T.Vector3(0,-g*t,0)).length()));
     var points=[];for(var i=0;i<=PATH_STEPS;i++)points.push(i===PATH_STEPS&&!exact?first.pos.clone():carry(at(reach*i/PATH_STEPS)));
+    // The exact flight is joined to the contact (D-146, the user 17.12: "a tracer with its head torn off"): the target's
+    // pose is known to centimetres, so the flight ended beside the contact the head stands on (3 033 hits: 4 cm sideways in
+    // the median, 34 cm at the 90th percentile). It leaves the gun where the tracer does and closes the rest evenly.
+    if(exact){var rest=first.pos.clone().sub(points[PATH_STEPS]);for(i=1;i<=PATH_STEPS;i++)points[i].addScaledVector(rest,i/PATH_STEPS);}
     var origin=points[0].clone();
     return {points:points,origin:origin,tangent:tangent,angle:angle,exact:!!exact,gap:stopAt.pos.distanceTo(Sl),along:Math.abs(stopAt.pos.z-Sl.z),
       stopLocal:Sl,time:t,length:origin.distanceTo(first.pos),tracer:tracer};
@@ -1196,7 +1200,8 @@
       var arc=new T.Line(new T.BufferGeometry().setFromPoints(path.points),new T.LineDashedMaterial({color:TRACER,dashSize:dash,gapSize:dash*.6,transparent:true,opacity:.9,depthTest:false,depthWrite:false}));
       arc.computeLineDistances();arc.renderOrder=4;arc.frustumCulled=false;arc.userData.shotArc=true;this.root.add(arc);
       var start=startDot(path.origin,new T.Color(TRACER),DOT_PX,false);start.userData.shotArc=true;this.root.add(start);
-      this.root.add(arrowHead(pts[a].pos,pts[a].line,TRACER));}
+      // the head follows the line drawn, not the recorded direction (they differ by half a degree in the median)
+      this.root.add(arrowHead(pts[a].pos,pts[a].pos.clone().sub(path.points[path.points.length-2]).normalize(),TRACER));}
     // The arrow (or the full tracer) ends on the anchor; the points before it (a wheel at its rest place) keep their
     // crosses, and the stretch into the anchor is the arrow itself.
     for(var i=0;i<pts.length;i++){var p=pts[i];
@@ -1206,6 +1211,8 @@
         else this.root.add(this.shotSegment(s.from,s.to,TRACER,s.dashed));}}
     // A ricochet that ends the record - the shell left the vehicle: its bounce, for the picture (bounceLeg below).
     if(pts.bounce)this.root.add(this.bounceLeg(pts.bounce.start,pts.bounce.out,undefined,TRACER));
+    // A screen that ends the record, pierced without damage: the way on (recordedExit below), dashed like the bounce.
+    if(pts.exit)this.root.add(this.bounceLeg(pts.exit.start,pts.exit.out,pts.exit.distance,TRACER,pts.exit.reach));
   };
   /* THE MAP OBJECTS ON THE HIT LINE (28.11.2026, BACKLOG 132): the fences and posts the replay says this shell flew through
      before the vehicle (the hit line's shell: app.js shotStats, shot-shell.js onPath - its `outer`, the list the armour
@@ -1327,8 +1334,8 @@
          mark, no figure, no verdict; nothing reads it back.
      Made once per scene or per pin, never on a frame. userData.bounceLeg tells the tests what was drawn. */
   var BOUNCE_AIR=ARROW_LENGTH,BOUNCE_PLATE=Math.sin(35*Math.PI/180);
-  Viewer.prototype.bounceLeg=function(start,out,distance,color){
-    var T=THREE,air=distance===undefined||distance===null,length=air?BOUNCE_AIR:distance,dir=out.clone().normalize(),end=start.clone().addScaledVector(dir,length),head=air?.12:0,group=new T.Group();
+  Viewer.prototype.bounceLeg=function(start,out,distance,color,reach){
+    var T=THREE,air=distance===undefined||distance===null,length=air?reach||BOUNCE_AIR:distance,dir=out.clone().normalize(),end=start.clone().addScaledVector(dir,length),head=air?.12:0,group=new T.Group();
     var line=new T.Line(new T.BufferGeometry().setFromPoints([start.clone(),end.clone().addScaledVector(dir,-head)]),new T.LineDashedMaterial({color:color,dashSize:.12,gapSize:.08,depthTest:false,depthWrite:false,transparent:true}));
     line.computeLineDistances();line.renderOrder=4;line.frustumCulled=false;group.add(line);var owned=[line.geometry,line.material];
     if(air){var tip=arrowHead(end,dir,color);tip.userData.shotArc=false;group.add(tip);owned.push(tip.line.material,tip.cone.material);}
@@ -1360,6 +1367,37 @@
     var n=this.plateNormal(last.pos);if(!n)return null;
     var d=last.line.clone().normalize();if(Math.abs(d.dot(n))>BOUNCE_PLATE)return null;
     return {start:last.pos.clone(),out:d.reflect(n).normalize()};
+  };
+  /* THE WAY ON PAST THE LAST SCREEN (BACKLOG 183, D-145; the user 17.12: the shell is shown entering the gun and nothing
+     after it; his hit: Prokhorovka, 15.12 21:52:10, the gun damaged, no HP). The server's list ends at the contact that
+     gave the result, not where the shell ended. Measured 17.12 on living vehicles (2 955 hits that begin on a gun or a track):
+       effect 5 / 6 (a module damaged) and 4 - always the last contact, whatever the shell met later: 938 hits on a track
+         cost HP, so the main armour behind was pierced, and the list holds the track alone;
+       effect 0 (pierced, no damage) - the last one only when the shell then left the vehicle (the armour behind would be a
+         contact of its own); on a destroyed vehicle, which loses no HP, also when it went on into the armour.
+     hit.lastMaterialIsShield is the server's word on the last thing met: a screen (true) or the main armour (false).
+     -> {start, out, distance}: to the first main plate on the line; {start, out, reach}: no such plate, or effect 0 with the
+     flag true - an arrow EXIT_PAST metres beyond the vehicle; null: the point lies on the main armour itself, the flag says
+     armour was met and the model has none on the line, an HE shell (it bursts at the screen), no flag.
+     The line is ours, not the record's: dashed, no mark, no figure, no verdict. */
+  var EXIT_PAST=1;
+  Viewer.prototype.recordedExit=function(pts,hit){
+    var last=pts&&pts.length?pts[pts.length-1]:null,list=this.engine&&this.engine.triangles,flag=hit&&hit.lastMaterialIsShield;
+    if(!last||!(last.effect===0||last.effect===4||last.effect===5||last.effect===6)||last.rest||!list||typeof flag!=='boolean'||pts.length-1<(pts.anchor||0))return null;
+    if(((hit.points||[])[last.pi]||{}).shellKind==='HIGH_EXPLOSIVE')return null;
+    var d=last.line.clone().normalize(),P=last.pos,far=0,near=Infinity;
+    for(var i=0;i<list.length;i++){
+      var t=list[i],a=t.a,e1=t.e1,e2=t.e2;
+      far=Math.max(far,(a[0]-P.x)*d.x+(a[1]-P.y)*d.y+(a[2]-P.z)*d.z);
+      if(!(t.armor&&t.armor.vehicleDamageFactor>0))continue;
+      var hx=d.y*e2[2]-d.z*e2[1],hy=d.z*e2[0]-d.x*e2[2],hz=d.x*e2[1]-d.y*e2[0],det=e1[0]*hx+e1[1]*hy+e1[2]*hz;if(Math.abs(det)<1e-12)continue;
+      var sx=P.x-a[0],sy=P.y-a[1],sz=P.z-a[2],u=(sx*hx+sy*hy+sz*hz)/det;if(u<0||u>1)continue;
+      var qx=sy*e1[2]-sz*e1[1],qy=sz*e1[0]-sx*e1[2],qz=sx*e1[1]-sy*e1[0],v=(d.x*qx+d.y*qy+d.z*qz)/det;if(v<0||u+v>1)continue;
+      var at=(e2[0]*qx+e2[1]*qy+e2[2]*qz)/det;if(at>-.03&&at<near)near=at;
+    }
+    if(near<.03)return null;
+    if(near<Infinity&&!(flag&&last.effect===0))return {start:P.clone(),out:d,distance:near};
+    return flag?{start:P.clone(),out:d,reach:Math.max(BOUNCE_AIR,far+EXIT_PAST)}:null;
   };
   // The flight after the ricochet of an analysed line, as its drawing needs it: {start, out, distance} - distance
   // undefined when the shell meets nothing more - or null: no ricochet. Where our law flies the shell on it is the
