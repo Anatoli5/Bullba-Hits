@@ -32,16 +32,23 @@ mod does not use. 2.4.2.0 #999 since 1.35 (24.11.2026): every hooked name is in 
 printouts had been overwritten, so they were not compared with it. 2.4.2.1 #1012 since 1.47 (02.12.2026): every hooked
 name is in the new bytecode (tools/inspect_hook_names.py, 0 missing); every tools/inspect_*_contract.py printout is the
 same as on 2.4.2.0 #999 but for the code objects' memory addresses and the shifted source line numbers of constants.
+2.4.2.2 #1020 since 1.56 (17.12.2026): every hooked name is in the new bytecode (tools/inspect_hook_names.py, 0 missing).
+What the update changed was taken from the mod's own snapshot of 2.4.2.1 #1012 (path -> CRC, size) against the new
+packages (work/client-changes-2.4.2.2.txt): 100 of 21949 files - two code modules the builds execute
+(math_common.pyc gained isFinite, ceilTo is as web/ttx.js ports it; gun_rotation_shared._clamp guards NaN with it),
+tankmen_components.pyc, lobby and notification code, the item definitions of France and Sweden (new vehicles), crew,
+customization and 24 text files; constants.pyc, the equipment, the arenas and the entity definitions (AccountVersion.def
+aside) are the same. The 2.4.2.1 printouts are kept in work/contracts-2.4.2.1-1012/.
 """
 import re
 from pathlib import Path
 
-VERSION = '2.4.2.1'             # the folder: <game>/mods/<VERSION>
-BUILD = '1012'                  # the build of that version the hooked names were last checked on
+VERSION = '2.4.2.2'             # the folder: <game>/mods/<VERSION>
+BUILD = '1020'                  # the build of that version the hooked names were last checked on
 REALM = 'NA'
 VERSION_XML = 'v.%s #%s' % (VERSION, BUILD)                        # <version> of <game>/version.xml
 LABEL = 'World of Tanks PC %s %s #%s' % (REALM, VERSION, BUILD)    # as README, CHANGELOG and the catalogue say it
-PREVIOUS = ('2.4.2.0', '2.4.1.1', '2.4.1.0')   # folders of earlier clients a recorder of ours may still lie in
+PREVIOUS = ('2.4.2.1', '2.4.2.0', '2.4.1.1', '2.4.1.0')   # folders of earlier clients a recorder of ours may still lie in
 GAME = Path('C:/Games/World_of_Tanks_NA')
 
 

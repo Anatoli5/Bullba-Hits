@@ -1,6 +1,10 @@
 # Changelog
 
-All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
+All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
+
+## 1.56 (2026-12-17)
+
+- **Client 2.4.2.2:** the mod is built for World of Tanks PC NA 2.4.2.2 and installs into `mods\2.4.2.2`; your recorded battles are kept. The two vehicles the update added (W-A-F Wheels, Tornrigg) are known by name.
 
 ## 1.55 (2026-12-17)
 
