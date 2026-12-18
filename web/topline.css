@@ -70,6 +70,9 @@
 .bb-tl .bb-tl-btn:disabled{opacity:.4;cursor:default}
 .bb-tl .bb-tl-btn[hidden]{display:none}
 .bb-tl .bb-tl-settings{position:relative}
+/* the mark that asks for an answer (setMark: the removed game modes): a gold dot at the button's top right */
+.bb-tl .bb-tl-marked{position:relative}
+.bb-tl .bb-tl-marked::after{content:"";position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;background:var(--gold,#eac36e);pointer-events:none}
 .bb-tl .bb-tl-wbtn{padding:0 6px;font-size:14px}
 .bb-tl .bb-tl-wbtn svg{display:block}
 .bb-tl-win{display:inline-flex;align-items:center;gap:4px}
@@ -97,6 +100,13 @@
 .bb-tl-panel .srow{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-height:20px;min-width:0}
 .bb-tl-panel .srow[hidden]{display:none}
 .bb-tl-panel .srow.sub{padding-left:12px}
+/* the removed game modes' block under the replay limit (web/replay-limit.js paintReview) */
+.bb-tl-panel .srow.rv-title{margin-top:6px;font-weight:600}
+.bb-tl-panel .srow.rv-group{display:block;margin:2px 0 6px}
+.bb-tl-panel .rv-group>div,.bb-tl-panel .rv-group>label{display:block;margin:1px 0}
+.bb-tl-panel .rv-head.rv-mark::before{content:"";display:inline-block;width:6px;height:6px;margin-right:5px;border-radius:50%;background:var(--gold,#eac36e);vertical-align:middle}
+.bb-tl-panel .rv-failed{color:#ff8a7a}
+.bb-tl-panel .rv-actions button{margin-right:4px}
 .bb-tl-panel .sur-mark{margin-left:auto;font-size:11px}
 .bb-tl-panel .srow>label{display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex:1 1 auto;min-width:0;white-space:normal;font-size:12px;line-height:16px;letter-spacing:0;color:inherit}
 .bb-tl-panel .srow>label>input[type=range],.bb-tl-panel .srow>label>select,.bb-tl-panel .srow>label>.hatch-row{margin-left:auto}

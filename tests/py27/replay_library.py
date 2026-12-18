@@ -429,7 +429,11 @@ def fragment_checks(stand, drain, library, cfg, replays, arena, stream):
         drain()
         return time.time() - began
 
-    crashed = arena + '-cccccccccccc'
+    # Each crash is a battle of its own arena (18.12): since the replay list follows every replay job, the scan's cache
+    # knows the fixture battle's replay by its arena id, and Library.find rightly takes a replay of the SAME arena whose
+    # stream matches as that battle's replay - nothing to build. Another arena id: no replay of it, the fragment is built.
+    other = lambda n: str(int(arena) + n)
+    crashed = other(1) + '-cccccccccccc'
     took = crash(crashed)
     built = [n for n in os.listdir(replays) if n.endswith(rl.UNFINISHED + rl.EXT)]
     path = os.path.join(replays, built[0]) if len(built) == 1 else None
@@ -460,9 +464,9 @@ def fragment_checks(stand, drain, library, cfg, replays, arena, stream):
 
     # The game set to keep all replays: still built (the game wrote nothing for this battle).
     library.note_setting(2)
-    crash(arena + '-dddddddddddd')
-    check('fragment', 'under the game\'s "all" it is built too', library.status(arena + '-dddddddddddd') == 'rolling'
-          and rl.marked(library.file_of(arena + '-dddddddddddd') or ''))
+    crash(other(2) + '-dddddddddddd')
+    check('fragment', 'under the game\'s "all" it is built too', library.status(other(2) + '-dddddddddddd') == 'rolling'
+          and rl.marked(library.file_of(other(2) + '-dddddddddddd') or ''))
     library.note_setting(1)
 
     # A failure while building: one log line, no .part left, the battle as published.
@@ -475,7 +479,7 @@ def fragment_checks(stand, drain, library, cfg, replays, arena, stream):
 
     def broken(self): raise IOError('disk full (simulated)')
     rr.BuiltFile.step = broken
-    failed = arena + '-eeeeeeeeeeee'
+    failed = other(3) + '-eeeeeeeeeeee'
     try: crash(failed)
     finally:
         rr.BuiltFile.step = step

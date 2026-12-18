@@ -69,6 +69,25 @@ GAME_ALL = 2                      # the game's setting `all` (BattleReplay: enab
 FIT_BEFORE, FIT_AFTER = 120.0, 4 * 3600.0   # a file's time that can be a battle's (its start - before, + after)
 
 
+CHANGES = set()                   # names in replays/ the library added, removed or renamed since the list last took them
+
+
+def changed(*files):
+    """Note names in replays/ whose file the library made, removed or renamed (under LOCK): the replay files' list
+    (replay_files.Scan changes=) looks at those alone (18.12, BACKLOG 189)."""
+    with LOCK:
+        for file in files:
+            if file: CHANGES.add(str(file).replace('\\', '/'))
+
+
+def take_changes():
+    """The noted names, forgotten here (the caller's list takes them)."""
+    with LOCK:
+        out = set(CHANGES)
+        CHANGES.clear()
+    return out
+
+
 def clamp(limit):
     try: value = int(limit)
     except (TypeError, ValueError): return DEFAULT_LIMIT
@@ -207,7 +226,7 @@ class Library(object):
             entry = state['battles'].get(name)
             gone = state['removed'].get(name) or {}
         if entry and self.ours(entry): return os.path.abspath(self.where(entry))
-        if gone.get('why') == 'limit': return None
+        if gone.get('why') in ('limit', 'mode'): return None
         found = self.find(name, (entry or {}).get('at') or gone.get('battleAt'))
         return os.path.abspath(found) if found else None
 
@@ -249,7 +268,38 @@ class Library(object):
             if entry and self.ours(entry): return entry.get('state') or 'rolling'
             if entry: return 'gone'
             why = (state['removed'].get(name) or {}).get('why')
-            return 'removed' if why == 'limit' else 'gone' if why else None
+            return 'removed' if why == 'limit' else 'retired' if why == 'mode' else 'gone' if why else None
+
+    def holdings(self):
+        """Which battles have their replay, for the files that follow it (battle_store.doomed, BACKLOG 140): 'active' the
+        limit applies; 'names' battles the manifest ties to a file that is there; 'oldest' the oldest battle start of a
+        rolling one (older battles without a replay are beyond the limit); 'removed' battles whose replay the limit
+        removed; from the replay files' scan (its cache, files still there): 'arenas', 'files' (their ids) and 'loose'
+        (the times of files it could not tie to an arena). Reads only."""
+        with LOCK: state = self.read()
+        names, rolling = set(), []
+        for name, entry in state['battles'].items():
+            if not self.ours(entry): continue
+            names.add(name)
+            if entry.get('state') == 'rolling' and entry.get('at') is not None:
+                try: rolling.append(float(entry['at']))
+                except (TypeError, ValueError): pass
+        removed = set(n for n, r in state['removed'].items() if (r or {}).get('why') == 'limit' and n not in names)
+        retired = set(n for n, r in state['removed'].items() if (r or {}).get('why') == 'mode' and n not in names)
+        arenas, files, loose = set(), set(), []
+        try:
+            from .replay_files import read_cache
+            cache = read_cache(self.cfg)
+        except Exception:
+            cache = {}
+        for rel, item in cache.items():
+            entry = (item or {}).get('entry') or {}
+            if not entry or not os.path.isfile(os.path.join(self.root, *rel.split('/'))): continue
+            if entry.get('id'): files.add(str(entry['id']))
+            if entry.get('arena') is not None: arenas.add(str(entry['arena']))
+            else: loose.append(float((item or {}).get('mtime') or 0))
+        return {'active': self.active(state), 'names': names, 'oldest': min(rolling) if rolling else None,
+                'removed': removed, 'retired': retired, 'arenas': arenas, 'files': files, 'loose': loose}
 
     # ---- the replay thread: a battle's replay ---------------------------------------------------------------------
     def taken(self):
@@ -364,6 +414,8 @@ class Library(object):
                 state['removed'].pop(name, None)
                 gone = self.prune(state)
                 self.write(state)
+            # the game's own file (replay_last_battle, written anew after each battle) or the mod's recording renamed
+            changed(file, os.path.basename(source) if same_folder else None)
         LOG.info('Replay limit: the replay of %s %s %s%s', name,
                  {'copied': 'copied from %s to' % source, 'renamed': 'renamed from %s to' % source,
                   'tied': "tied to the game's own file (the game keeps all replays; the limit does not apply)",
@@ -400,6 +452,7 @@ class Library(object):
                 LOG.warning('Replay limit: %s could not be removed; tried again with the next battle', file)
                 continue
             gone.append(file)
+            changed(file)
             name = owner.get(file.lower())
             if name is not None:
                 del state['battles'][name]
@@ -442,12 +495,55 @@ class Library(object):
             except OSError:
                 LOG.warning('Replay limit: %s could not be renamed to %s', source, target, exc_info=True)
                 return False
+            changed((KEPT + '/' if entry.get('folder') == KEPT else '') + str(entry['file']), file)
             entry['state'], entry['file'] = ('kept' if on else 'rolling'), file
             entry.pop('folder', None)
             self.write(state)
         LOG.info('Replay limit: %s %s (%s)', name, 'kept forever: the mark removed' if on else 'back under the limit', file)
         self.publish()
         return True
+
+    def retire(self, files, include_kept=False):
+        """A removed game mode's replays to CFG/recycle/game-replays/ (18.12, mode_retirement; the owner confirmed the
+        group): `files` names relative to replays/. A marked (bh_) file directly in replays/ moves; a kept (starred)
+        manifest file only with `include_kept`; any other file - the player's own, the game's - never. The battle's
+        manifest entry goes to 'removed' with why 'mode' (its other files then follow, battle_store.doomed); every
+        moved name is noted for the catalogue (changed). Returns ([(file, bytes)] moved, [file] not moved)."""
+        from .battle_store import recycle
+        moved, failed = [], []
+        with LOCK:
+            state = self.read()
+            if state.get('unreadable'): return [], list(files)
+            owner = dict((str(e.get('file')).lower(), n) for n, e in state['battles'].items()
+                         if e.get('file') and not e.get('folder'))
+            now = time.time()
+            for file in files:
+                file = str(file).replace('\\', '/')
+                name = owner.get(file.lower())
+                entry = state['battles'].get(name) if name else None
+                kept = entry is not None and entry.get('state') == 'kept'
+                if '/' in file or not file.lower().endswith(EXT) or (kept and not include_kept) \
+                        or (not kept and not marked(file)):
+                    LOG.info('Replay limit: %s is not a replay the mode review may move; left in place', file)
+                    failed.append(file)
+                    continue
+                try:
+                    size = recycle(self.cfg, os.path.join(self.root, file), base=self.root, under='game-replays')
+                except Exception:
+                    LOG.warning('Replay limit: %s could not be moved to recycle', file, exc_info=True)
+                    failed.append(file)
+                    continue
+                moved.append((file, size))
+                changed(file)
+                if name is not None:
+                    del state['battles'][name]
+                    state['removed'][name] = {'at': now, 'why': 'mode', 'battleAt': entry.get('at')}
+            if moved: self.write(state)
+        if moved:
+            LOG.info('Replay limit: %d replay(s) of a removed game mode moved to recycle (%.1f MB)%s', len(moved),
+                     sum(s for _, s in moved) / 1e6, '; %d left' % len(failed) if failed else '')
+            self.publish()
+        return moved, failed
 
     def set_mode(self, enabled, limit=None):
         """The page's mode: the limit on or off, and N (clamped to 1..100). Nothing is removed here: the next battle's
@@ -472,12 +568,23 @@ class Library(object):
             state = self.read()
             battles = dict((name, e.get('state') or 'rolling') for name, e in state['battles'].items() if self.ours(e))
             removed = sorted(n for n, r in state['removed'].items() if (r or {}).get('why') == 'limit' and n not in battles)
+            retired = sorted(n for n, r in state['removed'].items() if (r or {}).get('why') == 'mode' and n not in battles)
             enabled, limit, setting = state['enabled'], state['limit'], state.get('gameSetting')
         streams = sorted(os.path.basename(p)[:-len(STREAM_EXT)]
                          for p in glob.glob(os.path.join(self.cfg, 'replay', '*' + STREAM_EXT)))
         return {'format': FORMAT, 'enabled': enabled, 'limit': limit, 'defaultLimit': DEFAULT_LIMIT, 'minLimit': MIN_LIMIT,
                 'maxLimit': MAX_LIMIT, 'mark': MARK, 'folder': 'replays', 'gameSetting': setting,
-                'battles': battles, 'removed': removed, 'streams': streams}
+                'battles': battles, 'removed': removed, 'retired': retired, 'streams': streams, 'review': self.review()}
+
+    def review(self):
+        """The game-mode review the pages show (mode_retirement.pending: groups pending, partly moved or moving); [] when
+        none or unreadable."""
+        try:
+            from .mode_retirement import pending
+            return pending(self.cfg)
+        except Exception:
+            LOG.exception('Replay limit: the game-mode review not read')
+            return []
 
     def publish(self):
         """data/replays.js for the page (web/local-data.js key 'replays')."""

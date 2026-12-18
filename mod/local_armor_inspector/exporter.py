@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.57'
+VERSION = '1.58'
 RESOURCE = re.compile(r'^(?:[A-Za-z0-9_-]+/)?vehicles/[A-Za-z0-9_/-]+\.(?:model|havok)\Z')
 IDENTIFIER = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
 # The interface icons of the aim configuration (equipment, perks, shells) ship with the page in web/icons
@@ -143,6 +143,8 @@ ASSETS = ('Viewer.html', 'web/style.css', 'web/icon.svg', 'web/viewer.js', 'web/
           'web/game-folder.js',
           'web/playback/replay-files.js',
           'web/playback/map-raw.js',
+          # the shared store of prepared maps (18.12.2026: CFG/mapstore, both browsers read and write it)
+          'web/map-store.js',
           'web/playback/vehicle-files.js',
           'Replays.html',
           # Bullba Hits' battle built by the page from its replay when the mod has not published one (17.12.2026, BACKLOG
@@ -286,6 +288,20 @@ def vehicle_xml(type_name):
     return 'scripts/item_defs/vehicles/' + nation + '/' + name + '.xml'
 
 
+PAGE_LINE_MAX = 3000
+
+
+def page_line(text):
+    """'; page: <text>' of the page's own finished line of an opening (18.12: what the page prints to its console, so
+    every new part of an opening reaches game.log) - a string only, control characters and newlines as spaces, at most
+    PAGE_LINE_MAX characters, nothing parsed from it; '' without one."""
+    try: string = isinstance(text, basestring)  # noqa: F821 (Python 2)
+    except NameError: string = isinstance(text, str)
+    if not string or not text: return ''
+    text = re.sub(u'[\x00-\x1f\x7f]', u' ', text[:PAGE_LINE_MAX])
+    return u'; page: ' + text
+
+
 def read_header(path):
     """The first line of a raw battle file when it is the battle's header (id, start, map, client), else None: one readline,
     no record decoded."""
@@ -357,6 +373,9 @@ def job_key(kind, payload):
     # 'hitarchive' (the hit archive's battles to take, Exporter.queue_hit_archive): one job, its list in the exporter.
     if kind == 'hitarchive':
         return ('hitarchive', '')
+    # 'retire' (a removed game mode's files to recycle at the player's word, Exporter.mode_answer): one job per group.
+    if kind == 'retire':
+        return ('retire', '%s|%s' % ((payload or {}).get('transition'), (payload or {}).get('group')))
     # 'vehicle', 'ttx' (the characteristics file of a type) and 'extras' (Exporter.type_extras) are one job per type each.
     return (kind, str((payload or {}).get('vehicleType') or ''))
 
@@ -4284,6 +4303,10 @@ class Exporter(object):
         # the mod's hook to the page's window (presentation.notify_page); the last ones kept for the stand's checks.
         self.page_notify = None
         self.page_notes = collections.deque(maxlen=64)
+        # The removed game modes' hangar message (mode_review, 18.12): None until setup has looked, then the text to show
+        # once or '' - the game thread takes it (take_hangar_message, presentation.watch_hangar_message).
+        self.hangar_message = None
+        self.retire_work = {}          # run_retire_job's work of each group being moved, by 'transition|group'
         # When this game session's mod started: a map the page built before it and read back from IndexedDB now has
         # proved that IndexedDB keeps it over a restart of the game (playback_report removes its raw set then).
         self.session_started = time.time()
@@ -4358,8 +4381,20 @@ class Exporter(object):
         # The hit archive (BACKLOG 139): every published battle it has not taken yet, in the background.
         try: self.hit_archive_setup()
         except Exception: LOG.exception('Hit archive backfill not started this session')
+        # The shared map store's packages signature (18.12, web/map-store.js): CFG/mapstore/packages.js, once a session.
+        self.write_store_signature()
+        # A game mode the client update removed (18.12, mode_retirement): judged once per client change; nothing moves
+        # without the player's word - a hangar message and Replays' Settings ask.
+        try: self.mode_review()
+        except Exception: LOG.exception('Game modes: the client change not judged this session')
+        finally:
+            if self.hangar_message is None: self.hangar_message = ''
         # The page's view of the replay limit (data/replays.js): the mode, which battles still have their replay.
         self.replay_library().publish()
+        # A battle's files follow its replay (BACKLOG 140): those whose replay is gone, to recycle, in the background.
+        self.queue_battle_files()
+        # The list of replay files against the folder (files copied, replaced or removed while the game was closed).
+        self.queue_replay_files(whole=True)
         self.replay_defs_prepare()
         step = lap('battles')
         self.replay_vehicle_requests()
@@ -4993,6 +5028,10 @@ class Exporter(object):
         # The battle as its replay published it goes into the hit archive (BACKLOG 139).
         try: self.queue_hit_archive([name])
         except Exception: LOG.exception('Hit archive of %s not queued', name)
+        # The limit may have removed an older battle's replay with this one's: its files follow (BACKLOG 140).
+        self.queue_battle_files()
+        # The list of replay files follows what the limit did (the new replay, the departures), the windows closed too.
+        self.queue_replay_files()
         LOG.info('Replay of %s: %s in %.1f s (%.2f s of work in %d slices: %s)', name,
                  (work.outcome or ('failed',))[0], TTX_TIMER() - work.began, work.work, work.slices,
                  ', '.join('%s %.2f s' % kv for kv in sorted(work.times.items())))
@@ -5160,6 +5199,108 @@ class Exporter(object):
             self.hit_archive_backfill = None
         return not done
 
+    # A BATTLE'S FILES FOLLOW ITS REPLAY (BACKLOG 140): battle_store.py owns which and how; here only when, and the lists.
+    def queue_battle_files(self):
+        """The job that moves the files of the battles whose replay is gone (battle_store.doomed) to CFG/recycle/: at setup
+        and after each battle's replay job (the limit may have removed an older replay). JOB_BULK: after the hit archive's
+        job, which was queued before it."""
+        self.queue_job(JOB_BULK, 'battlefiles', {})
+
+    def battle_files_busy(self):
+        """Battle ids in work, never moved: the battle being recorded or read, a replay pending or queued, a job of it."""
+        busy = set(n for n, e in self.replay_state().items() if (e or {}).get('status') in (None, 'pending'))
+        if self.current is not None and self.current.get('id'): busy.add(self.current['id'])
+        busy.update(self.raw_targets)
+        busy.update(getattr(self, 'hit_archive_pending', None) or ())
+        for kind, name in self.job_index:
+            if kind in ('battle', 'replay', 'playback', 'pbvehicles'): busy.add(name)
+        for work in (self.replay_work, self.battle_work):
+            name = getattr(work, 'name', None) if not isinstance(work, dict) else work.get('name')
+            if name: busy.add(name)
+        return busy
+
+    def battle_started(self, name):
+        """A battle's start (epoch seconds) for the limit's order: its summary's, else its oldest file's time; None."""
+        summary = self.summaries.get(name) or (self.published.get(name) or {}).get('summary') or {}
+        try:
+            if summary.get('startedAt'): return float(summary['startedAt'])
+        except (TypeError, ValueError):
+            pass
+        from .battle_store import battle_files
+        times = []
+        for path in battle_files(self.folder, name):
+            try: times.append(os.path.getmtime(path))
+            except OSError: pass
+        return min(times) if times else None
+
+    def forget_battle(self, name):
+        """A battle whose files go: out of every list this session keeps (the index, the published state, the replay index
+        are written from them by the caller)."""
+        for table in (self.summaries, self.published, self.model_refs, self.raw_offsets, self.republished, self.fill_reads,
+                      self.kept_files, self.kept_now, self.replay_battles, self.replay_state()):
+            table.pop(name, None)
+        for names in (self.stale, self.refs_unknown, self.republish, self.skipped): names.discard(name)
+        for names in self.waiting.values(): names.discard(name)
+        self.published_dirty = True
+
+    def run_battle_files_job(self):
+        """One slice (BATTLE_SLICE) of the move. The first call makes the plan - every battle whose files go - and takes
+        them out of the page's lists at once (data/index.js, data/published.json, replay/index.json), so no row points at
+        a moved file; the next calls move their files a battle at a time; the last one logs the counts. A start where the
+        game closed halfway finds the rest again (their files are still where they were). True while more is to do."""
+        from .battle_store import battle_files, battle_names, doomed, recycle
+        work = getattr(self, 'battle_files_work', None)
+        if work is None:
+            store = self.hit_archive_store()
+            library = self.replay_library()
+            holdings = library.holdings()
+            maps = []
+            if not getattr(self, 'map_sets_checked', False):
+                # A raw map set of an older manifest can never be read again (a request copies it anew): to recycle.
+                self.map_sets_checked = True
+                from .map_raw import stale_sets
+                from .playback import raw_root
+                root = raw_root(self.folder)
+                for arena in stale_sets(root):
+                    if ('mapraw', arena) in self.job_index: continue
+                    try: maps.append((arena, recycle(self.folder, os.path.join(root, arena))))
+                    except Exception: LOG.warning('Map raw set %s of an older format not moved to recycle', arena, exc_info=True)
+                if maps:
+                    LOG.info('Map raw sets of an older format moved to recycle: %s (%.1f MB)', ', '.join(a for a, _ in maps),
+                             sum(s for _, s in maps) / 1e6)
+            if store is None or not holdings['active']: return False
+            names = battle_names(self.folder)
+            busy = self.battle_files_busy()
+            plan = doomed(dict((n, self.battle_started(n)) for n in names), holdings, store.has, busy)
+            if not plan: return False
+            for name in plan: self.forget_battle(name)
+            self.write_index()
+            self.write_published()
+            self.write_replay_state()
+            self.battle_files_work = {'names': plan, 'battles': 0, 'files': 0, 'bytes': 0, 'failed': 0,
+                                      'kept': len(names) - len(plan), 'began': time.time()}
+            return True
+        deadline = TTX_TIMER() + BATTLE_SLICE
+        while work['names']:
+            if self.ttx_stopped or not self.jobs_allowed(): return True
+            name = work['names'].pop(0)
+            for path in battle_files(self.folder, name):
+                try:
+                    work['bytes'] += recycle(self.folder, path)
+                    work['files'] += 1
+                except Exception:
+                    work['failed'] += 1
+                    LOG.warning('Battle files: %s not moved to recycle', path, exc_info=True)
+            work['battles'] += 1
+            if TTX_TIMER() >= deadline: break
+        if work['names']: return True
+        self.battle_files_work = None
+        LOG.info('Battle files: %d battles without their replay moved to recycle (%d files, %.1f MB%s) in %.0f s; %d battles '
+                 'keep theirs', work['battles'], work['files'], work['bytes'] / 1e6,
+                 ', %d files could not be moved' % work['failed'] if work['failed'] else '', time.time() - work['began'],
+                 work['kept'])
+        return False
+
     def replay_consumed(self, name, status, notes, message, info, kept_bytes):
         """The battle's replay is consumed: its index entry says how (used, cut, failed), with its warnings."""
         entry = self.replay_entry(name)
@@ -5272,9 +5413,149 @@ class Exporter(object):
         if payload.get('action') == 'keep':
             name = str(payload.get('battleId') or '')
             if not IDENTIFIER.match(name): return False
-            return library.keep(name, payload.get('keep') is True)
+            done = library.keep(name, payload.get('keep') is True)
+            self.queue_replay_files(JOB_PAGE)   # the renamed file's entry carried over (replay_files.renamed_from)
+            return done
         if payload.get('action') == 'limit':
             return library.set_mode(payload.get('on') is True, payload.get('limit'))
+        if payload.get('action') == 'retire':
+            return self.mode_answer(payload)
+        return False
+
+    # ---- REMOVED GAME MODES (18.12.2026, brief section 5; mode_retirement.py owns the judgement, the record, the plan) ----
+    def mode_groups(self):
+        """mode_retirement.groups of what is stored: the battles' index rows (their mode fields, replay_files.summary_mode;
+        a row written before it carried the geometry and the type's names, or with no battle type, takes them from its
+        raw file's header - the live record's mode block, one line read) and the replay files' catalogue (its cache)."""
+        from .mode_retirement import groups, permanent
+        from .replay_files import read_cache
+        rows = []
+        for name, summary in list(self.summaries.items()):
+            row = dict(summary or {})
+            row['id'] = name
+            bonus = row.get('battleType')
+            if bonus is None or ((not row.get('geometry') or not row.get('bonusTypeName')) and not permanent(bonus)):
+                mode = (read_header(os.path.join(self.folder, 'battles', name + '.jsonl')) or {}).get('mode') or {}
+                if bonus is None and mode.get('bonusType') is not None: bonus = row['battleType'] = mode.get('bonusType')
+                for key, field in (('geometry', 'geometryName'), ('bonusTypeName', 'bonusTypeName'), ('guiLabel', 'guiLabel')):
+                    if not row.get(key) and mode.get(field): row[key] = mode[field]
+            if bonus is not None: rows.append(row)
+        replays = []
+        for rel, item in read_cache(self.folder).items():
+            entry = (item or {}).get('entry') or {}
+            if entry.get('battleType') is None: continue
+            replays.append({'file': rel, 'battleType': entry.get('battleType'), 'map': entry.get('map')})
+        return groups(rows, replays)
+
+    def mode_archived(self):
+        """Whether the hit archive holds a battle (only such a battle's files move); none when it does not read."""
+        store = self.hit_archive_store()
+        return store.has if store is not None else (lambda name: False)
+
+    def mode_review(self):
+        """Setup: the last client change judged once (mode_retirement.check) against the snapshots of both clients; a
+        removed mode with files on disk gives the one hangar message (hangar_message). A change already judged, or one whose
+        earlier snapshot is gone, costs one small file read."""
+        from . import mode_retirement as M
+        pair = M.transition(self.folder)
+        if pair is None or M.key_of(pair) in M.read(self.folder)['transitions']: return
+        snapshot = self.client()
+        if snapshot is None or not snapshot.sources: return
+        old = snapshot.load(snapshot.path(snapshot.file_name(pair[0])))[1]
+        if old is None:
+            LOG.info('Game modes: the client change %s not judged - the earlier snapshot is gone', M.key_of(pair))
+            return
+        entry, new = M.check(self.folder, self.replays_folder, old, snapshot.sources, self.mode_groups(),
+                             self.replay_library().read(), snapshot.failed, snapshot.missing, self.mode_archived(), pair)
+        if new: self.hangar_message = M.message(entry) or ''
+
+    def take_hangar_message(self):
+        """Game thread (presentation.watch_hangar_message): None while setup has not looked; the text once, then ''."""
+        text = self.hangar_message
+        if text: self.hangar_message = ''
+        return text
+
+    def mode_answer(self, payload):
+        """The page's 'replayRetire' {transition, group, answer 'move'|'keep'|'later', includeKept}: the answer recorded
+        (mode_retirement.decide); 'move' queues the move (run_retire_job). data/replays.js published again."""
+        from . import mode_retirement as M
+        transition, group, answer = str(payload.get('transition') or ''), str(payload.get('group') or ''), payload.get('answer')
+        if answer not in ('move', 'keep', 'later'): return False
+        found = M.decide(self.folder, transition, group, answer)
+        if found is None: return False
+        LOG.info('Game modes: %s of %s - the player answered %s%s, now %s', found.get('name'), transition, answer,
+                 ' with the kept-forever replays' if payload.get('includeKept') is True else '', found.get('status'))
+        if answer == 'move' and found.get('status') == 'moving':
+            self.queue_job(JOB_OTHER, 'retire', {'transition': transition, 'group': group,
+                                                 'includeKept': payload.get('includeKept') is True})
+        self.replay_library().publish()
+        return True
+
+    def run_retire_job(self, payload):
+        """One slice (BATTLE_SLICE) of a removed mode's move. The first call makes the plan again from what is on disk now
+        (a partly moved group: only its files that did not move) - rolling replays, the battles' files (only battles the hit
+        archive holds; a battle in work stays and counts as not moved), the prepared maps no surviving mode uses; the kept-
+        forever replays only with includeKept - and takes the battles out of the page's lists at once; the next calls move
+        a file at a time; the last records the outcome (finish), publishes the replay state and brings the replay list and
+        the battle files after it. True while more is to do."""
+        from . import mode_retirement as M
+        from .battle_store import battle_files
+        payload = payload or {}
+        transition, key = str(payload.get('transition') or ''), str(payload.get('group') or '')
+        slot = '%s|%s' % (transition, key)
+        work = self.retire_work.get(slot)
+        if work is None:
+            entry = M.read(self.folder)['transitions'].get(transition) or {}
+            group = next((g for g in entry.get('groups') or () if g.get('key') == key), None)
+            if group is None or group.get('status') != 'moving': return False
+            library = self.replay_library()
+            include = payload.get('includeKept') is True
+            busy, held = self.battle_files_busy(), []
+            if group.get('failed'):
+                files, names = list(group['failed']), []
+            else:
+                stored = self.mode_groups()
+                mine = next((g for g in stored.values() if g['key'] == key), None)
+                removed = set(g.get('key') for g in entry.get('groups') or () if g.get('verdict') == 'removed')
+                surviving = set()
+                for g in stored.values():
+                    if g['key'] not in removed: surviving.update(g['geometries'])
+                if mine is None: files, names = [], []
+                else:
+                    p = M.plan(self.folder, self.replays_folder, mine, library.read(), surviving, self.mode_archived())
+                    files = p['move'] + (p['starred'] if include else [])
+                    names = p['battles'] + (p['starredBattles'] if include else [])
+                for name in [n for n in names if n in busy]:
+                    held.extend(battle_files(self.folder, name))
+                names = [n for n in names if n not in busy]
+                files = [f for f in files if f not in set(held)]
+            for name in names: self.forget_battle(name)
+            if names:
+                self.write_index()
+                self.write_published()
+                self.write_replay_state()
+            self.retire_work[slot] = {'transition': transition, 'group': key, 'name': group.get('name'), 'library': library,
+                                'steps': M.move_steps(self.folder, self.replays_folder, library, files, include),
+                                'files': 0, 'bytes': 0, 'failed': list(held), 'began': time.time()}
+            return True
+        deadline = TTX_TIMER() + BATTLE_SLICE
+        while True:
+            if self.ttx_stopped or not self.jobs_allowed(): return True
+            try: path, size = next(work['steps'])
+            except StopIteration: break
+            if size is None: work['failed'].append(path)
+            else:
+                work['files'] += 1
+                work['bytes'] += size
+            if TTX_TIMER() >= deadline: return True
+        self.retire_work.pop(slot, None)
+        M.finish(self.folder, transition, key, (work['files'], work['bytes']), work['failed'])
+        LOG.info('Game modes: %s moved to recycle at the player\'s word - %d files, %.1f MB%s in %.0f s', work['name'],
+                 work['files'], work['bytes'] / 1e6, ', %d not moved' % len(work['failed']) if work['failed'] else '',
+                 time.time() - work['began'])
+        work['library'].publish()
+        self.queue_replay_files(JOB_OTHER)
+        self.queue_battle_files()
         return False
 
     def request_playback(self, battle_id):
@@ -5306,15 +5587,29 @@ class Exporter(object):
     def request_replay_files(self):
         """The viewer's 'replayFiles': the replay files' headers read again (replay_files.Scan), at the page's turn, in
         slices; data/replay-files.js written, the page told {kind 'files', state 'ready'}. True when queued."""
-        self.queue_job(JOB_PAGE, 'replayfiles', {})
+        self.queue_replay_files(JOB_PAGE, whole=True)
         return True
+
+    def queue_replay_files(self, priority=JOB_BULK, whole=False):
+        """The list of replay files brought up to date (18.12, BACKLOG 189: the list follows the replays with both windows
+        closed): `whole` - the folder listed (the page's request, setup: files the player copied, replaced or removed),
+        else only the names the replay limit touched since (replay_library.take_changes: after a battle's replay one
+        addition and the departures, a keep star's rename). One job: a whole request makes a queued one whole."""
+        job = self.queue_job(priority, 'replayfiles', {'whole': bool(whole)})
+        if whole: job[3] = dict(job[3] or {}, whole=True)
+        return job
 
     def run_replay_files_job(self, payload):
         """One slice of the scan; True while more is to read."""
         from .replay_files import Scan, DATA_KEY, DATA_FILE
+        from .replay_library import take_changes
         work = getattr(self, 'files_work', None)
         if work is None:
-            work = self.files_work = Scan(self.folder, self.replays_folder, self.replay_library(), self.version)
+            # a whole listing also takes the noted names (they are in it); an old payload ({}) is a whole one
+            changes = take_changes()
+            whole = (payload or {}).get('whole', True) is not False
+            work = self.files_work = Scan(self.folder, self.replays_folder, self.replay_library(), self.version,
+                                          changes=None if whole else changes)
             work.gen = work.steps()
             work.began = TTX_TIMER()
             work.slices = 0
@@ -5336,8 +5631,10 @@ class Exporter(object):
         if work.value is not None:
             path = os.path.join(self.folder, 'data', DATA_FILE + '.js')
             write_data_changed(path, DATA_KEY, work.value)
-            LOG.info('Replay files: %d listed (%d headers read, %d from the cache, %d skipped) in %.2f s, %d slices',
-                     len(work.value['files']), work.read, work.cached, len(work.broken), TTX_TIMER() - work.began, work.slices)
+            LOG.info('Replay files: %d listed (%d headers read, %d from the cache, %d renamed, %d skipped; %s%s) in %.2f s, '
+                     '%d slices', len(work.value['files']), work.read, work.cached, work.renamed, len(work.broken),
+                     'the whole folder' if work.changes is None else '%d changed names' % len(work.changes),
+                     '; the folder not listed: the last list kept' if work.failed else '', TTX_TIMER() - work.began, work.slices)
         self.notify_page({'kind': 'files', 'state': 'ready'})
         return False
 
@@ -5534,6 +5831,21 @@ class Exporter(object):
         LOG.info('Map raw files of %s asked for by the page: copied now%s', arena, ' (whole)' if whole else '')
         return True
 
+    def write_store_signature(self):
+        """CFG/mapstore/packages.js (map_raw.write_store_packages: the packages' signature for the game's page,
+        web/map-store.js), once a session from setup - on the export thread, never the game thread's time (134 stats
+        and one small file); only for a real client folder (res/packages there). Not a thread of its own: one started
+        in __init__ kept writing into a folder its owner was already removing (tests/test_serverless.py, 18.12)."""
+        if not os.path.isdir(os.path.join(self.game, 'res', 'packages')): return
+        try:
+            from . import map_raw
+            started = time.time()
+            sig = map_raw.write_store_packages(self.game, self.folder)
+            LOG.info('Map store: the packages\' signature %s written in %.3f s', sig, time.time() - started)
+        except Exception:
+            LOG.warning('Map store: the packages\' signature not written; the game\'s page builds maps itself',
+                        exc_info=True)
+
     def run_map_job(self, payload):
         """One slice (BATTLE_SLICE) of a map's raw files (playback.MapJob.steps), ended early by a battle, a command of
         the page waiting or the mod closing (battle_stop). True when another slice is needed (run_job puts the job back)."""
@@ -5650,11 +5962,11 @@ class Exporter(object):
                 raw = 'kept'
         LOG.info('Playback page opened battle %s on %s: map from %s, battle from %s; waiting for the mod %.2f s, raw files '
                  'loaded %.2f s, map built %.2f s, battle built %.2f s, ready %.2f s after opening (map read from IndexedDB '
-                 '%.2f s, scene built %.2f s, plant pictures %.2f s); WebGL %s; map raw files %s',
+                 '%.2f s, scene built %.2f s, plant pictures %.2f s); WebGL %s; map raw files %s%s',
                  str(payload.get('battleId') or '?')[:100], arena or '?', str(payload.get('mapFrom') or '?')[:20],
                  str(payload.get('battleFrom') or '?')[:20], seconds('waitMod'), seconds('loadRaw'), seconds('buildMap'),
                  seconds('buildBattle'), seconds('total'), seconds('idbRead'), seconds('sceneBuild'), seconds('impostors'),
-                 'created' if payload.get('webgl') is True else 'NOT created', raw)
+                 'created' if payload.get('webgl') is True else 'NOT created', raw, page_line(payload.get('line')))
         return raw
 
     def run_battle_job(self, payload):
@@ -7626,6 +7938,10 @@ class Exporter(object):
             elif job[2] == 'pbvehicles': self.run_playback_vehicles_job(job[3])
             # The hit archive (BACKLOG 139): one published battle a call, the backfill and each battle after its replay.
             elif job[2] == 'hitarchive': more = self.run_hit_archive_job()
+            # A battle's files follow its replay (BACKLOG 140): to recycle, a few battles a slice.
+            elif job[2] == 'battlefiles': more = self.run_battle_files_job()
+            # A removed game mode's files to recycle at the player's word (mode_answer), a few files a slice.
+            elif job[2] == 'retire': more = self.run_retire_job(job[3])
             else: self.run_vehicle_job(job[3], page)
         except Exception as error:
             LOG.exception('Deferred %s job failed (%s: %s); the rest of the queue continues', job[2], type(error).__name__, error)
@@ -7648,7 +7964,7 @@ class Exporter(object):
             rest = max(min(rest, BATTLE_SLICE), rest * self.replay_speed)
         # A slice of a saved battle of setup's backlog (27.09) is no extraction either: the game's share after it, all of it
         # (review of 4b1c8c8 #4: a 1 s cap left the work 85-95 % of the time when a battle took seconds in one go).
-        self.job_rest = rest if job[2] in ('battle', 'replay', 'definitions', 'playback', 'mapraw', 'hitarchive') else min(SWEEP_REST_MAX, rest) if job[2] == 'ttx' else PACE
+        self.job_rest = rest if job[2] in ('battle', 'replay', 'definitions', 'playback', 'mapraw', 'hitarchive', 'battlefiles') else min(SWEEP_REST_MAX, rest) if job[2] == 'ttx' else PACE
         return True
 
     def run_model_job(self, payload):

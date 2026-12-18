@@ -14,7 +14,7 @@
      o.settingsTitle, o.helpTitle, o.onSettings(open)
      o.window      {kept: what the full-screen switch keeps ('battle and hit'), onStep(step), onFull(), onClose()}
    It returns {root, row, panel, settingsButton, quick, battle: {pick, button, title, sub, vehicle, menu, open(on)},
-   setVersion(text), setWindow({step, full, live}), fit()}.
+   setVersion(text), setWindow({step, full, live}), setMark(where, tip), fit()}.
    fit() gives way in one order, the same in both pages: (1) the map name shortens (CSS: the battle group is the one
    part that shrinks), (2) the slot folds into Settings - its nodes move to the top of the panel under "Quick
    settings", and come back when there is room, (3) the vehicle tile in the battle tile shortens (CSS, as the map name).
@@ -61,12 +61,12 @@
     var row = el('div', 'bb-tl-row'); box.appendChild(row);
 
     // ---- the mode switch: two entry buttons (the current one lit) and the plate with the title and the version ----
-    var tile = el('span', 'bb-tl-tile'); tile.setAttribute('role', 'group'); tile.setAttribute('aria-label', 'Bullba pages');
+    var tile = el('span', 'bb-tl-tile'), goButtons = {}; tile.setAttribute('role', 'group'); tile.setAttribute('aria-label', 'Bullba pages');
     ['hits', 'replays'].forEach(function (p) {
       var cur = p === page, name = TITLES[p];
       var b = R.openLink(name, name + '\n' + PAGE_WORDS[p] + (cur ? '\n• Lit: the page you are on' : '\n• Click: opens it; this page closes'),
         function () { if (!cur && o.onGo) o.onGo(p); }, 'button', o.icons[p]);
-      b.id = 'bb-go-' + p; b.className = 'bb-tl-go'; b.setAttribute('aria-pressed', String(cur));
+      b.id = 'bb-go-' + p; b.className = 'bb-tl-go'; b.setAttribute('aria-pressed', String(cur)); goButtons[p] = b;
       tile.appendChild(b);
     });
     var plate = el('span', 'bb-tl-plate'); plate.id = 'bb-tl-plate';
@@ -194,7 +194,20 @@
       return {did: did, over: over()};
     }
     if (typeof root.addEventListener === 'function') root.addEventListener('resize', fit);
-    return {root: box, row: row, panel: panel, settingsButton: sBtn, quick: quick, openSettings: openSettings,
+    // A mark that asks for the player's answer (the removed game modes, web/replay-limit.js): a dot on the Settings button
+    // where the answer is given ('settings'), or on the other page's entry when it is given there ('replays' / 'hits');
+    // `tip` (lines) joins the button's own tooltip while the mark stands. setMark(null) takes it away.
+    var marks = {settings: sBtn, hits: goButtons.hits, replays: goButtons.replays}, bare = {};
+    function setMark(where, tip) {
+      Object.keys(marks).forEach(function (k) {
+        var b = marks[k]; if (!b) return;
+        if (!(k in bare)) bare[k] = b.title;
+        var on = k === where;
+        b.classList.toggle('bb-tl-marked', on);
+        b.title = on && tip ? bare[k] + '\n' + tip : bare[k];
+      });
+    }
+    return {root: box, row: row, panel: panel, settingsButton: sBtn, quick: quick, openSettings: openSettings, setMark: setMark,
       battle: {pick: pick, button: tbtn, title: title, sub: sub, vehicle: veh, menu: menu, open: openMenu},
       setVersion: setVersion, setWindow: setWindow, windowState: function () { return {step: state.step, full: state.full, live: state.live}; }, fit: fit};
   }

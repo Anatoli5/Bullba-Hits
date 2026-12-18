@@ -174,6 +174,21 @@ process.stdout.write('equal markup: ' + sh.length + ' common parts, ' + props + 
   ok(btn('bb-tl-smaller').disabled && btn('bb-tl-larger').disabled && /these work in the game/.test(btn('bb-tl-larger').title), 'outside the game: the steps stand disabled and say why');
 }
 
+// ---- (3b) the mark that asks for an answer (the removed game modes, 18.12): on one button, its tip joined, taken away -----
+{
+  const dom = makeDom();
+  const line = dom.window.BullbaTopLine.build({ page: 'hits', icons: {}, settingsTitle: 'Settings\nOpens.' });
+  const btn = (id) => line.root.all().filter((e) => e.id === id)[0];
+  const go = btn('bb-go-replays'), plain = go.title;
+  line.setMark('replays', '• Marked: answer in Replays');
+  ok(go.classList.contains('bb-tl-marked') && go.title === plain + '\n• Marked: answer in Replays', 'the other page\'s entry marked, its tip joined', go.title);
+  ok(!line.settingsButton.classList.contains('bb-tl-marked'), 'one place at a time');
+  line.setMark('settings', '• Marked');
+  ok(line.settingsButton.classList.contains('bb-tl-marked') && !go.classList.contains('bb-tl-marked') && go.title === plain, 'moved to Settings, the entry as it was');
+  line.setMark(null);
+  ok(!line.settingsButton.classList.contains('bb-tl-marked') && line.settingsButton.title === 'Settings\nOpens.', 'taken away: the titles as built');
+}
+
 // ---- (4) the give-way order ------------------------------------------------------------------------------------------
 {
   const dom = makeDom();

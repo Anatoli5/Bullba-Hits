@@ -325,6 +325,9 @@
          tooltip: web/replay-limit.js -->
     <section class="set-block" id="set-replays"><h3 class="set-title">Replays</h3>
       <div class="srow"><label id="replay-limit-label" title="Replay limit"><input type="checkbox" id="replay-limit-on" data-mod-setting aria-label="Replay limit on"> limit, keep the last <input type="number" id="replay-limit" data-mod-setting min="1" max="100" step="1" value="100" style="width:48px" aria-label="Replays kept"></label></div>
+      <!-- the removed game modes (brief 2026-12-18 section 5): painted by web/replay-limit.js paintReview from
+           data/replays.js view.review; hidden while nothing is offered -->
+      <div id="replay-review" hidden></div>
     </section>
   </div>
   <div class="settings-actions"><button type="button" id="reset-settings" title="All settings here back to default">Reset to defaults</button></div>

@@ -17,9 +17,15 @@
        set.bytes      {name: Uint8Array} - MapBuild.Raw's bytes
        set.deps       the references found by this collection ({key: references}, to keep)
        set.report     counts
-   The packages are read through part E's reader of them (web/battle/vehicles.js BattleVehicles.Packages: a path's first
-   package in name order, as map_raw.Packages finds it); a member's byte range is read here. Classic script, no DOM: a
-   Web Worker (after mapbuild.js, vehicles.js) and node. */
+   The packages are read through part E's reader of them (web/battle/vehicles.js BattleVehicles.Packages.of: a path's
+   first package in name order, as map_raw.Packages finds it; one index a reader). 18.12.2026 (the user's case in Edge:
+   29_el_hallouf, 41.4 s collecting, the browser's price per read awaited one by one): the chunks and the space.bin
+   sections are asked together, and before the objects' walk the same walk runs over every object and plant at once
+   (o.warm, default on): Packages groups the reads of one turn and keeps them, the walk in its own order then reads
+   nothing again and takes the references found - the result byte for byte the same (tests/test_package_reader.cjs;
+   measured in node on 29_el_hallouf: 6919 reader calls of 69 MB -> about 1000 of 105 MB). set.report.io: the reader's
+   own calls and bytes, set.report.stages: {terrain, warm, total} ms. Classic script, no DOM: a Web Worker (after
+   mapbuild.js, vehicles.js) and node. */
 (function (root) {
   'use strict';
   var MANIFEST_VERSION = 7, PART_BYTES = 8 << 20, MINIMAP_RENDERED = ['05_prohorovka'];
@@ -56,45 +62,36 @@
   }
   var PK_END = [0x50, 0x4b, 5, 6];
 
-  // ---- the packages: part E's directories, a member's bytes or a range of them (map_raw.Packages.read) ---------------
+  // ---- the packages: part E's one reader of them (BattleVehicles.Packages.of: one index a reader, the reads of one turn
+  // grouped); here a member's entry as map_raw has it and the logical count of the members read ------------------------
   function Packs(reader) {
     var V = lib('BattleVehicles', '../battle/vehicles.js');
-    this.rd = reader; this.p = new V.Packages(reader); this.inflate = V.inflateRaw; this.at = new Map(); this.last = null;
+    this.rd = reader; this.p = V.Packages.of(reader); this.inflate = V.inflateRaw;
     this.count = { 'members read': 0, 'bytes read from packages': 0 };
+    // 18.12 (wave 2, map-store.js): every path looked up -> its zip crc, or null when no package has it, and each
+    // arena's terrain chunk list ('?chunks/<arena>' -> the names joined): what a stored map was made from
+    this.recipe = {};
   }
-  /* {pkg, low, lho, method, csize, usize, crc} of a client path, or null */
+  /* {pkg, low, lho, method, csize, usize, crc, e (Packages' entry)} of a client path, or null */
   Packs.prototype.find = async function (path) {
     var e = await this.p.find(path);
-    return e ? { pkg: e[0], low: String(path).toLowerCase(), lho: e[1], method: e[2], csize: e[3], usize: e[4], crc: e[5] } : null;
-  };
-  Packs.prototype.dataAt = async function (e) {
-    var k = e.pkg + '|' + e.lho;
-    if (!this.at.has(k)) { var h = await this.rd.read(this.p.dir + '/' + e.pkg, e.lho, 30); this.at.set(k, e.lho + 30 + u16(h, 26) + u16(h, 28)); }
-    return this.at.get(k);
+    this.recipe[String(path).toLowerCase()] = e ? e[5] : null;
+    return e ? { pkg: e[0], low: String(path).toLowerCase(), lho: e[1], method: e[2], csize: e[3], usize: e[4], crc: e[5], e: e } : null;
   };
   /* bytes [start, start + length) of a member: a stored one read by offset, a deflated one inflated whole */
   Packs.prototype.read = async function (e, start, length) {
-    start = start || 0;
-    var at = await this.dataAt(e), b;
     this.count['members read']++;
-    if (e.method === 0) b = await this.rd.read(this.p.dir + '/' + e.pkg, at + start, length == null ? e.usize - start : length);
-    else {
-      var k = e.pkg + '|' + e.lho;
-      if (!this.last || this.last[0] !== k) this.last = [k, await this.inflate(await this.rd.read(this.p.dir + '/' + e.pkg, at, e.csize))];
-      b = this.last[1].subarray(start, length == null ? undefined : start + length);
-    }
+    var b = await this.p.member(e.e, start, length);
     this.count['bytes read from packages'] += b.length;
     return b;
   };
+  /* the same packages with a count of its own (the warm pass: its reads are not the collection's) */
+  Packs.prototype.view = function () { var v = Object.create(this); v.count = { 'members read': 0, 'bytes read from packages': 0 }; return v; };
   /* the terrain chunks' paths of one arena (Packages.chunks; every package's names, a name in two packages twice) */
   Packs.prototype.chunks = async function (arena) {
-    var sp = ('spaces/' + arena + '/').toLowerCase(), names = await this.p.names(), out = [];
-    for (var i = 0; i < names.length; i++) {
-      (await this.p.directory(names[i])).forEach(function (v, path) {
-        if (path.slice(-17) === 'o.cdata_processed' && path.indexOf(sp) === 0 && path.length - sp.length === 25) out.push(path);
-      });
-    }
-    return out.sort();
+    var names = await this.p.chunks(arena);
+    this.recipe['?chunks/' + String(arena).toLowerCase()] = names.join('|');
+    return names;
   };
 
   // ---- the part scripts' numbering (map_raw.Parts): kept so the manifest reads as the mod's ---------------------------
@@ -737,20 +734,26 @@
     }
     var names = await pk.chunks(arena);
     if (!names.length && !(await get(sp + 'space.bin', false))) throw new Error('no package holds ' + sp);
+    // 18.12: the chunks read together (their reads asked in one turn are grouped), written in their order
+    var chunkRead = await Promise.all(names.map(async function (path) { var e = await get(path); return [e, await innerMember(pk, e, 'terrain2/heights')]; }));
     for (var i = 0; i < names.length; i++) {
-      var path = names[i], e = await get(path), im = await innerMember(pk, e, 'terrain2/heights');
+      var path = names[i], e = chunkRead[i][0], im = chunkRead[i][1];
       if (im[0] !== null) out('chunk/' + path.slice(sp.length, sp.length + 8).toLowerCase() + '/heights', im[0], { path: path, pkg: e.pkg, crc: e.crc, member: 'terrain2/heights', memberCrc: im[1] });
       if (i % 32 === 31) tick();
     }
     var sb = await get(sp + 'space.bin'), head = await pk.read(sb, 0, 24);
     if (ascii(head, 0, 4) !== 'BWTB') throw new Error('space.bin: ' + ascii(head, 0, 4));
-    var n = u32(head, 20), toc = await pk.read(sb, 24, 24 * n), secs = {}, gobj = null;
+    var n = u32(head, 20), toc = await pk.read(sb, 24, 24 * n), secs = {}, gobj = null, toRead = [];
     for (i = 0; i < n; i++) {
-      var m = ascii(toc, 24 * i, 24 * i + 4), v = u32(toc, 24 * i + 4), o = u64(toc, 24 * i + 8), l = u64(toc, 24 * i + 16);
-      if (m === 'GOBJ') gobj = await pk.read(sb, o, l);
-      if (SPACE_SECTIONS.indexOf(m) >= 0) {
-        secs[m] = (await pk.read(sb, o, l)).slice();
-        out('space.bin/' + m, secs[m], { path: sb.low, pkg: sb.pkg, crc: sb.crc, section: m, version: v, offset: o });
+      var m = ascii(toc, 24 * i, 24 * i + 4), o = u64(toc, 24 * i + 8), l = u64(toc, 24 * i + 16);
+      toRead.push(m === 'GOBJ' || SPACE_SECTIONS.indexOf(m) >= 0 ? pk.read(sb, o, l) : null);
+    }
+    for (i = 0; i < n; i++) {
+      var m2 = ascii(toc, 24 * i, 24 * i + 4), v = u32(toc, 24 * i + 4), o2 = u64(toc, 24 * i + 8);
+      if (m2 === 'GOBJ') gobj = await toRead[i];
+      if (SPACE_SECTIONS.indexOf(m2) >= 0) {
+        secs[m2] = (await toRead[i]).slice();
+        out('space.bin/' + m2, secs[m2], { path: sb.low, pkg: sb.pkg, crc: sb.crc, section: m2, version: v, offset: o2 });
       }
     }
     tick();
@@ -818,26 +821,51 @@
     }
   }
 
+  /* the objects' and plants' resources (collectResources) -> {R, warmDeps, warmMs}. `warm` (18.12): every object's and
+     plant's files asked at once first (the same walk, its products thrown away; pk's Packages keeps what is read meanwhile
+     - keep(true) is the caller's), so the reads of one turn come grouped; the walk in its own order then reads them from
+     what was kept and takes the references the warm walk found instead of finding them again */
+  async function collectObjects(pk, parts, objects, plants, o, warm, tick) {
+    var deps = o.deps, warmDeps = {}, warmMs = null;
+    if (warm) {
+      var t1 = Date.now(), W = new Resources(pk.view ? pk.view() : pk, { put: function () { return 0; } }, o.whole, o.held, o.resv, o.deps), skip = function () {};
+      await Promise.all(objects.map(function (ob) { return collectResources(W, [ob], [], skip).catch(skip); })
+        .concat(plants.map(function (pl) { return collectResources(W, [], [pl], skip).catch(skip); })));
+      warmDeps = W.depsNew; deps = Object.assign({}, o.deps, warmDeps); warmMs = Date.now() - t1;
+    }
+    var R = new Resources(pk, parts, o.whole, o.held, o.resv, deps);
+    await collectResources(R, objects, plants, tick);
+    return { R: R, warmDeps: warmDeps, warmMs: warmMs };
+  }
+
   /* the whole raw set of one arena (map_raw.copy_steps without the writing) */
   async function collectSet(reader, arena, o) {
     o = o || {};
     var t0 = Date.now(), pk = o.packs || new Packs(reader), parts = new Parts(), files = [], found = {}, done = 0;
-    var progress = o.progress || function () {};
+    var progress = o.progress || function () {}, warm = o.warm !== false && pk.p && typeof pk.p.keep === 'function', stages = {};
     function put(name, b, src) { files.push(Object.assign({ name: name, size: b.length, part: parts.put(name, b) }, src)); }
     progress('terrain', 0, 0);
-    await collect(pk, arena, put, found, function () {});
-    var R = new Resources(pk, parts, o.whole, o.held, o.resv, o.deps), total = found.objects.length + found.plants.length;
-    progress('objects', 0, total);
-    await collectResources(R, found.objects, found.plants, function () { done++; if (done % 50 === 0) progress('objects', done, total); });
+    if (warm) pk.p.keep(true);
+    try {
+      await collect(pk, arena, put, found, function () {});
+      stages.terrain = Date.now() - t0;
+      var total = found.objects.length + found.plants.length;
+      progress('objects', 0, total);
+      var walked = await collectObjects(pk, parts, found.objects, found.plants, o, warm, function () { done++; if (done % 50 === 0) progress('objects', done, total); });
+      var R = walked.R, warmDeps = walked.warmDeps;
+      if (walked.warmMs != null) stages.warm = walked.warmMs;
+    } finally { if (warm) pk.p.keep(false); }
     parts.flush();
     var res = Array.from(R.entries.keys()).sort().map(function (k) { return R.entries.get(k); }).filter(Boolean);
     var manifest = { arena: arena, version: MANIFEST_VERSION, files: files, parts: parts.names, res: res, made: new Date().toISOString().slice(0, 19).replace('T', ' ') };
-    return { manifest: manifest, bytes: parts.bytes, deps: R.depsNew, report: { seconds: (Date.now() - t0) / 1000, files: files.length, parts: parts.names.length, written: parts.written,
-      resources: Object.assign({}, R.count), rawBytes: files.reduce(function (a, f) { return a + f.size; }, 0), counts: Object.assign({}, pk.count), scenarios: found.scenarios || {} } };
+    stages.total = Date.now() - t0;
+    return { manifest: manifest, bytes: parts.bytes, recipe: pk.recipe || null, deps: Object.assign({}, warmDeps, R.depsNew), report: { seconds: (Date.now() - t0) / 1000, files: files.length, parts: parts.names.length, written: parts.written,
+      resources: Object.assign({}, R.count), rawBytes: files.reduce(function (a, f) { return a + f.size; }, 0), counts: Object.assign({}, pk.count), scenarios: found.scenarios || {},
+      io: pk.p && pk.p.io ? Object.assign({}, pk.p.io) : null, stages: stages } };
   }
 
   var api = { collect: collectSet, Packs: Packs, ddsCut: ddsCut, ddsSlice: ddsSlice, chunkBox: chunkBox, lodDrawn: lodDrawn, eulerMatrix: eulerMatrix,
     pyJson: pyJson, MANIFEST_VERSION: MANIFEST_VERSION, DEPS_VERSION: DEPS_VERSION, fnv: fnv, heldSet: heldSet,
-    Resources: Resources, Parts: Parts, collectResources: collectResources };
+    Resources: Resources, Parts: Parts, collectResources: collectResources, collectObjects: collectObjects };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaMapRaw = api;
 }(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : globalThis));

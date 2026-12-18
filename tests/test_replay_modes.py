@@ -30,7 +30,10 @@ class ReplayModes(unittest.TestCase):
         # NOTEBOOK Y15 (22.11): his installed index had 1243 of 1327 battles with no mode evidence - an ordinary battle's
         # row carried nothing, and the viewer warned "Unidentified mode". The mode fields of his Redshire battle's record:
         ordinary = {'gameplayName': 'domination', 'bonusTypeName': 'TOURNAMENT_REGULAR', 'bonusType': 14, 'geometryName': '34_redshire'}
-        self.assertEqual(modes.summary_mode(ordinary), {'battleType': 14, 'gameplay': 'domination'})
+        self.assertEqual(modes.summary_mode(ordinary), {'battleType': 14, 'gameplay': 'domination', 'geometry': '34_redshire',
+                                                        'bonusTypeName': 'TOURNAMENT_REGULAR'})
+        # 18.12 (the removed game modes): the names ride with a battle type only
+        self.assertEqual(modes.summary_mode({'geometryName': '34_redshire', 'gameplayName': 'ctf'}), {'gameplay': 'ctf'})
         self.assertEqual(modes.summary_mode({'bonusType': 1, 'gameplayName': 'ctf'}), {'battleType': 1, 'gameplay': 'ctf'})
         frontline = modes.summary_mode({'bonusType': 27, 'gameplayName': 'epic'})
         self.assertEqual(frontline['special']['name'], 'Frontline')

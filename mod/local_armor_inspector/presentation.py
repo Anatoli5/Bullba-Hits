@@ -44,7 +44,7 @@ def command_page(command):
 # Every action of the page channel (both pages send through WEB_COMMAND): one name, one meaning. tests/test_page_channel.py
 # checks that every action a page sends is here once and that _handle_web_command answers each.
 ACTIONS = ('busy', 'sweepStart', 'sweepStop', 'open', 'windowSize', 'follow', 'prepareBattle', 'playback', 'mapRaw',
-           'playbackReport', 'replayKeep', 'replayLimit', 'prioritise', 'exportTtx', 'exportVehicle',
+           'playbackReport', 'replayKeep', 'replayLimit', 'replayRetire', 'prioritise', 'exportTtx', 'exportVehicle',
            'openReplays', 'openHits', 'replayFiles', 'playbackVehicles', 'fullscreen', 'viewState',
            'upload', 'uploadStatus', 'uploadReport', 'uploadListen')
 _window_request = None
@@ -77,6 +77,10 @@ _window_step = None
 # the open window at it. A new window starts without it, until its page says.
 _page_follows = False
 BATTLE_ID = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
+# 'replayRetire' (18.12, mode_retirement): a client change's key ('<old identity>><new identity>') and a group's key (an
+# arena bonus type's number)
+RETIRE_TRANSITION = re.compile(r'^[- .~A-Za-z0-9_#]{1,120}>[- .~A-Za-z0-9_#]{1,120}\Z')   # 'v.2.4.2.1 #1012~d97eb7b7'
+RETIRE_GROUP = re.compile(r'^[0-9]{1,6}\Z')
 
 
 def descriptor_mode(descr):
@@ -270,6 +274,41 @@ def set_replays_request(handler):
     _replays_request = handler
 
 
+# ---- the removed game modes' hangar message (18.12, mode_retirement.message) ------------------------------------------
+# Read in the client 2.4.2.2: SystemMessages.pushMessage goes to ClientSysMessageFormatter, whose templates
+# '<type>SysMessage' have no buttons (buttons live only in templates that declare a buttonsLayout, and a press needs a
+# handler class the client registers), so the message is text only and says where to answer: Bullba Replays > Settings.
+HANGAR_MESSAGE_EVERY = 5.0      # s between two looks while the export thread's setup has not judged yet
+HANGAR_MESSAGE_LOOKS = 240      # at most this many looks (20 minutes): a setup that never ends sends nothing
+_hangar_watch = {'on': False}
+
+
+def watch_hangar_message(take, in_battle):
+    """Game thread, at the hangar's load, once a session: every HANGAR_MESSAGE_EVERY s `take()` (Exporter.take_hangar_
+    message) until it gives a value - a text: one hangar message (SM_TYPE.Information); '': nothing. Not while in_battle()."""
+    if _hangar_watch['on']: return
+    _hangar_watch['on'] = True
+    looks = [0]
+
+    def look():
+        try:
+            if not in_battle():
+                text = take()
+                if text is not None:
+                    if text:
+                        from gui import SystemMessages
+                        SystemMessages.pushMessage(text, type=SystemMessages.SM_TYPE.Information)
+                        LOG.info('Game modes: the hangar message shown')
+                    return
+            looks[0] += 1
+            if looks[0] >= HANGAR_MESSAGE_LOOKS: return
+            import BigWorld
+            BigWorld.callback(HANGAR_MESSAGE_EVERY, look)
+        except Exception:
+            LOG.warning('Game modes: the hangar message not shown', exc_info=True)
+    look()
+
+
 def set_upload_request(put, status):
     """The upload thread's put(kind, payload) -> bool and status(upload id) -> dict or None (page_upload.UploadWorker);
     None, None when the mod stops."""
@@ -396,6 +435,8 @@ def _handle_web_command(command, ctx):
     the battle the page's 3D replay player opened ('battleId', BACKLOG 104),
     'replayKeep' keeps a battle's replay forever or not ('battleId', 'keep') and
     'replayLimit' is the replay limit's mode: on or off ('on') and how many replays ('limit', BACKLOG 107);
+    'replayRetire' answers for a game mode the client update removed ('transition', 'group', 'answer' move / keep / later,
+    'includeKept'; 18.12, mode_retirement);
     'mapRaw' asks for a map's raw files ('arena', 'held', 'resv', 'whole') and 'playbackReport' brings the player's
     report of an opening ('report') - both the 3D replay player's (19.11), answered through notify_page.
     None of them may cost the game thread more than a flag (a resize goes out on the next tick).
@@ -537,9 +578,20 @@ def _handle_web_command(command, ctx):
                 return
             _vehicles_request(str(battle_id), wanted)
             return
-        if action in ('replayKeep', 'replayLimit'):
+        if action in ('replayKeep', 'replayLimit', 'replayRetire'):
             if _replays_request is None:
                 _warn_once('replays', 'Bullba Hits page command: the recorder is not running')
+                return
+            if action == 'replayRetire':
+                transition, group = command_value(command, 'transition'), command_value(command, 'group')
+                answer, kept = command_value(command, 'answer'), command_value(command, 'includeKept')
+                if (not RETIRE_TRANSITION.match(str(transition or '')) or not RETIRE_GROUP.match(str(group or ''))
+                        or answer not in ('move', 'keep', 'later') or not isinstance(kept, (bool, type(None)))):
+                    _warn_once('replay-retire', 'Bullba Hits page command: no removed mode answer in %r %r %r %r',
+                               transition, group, answer, kept)
+                    return
+                _replays_request({'action': 'retire', 'transition': str(transition), 'group': str(group),
+                                  'answer': str(answer), 'includeKept': kept is True})
                 return
             if action == 'replayKeep':
                 battle_id, keep = getattr(command, 'battleId', None), getattr(command, 'keep', None)
@@ -645,6 +697,11 @@ def web_handlers():
             # replay limit on or off ('on', above) and how many replays it keeps (BACKLOG 107).
             keep = Field(type=bool)
             limit = Field(type=int)
+            # 'replayRetire' (18.12): the client change and the removed mode's group, the answer, the kept-forever tick.
+            transition = Field(type=basestring)
+            group = Field(type=basestring)
+            answer = Field(type=basestring)
+            includeKept = Field(type=bool)
             # 'mapRaw' (19.11): the map whose raw files the player's builder needs, the FNV-1a hashes of the products its
             # IndexedDB holds (base64 of u32 LE) and their version, whether to copy all of it; 'playbackReport': the
             # page's one report of an opening (an object of plain values).

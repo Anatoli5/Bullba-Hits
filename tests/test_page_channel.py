@@ -302,6 +302,38 @@ class TwoPagesOneChannelTests(unittest.TestCase):
         self.assertEqual(vehicles, [('f-0123456789abcdef', [('usa:A83_T110E4', 'AQIDBA==')])])
         self.assertEqual(self.calls if hasattr(self, 'calls') else [], [])
 
+    def test_removed_mode_answer_reaches_the_replays_request_checked(self):
+        # 18.12 (mode_retirement): Replays' Settings > Replays answers for a removed game mode; the client key carries
+        # spaces and '#' ('v.2.4.2.1 #1012~d97eb7b7'); a bad field sends nothing
+        got = []
+        presentation.set_replays_request(got.append)
+        self.addCleanup(presentation.set_replays_request, None)
+        handler = presentation.web_handlers()[0].handler
+        key = 'v.2.4.2.1 #1012~d97eb7b7>v.2.4.2.2 #1020~0a1b2c3d'
+        handler(Command(action='replayRetire', transition=key, group='111', answer='move', includeKept=True), {})
+        handler(Command(action='replayRetire', custom_parameters={'transition': key, 'group': '101', 'answer': 'keep'}), {})
+        handler(Command(action='replayRetire', transition=key, group='111', answer='delete'), {})
+        handler(Command(action='replayRetire', transition='x', group='111', answer='keep'), {})
+        handler(Command(action='replayRetire', transition=key, group='1a', answer='keep'), {})
+        self.assertEqual(got, [{'action': 'retire', 'transition': key, 'group': '111', 'answer': 'move', 'includeKept': True},
+                               {'action': 'retire', 'transition': key, 'group': '101', 'answer': 'keep', 'includeKept': False}])
+
+    def test_hangar_message_once_when_setup_has_judged(self):
+        # 18.12: the game thread looks every few seconds until the export thread's setup has judged (None), then shows the
+        # text once (an information message, no buttons: the client's templates for it have none) or nothing ('')
+        import sys, types as T
+        pushed, later = [], []
+        sm = T.SimpleNamespace(SM_TYPE=T.SimpleNamespace(Information='Information'),
+                               pushMessage=lambda text, type=None: pushed.append((text, type)))
+        values = [None, None, 'Bullba Hits: the game update removed Fort Rush.', '']
+        fake = {'gui': T.SimpleNamespace(SystemMessages=sm), 'BigWorld': T.SimpleNamespace(callback=lambda t, f: later.append(f))}
+        with patch.dict(sys.modules, fake), patch.dict(presentation._hangar_watch, {'on': False}):
+            presentation.watch_hangar_message(lambda: values.pop(0), lambda: False)
+            presentation.watch_hangar_message(lambda: 'twice', lambda: False)   # once a session
+            while later: later.pop(0)()
+        self.assertEqual(pushed, [('Bullba Hits: the game update removed Fort Rush.', 'Information')])
+        self.assertEqual(values, [''])
+
     def test_open_hits_takes_the_shot_from_the_games_custom_parameters(self):
         # 19.11, 1.13 in the game: the schema has no fields for at/attacker/target/focus, so the client's command carries
         # them as None attributes and hands the values over in `custom_parameters` - the shot was refused as "no shot"

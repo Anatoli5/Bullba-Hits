@@ -60,6 +60,17 @@
     if(!bar){bar=node('span',undefined,'bb-sum-bar');bar.appendChild(node('i'));b.appendChild(bar);}
     b.classList.add('bb-busy');bar.firstChild.style.width=(Math.max(0,Math.min(1,share))*100).toFixed(1)+'%';
   }
+  // The removed game modes (brief 2026-12-18 section 5): answered in Bullba Replays' Settings > Replays; this page only
+  // marks the Replays entry while one asks (data/replays.js view.review, web/replay-limit.js marked), read at the start
+  // and every REVIEW_EVERY ms in the game.
+  var REVIEW_EVERY=30000;
+  function reviewMark(){
+    ArmorInspectorData.replays().then(function(v){
+      var on=!!(window.BullbaReplayLimit&&window.BullbaReplayLimit.marked(v));
+      topLine.setMark(on?'replays':null,on?'\u2022 Marked: a game update removed a game mode; its files can go to the recycle folder - Bullba Replays, Settings > Replays':null);
+    },function(){}).then(function(){if(host.canSend())setTimeout(reviewMark,REVIEW_EVERY);});
+  }
+  reviewMark();
   function pageVersion(){return document.documentElement.getAttribute('data-version')||'dev';}
   // ============================ Vehicles mode =============================
   // The side panel works in two modes. “Battles” is the recorded history, unchanged to the pixel.

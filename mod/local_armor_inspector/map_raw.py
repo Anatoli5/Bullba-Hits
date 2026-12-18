@@ -1472,6 +1472,14 @@ def manifest_current(root, arena):
     return head.startswith(b'MapRaw.manifest({"arena":') and (b'"version":%d' % MANIFEST_VERSION) in head
 
 
+def stale_sets(root):
+    """The arenas whose raw set has a manifest of another format (never read again: a request copies the set anew)."""
+    try: names = os.listdir(root)
+    except OSError: return []
+    return sorted(n for n in names if n not in ('res', 'index') and not n.endswith('.tmp')
+                  and os.path.isfile(manifest_path(root, n)) and not manifest_current(root, n))
+
+
 def remove_set(root, arena):
     """The arena's raw set removed (the page holds the map built from it). True when there was one."""
     path = os.path.join(root, arena)
@@ -1527,3 +1535,64 @@ def copy_steps(client, root, arena, report, held=None, resv=None, whole=False):
     report.update(stage='ready', arena=arena, seconds=round(time.time() - started, 3), files=len(files),
                   parts=len(parts.names), written=parts.written + len(js), resources=dict(R.count),
                   rawBytes=sum(f['size'] for f in files), counts=dict(COUNT), scenarios=found.get('scenarios') or {})
+
+
+# ---- the shared store of prepared maps (18.12.2026, web/map-store.js; outputs/shared-map-store-design-2026-12-18.md) ----
+STORE_FOLDER = 'mapstore'      # CFG/mapstore/: packs/<id>.js, maps/<arena>.js (the pages'), packages.js (this module's)
+
+
+def _fnv(text, h):
+    for c in text:
+        h = ((h ^ ord(c)) * 0x01000193) & 0xffffffff
+    return h
+
+
+def store_signature(client):
+    """The packages' signature (map-store.js signature: the same text, the same two FNV-1a 32): every res/packages/*.pkg
+    as 'name:size:whole seconds', lower case, sorted, one a line. None when there is no package."""
+    folder = os.path.join(client, 'res', 'packages')
+    try: names = os.listdir(folder)
+    except OSError: return None
+    lines = []
+    for name in names:
+        if not name.lower().endswith('.pkg'): continue
+        try: st = os.stat(os.path.join(folder, name))
+        except OSError: continue
+        lines.append('%s:%d:%d' % (name.lower(), st.st_size, int(math.floor(st.st_mtime))))
+    if not lines: return None
+    text = '\n'.join(sorted(lines))
+    return '%08x%08x' % (_fnv(text, 0x811c9dc5), _fnv(text, 0x1234567))
+
+
+def write_store_packages(client, cfg, version=None):
+    """CFG/mapstore/packages.js: MapStore.packages({sig, client, at}) - how the game's page tells a stored map made under
+    these packages (the page cannot read the packages itself). Written once a game session, off the game thread."""
+    sig = store_signature(client)
+    folder = os.path.join(cfg, STORE_FOLDER)
+    if not os.path.isdir(folder): os.makedirs(folder)
+    text = 'MapStore.packages(%s);\n' % json.dumps({'sig': sig, 'client': version, 'at': int(time.time())}, sort_keys=True)
+    path = os.path.join(folder, 'packages.js')
+    temp = path + '.tmp'
+    with open(temp, 'wb') as f: f.write(text.encode('ascii'))
+    replace_file(temp, path)
+    return sig
+
+
+def replace_file(temp, path):
+    """temp becomes path: os.replace where there is one; else (the client's Python 2 on Windows) the old file moved aside,
+    the new one renamed in, the old one put back on a failure. A reader meanwhile finds the old file, or for a moment none
+    (the page then takes the map as not stored) - never a part of one."""
+    if hasattr(os, 'replace'):
+        os.replace(temp, path)
+        return
+    previous = path + '.previous'
+    had = os.path.isfile(path)
+    if had:
+        if os.path.isfile(previous): os.remove(previous)
+        os.rename(path, previous)
+    try:
+        os.rename(temp, path)
+    except Exception:
+        if had and not os.path.isfile(path) and os.path.isfile(previous): os.rename(previous, path)
+        raise
+    if had and os.path.isfile(previous): os.remove(previous)

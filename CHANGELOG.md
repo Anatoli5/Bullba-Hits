@@ -2,6 +2,15 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.58 (2026-12-18)
+
+- A battle's stored files now leave together with its replay, under the same limit of 100 replays; starred replays keep theirs. Old battles that have no replay any more are moved once to the mod's recycle folder (disk space is freed when you empty it); the hit statistics collected from them stay.
+- Maps prepared once are saved in the mod's folder and reused by the game and by browsers outside it; a new battle mode or surroundings on a known map builds only what is new. Outside the game the folder request has one tick for saving prepared maps; without it the page only reads.
+- Replays and Hits outside the game read the game's packages in far fewer reads: one package index per browser, kept between visits, and a map's files read in grouped ranges.
+- When a game update removes a temporary mode (an event such as Fort Rush or Halloween), Bullba Hits tells you once in the hangar and offers its replays, battle data and prepared maps in Bullba Replays > Settings > Replays, with their size. Nothing is removed unless you choose Move to recycle: the files go to the mod's recycle folder, and disk space is freed when you empty it. Replays kept forever are moved only if you tick them; your own replays are never moved; hit statistics are kept. Keep all stops the question; the move stays available there any time.
+- Replays and Hits outside the game: the replay list opens with every battle's full tile at once. Replays already known - from the game's own list or from your last visit - are not read again; only replays added or changed since are read, once. The list also stays up to date after each battle with both windows closed.
+- Replays and Hits outside the game open a battle faster: a battle opened before is not read from its replay file again, a replay already opened in Replays or Hits is decoded once instead of five times when the other page builds it, and a vehicle found later updates the hit points without rebuilding the battle.
+
 ## 1.57 (2026-12-17)
 
 - Replays outside the game: a map is no longer read from the game files in full every time. What the browser already keeps of the map's objects, plants and textures is left out - turning Surroundings on for a map opened before, and opening further maps that share objects, reads far less.

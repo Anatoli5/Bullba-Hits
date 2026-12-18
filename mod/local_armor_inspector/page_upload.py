@@ -5,13 +5,18 @@ and queues them (presentation._handle_web_command), and this module's own thread
 <folder>/<id>.part, checks size and CRC32 at the last one, renames the file to <id>.bin and hands it to the purpose's
 consumer. Its own thread, not the record Writer's: an upload bug never touches the raw records (B12).
 
-The one purpose today is 'probe' (the bridge measurement of stage 0): its file is deleted once checked, and the page's
-'uploadReport' turns the upload's figures and the page's own into ONE log line. Everything in the folder is the mod's own
+Purposes: 'probe' (the bridge measurement of stage 0): its file is deleted once checked, and the page's 'uploadReport'
+turns the upload's figures and the page's own into ONE log line. 'mapstore' (18.12.2026, web/map-store.js uploadTo): a
+file of the shared store of prepared maps - its last line '/*mapstore:<name>*/' names it (packs/<id>.js or
+maps/<arena>.js); the checked file is renamed into CFG/mapstore/<name> (no copy: the upload's own file), a pack that is
+there already is dropped, an arena's document only when every pack it names is there. Its uploads print no line each:
+a publication's ONE line comes with its document (bytes, chunks, seconds, the longest chunk's write and game-thread time). Everything in the folder is the mod's own
 scratch: leftovers are removed when the thread starts.
 
 Python 2.7 (the client) and 3 (the tests)."""
 from __future__ import absolute_import
 import binascii
+import json
 import logging
 import os
 import re
@@ -25,9 +30,9 @@ except ImportError: import queue
 LOG = logging.getLogger('local.armor_inspector')
 UPLOAD_ID = re.compile(r'^[-A-Za-z0-9_]{1,64}\Z')
 DIGEST = re.compile(r'^crc32:[0-9a-f]{8}\Z')
-PURPOSES = ('probe',)
+PURPOSES = ('probe', 'mapstore')
 MAX_COUNT = 4096
-MAX_SIZE = 16 * 1024 * 1024
+MAX_SIZE = 48 * 1024 * 1024   # 18.12: a map store pack (map-store.js PACK_MAX 24 MB of products, as base64 text)
 MAX_CHUNK_CHARS = 8 * 1024 * 1024
 # Uploads open at once, and the characters waiting in the thread's queue (a bound on the memory a page can hold here).
 MAX_OPEN = 2
@@ -38,6 +43,10 @@ STALE = 60.0
 REPORT_KEYS = ('chunkChars', 'sentChunks', 'sendMs', 'ackMedian', 'ackMax', 'ackTimeouts', 'replies', 'replyVia',
                'replyMedian', 'state', 'statusMs', 'listen', 'error', 'compression', 'next')
 REPORT_TEXT = 160
+# A map store pack no document names is moved to recycle only when it is at least this old (seconds).
+SWEEP_AGE = 600.0
+# A map store file's last line: its name in the store (web/map-store.js uploadTo).
+MAPSTORE_NAME = re.compile(r'/\*mapstore:(packs/[0-9a-f]{9,24}\.js|maps/([0-9a-z_]{1,80})\.js)\*/\s*\Z')
 # A fine clock for one chunk's write (time.clock on the client's Python 2.7 on Windows; time.time ticks in ms there).
 CLOCK = getattr(time, 'perf_counter', None) or time.clock
 
@@ -77,6 +86,9 @@ class Uploads(object):
         self.clock = clock
         self.lock = threading.Lock()
         self.items = {}
+        # the shared map store (CFG/mapstore, beside this folder) and the totals of the publication in progress
+        self.store = os.path.join(os.path.dirname(os.path.abspath(folder)), 'mapstore')
+        self.run = None
 
     def path(self, upload, ext):
         return os.path.join(self.folder, str(upload) + ext)
@@ -171,15 +183,92 @@ class Uploads(object):
             item['state'], item['done_at'] = 'done', self.clock()
 
     def consume(self, item, path):
-        """The finished, checked file to its purpose. 'probe': nothing keeps it."""
+        """The finished, checked file to its purpose. 'probe': nothing keeps it; 'mapstore': into the store."""
         if item['purpose'] == 'probe': os.remove(path)
+        elif item['purpose'] == 'mapstore': self.store_file(item, path)
+
+    def store_file(self, item, path):
+        """A map store file into place by the name its last line gives (MAPSTORE_NAME). Raises on a refusal (the upload
+        then fails with the reason)."""
+        from .map_raw import replace_file
+        with open(path, 'rb') as f:
+            f.seek(max(0, item['size'] - 160))
+            tail = f.read().decode('ascii', 'replace')
+        m = MAPSTORE_NAME.search(tail)
+        if not m: raise ValueError('no store name in its last line')
+        name = m.group(1)
+        run = self.run
+        if run is None or run.get('closed'):
+            run = self.run = {'files': 0, 'bytes': 0, 'chunks': 0, 'first': item['first'], 'writer': 0.0, 'game': 0.0,
+                              'dropped': 0}
+        run['files'] += 1
+        run['bytes'] += item['size']
+        run['chunks'] += item['count']
+        run['writer'] = max([run['writer']] + item['writer'])
+        run['game'] = max([run['game']] + item['game'])
+        target = os.path.join(self.store, *name.split('/'))
+        folder = os.path.dirname(target)
+        if not os.path.isdir(folder): os.makedirs(folder)
+        if name.startswith('packs/'):
+            if os.path.isfile(target):   # the same name is the same content (crc32 + length)
+                run['dropped'] += 1
+                os.remove(path)
+                return
+            os.rename(path, target)
+            return
+        with open(path, 'rb') as f: text = f.read().decode('utf-8')
+        doc = json.loads(text[text.index('(') + 1:text.rindex(')')])
+        arena = m.group(2)
+        if doc.get('arena') != arena: raise ValueError('the document of %r named %s' % (doc.get('arena'), name))
+        lost = [pid for pid in (doc.get('packs') or {}) if not os.path.isfile(os.path.join(self.store, 'packs', pid + '.js'))]
+        if lost: raise ValueError('%d of its packs are not in the store (%s)' % (len(lost), ', '.join(sorted(lost)[:3])))
+        replace_file(path, target)
+        run['closed'] = True
+        self.emit('Bullba Hits map store: %s published from the game\'s page - %d files, %.1f MB, %d chunks in %.1f s from '
+                  'the first chunk to the document (%d packs already there); the longest chunk: written in %s ms, %s ms '
+                  'on the game thread; document generation %s, %d variants' % (
+                      arena, run['files'], run['bytes'] / 1e6, run['chunks'], self.clock() - run['first'],
+                      run['dropped'], _ms(run['writer']), _ms(run['game']), doc.get('gen'), len(doc.get('variants') or {})))
+        self.sweep()
+
+    def sweep(self, now=None):
+        """The packs NO arena's document names any more (a variant replaced after a client update, an interrupted
+        publication's leftovers) to CFG/recycle/mapstore/packs/ (battle_store.recycle: moved, never deleted); a pack
+        younger than SWEEP_AGE is left (a browser outside the game may be publishing its document still). Any document
+        that cannot be read stops the sweep: nothing moved. -> (files, bytes) moved."""
+        from .battle_store import recycle
+        maps, packs = os.path.join(self.store, 'maps'), os.path.join(self.store, 'packs')
+        named = set()
+        try:
+            for name in os.listdir(maps):
+                if not name.endswith('.js'): continue
+                with open(os.path.join(maps, name), 'rb') as f: text = f.read().decode('utf-8')
+                named.update((json.loads(text[text.index('(') + 1:text.rindex(')')]).get('packs') or {}).keys())
+            names = os.listdir(packs)
+        except Exception:
+            LOG.warning('Bullba Hits map store: the documents not all readable; no pack moved', exc_info=True)
+            return 0, 0
+        now = time.time() if now is None else now
+        moved = size = 0
+        for name in sorted(names):
+            path = os.path.join(packs, name)
+            if not name.endswith('.js') or name[:-3] in named: continue
+            try:
+                if now - os.path.getmtime(path) < SWEEP_AGE: continue
+                size += recycle(os.path.dirname(self.store), path)
+                moved += 1
+            except Exception:
+                LOG.warning('Bullba Hits map store: pack %s not moved to recycle', name, exc_info=True)
+        if moved:
+            self.emit('Bullba Hits map store: %d packs no map names any more moved to recycle (%.1f MB)' % (moved, size / 1e6))
+        return moved, size
 
     def report(self, upload, page):
         """The page's report of one upload: the line, and the upload is forgotten."""
         item = self.items.get(upload)
         if item is not None and item['state'] == 'open':
             self._fail(item, 'incomplete: %d of %d chunks' % (item['next'], item['count']))
-        self.emit(self.line(upload, item, page))
+        if not self.quiet(item): self.emit(self.line(upload, item, page))
         with self.lock: self.items.pop(upload, None)
 
     def tick(self):
@@ -188,8 +277,13 @@ class Uploads(object):
         for upload, item in list(self.items.items()):
             if now - item['touched'] >= STALE:
                 if item['state'] == 'open': self._fail(item, 'no chunk for %d s' % STALE)
-                self.emit(self.line(upload, item, None))
+                if not self.quiet(item): self.emit(self.line(upload, item, None))
                 with self.lock: self.items.pop(upload, None)
+
+    @staticmethod
+    def quiet(item):
+        """A map store file put in place prints no line of its own (its publication's line says it)."""
+        return bool(item and item['purpose'] == 'mapstore' and item['state'] == 'done')
 
     @staticmethod
     def line(upload, item, page):

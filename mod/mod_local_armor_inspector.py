@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.57'
+VERSION = '1.58'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -1113,6 +1113,17 @@ class Recorder(object):
         self.hangar_wait_until = now + HANGAR_SETTLE
         left = self.battle_left_at
         LOG.info('Hangar loaded%s', ' %.1f s after the battle was left' % (now - left) if left is not None else '')
+        # A game mode the client update removed (18.12): the one hangar message, once the export thread has judged.
+        try:
+            from local_armor_inspector import presentation as page_presentation
+            page_presentation.watch_hangar_message(self.take_hangar_message, lambda: bool(getattr(self, 'in_battle', False)))
+        except Exception: LOG.exception('Game modes: the hangar message not watched')
+
+    def take_hangar_message(self):
+        """Game thread: the export thread's hangar message (Exporter.take_hangar_message) - None while unknown, '' none."""
+        exporter = getattr(getattr(self, 'writer', None), 'exporter', None)
+        if exporter is None or not hasattr(exporter, 'take_hangar_message'): return ''
+        return exporter.take_hangar_message()
 
     def note_page_loading(self, state):
         """The page's window (presentation.open_in_game, WindowTrace): True - it starts loading, the replay job waits

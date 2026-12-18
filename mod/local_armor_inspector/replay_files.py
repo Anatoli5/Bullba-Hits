@@ -6,8 +6,10 @@ not. The cache also keeps each file's arena id from its results block (results_a
 replay limit finds a battle's file by it (replay_library.Library.find).
 
     Scan(folder, replays, library).steps()   the export thread's job (Exporter.run_replay_files_job), one file a step:
-                                             headers read once per (name, size, mtime) - the rest from CFG/replay/files.json
-    entry_of(path, ...)                      one file's entry (None and a log line for a file that is not a replay)
+                                             headers read once per (name, size, mtime) - the rest from CFG/replay/files.json;
+                                             changes=: only the names the replay limit touched (after a battle, the
+                                             viewer closed), no listing; a rename keeps its entry unread
+    entry_of(path, ...)                    one file's entry (None and a log line for a file that is not a replay)
     file_id(block, size)                     the entry's id, from the file's own content (see below)
 
 The id ('f-' + 16 hex) is the hash of the header's own fields - dateTime, playerName, playerID, mapName, gameplayID - and
@@ -86,13 +88,19 @@ def special_mode(bonus_type, gameplay):
 def summary_mode(mode):
     """The mode fields of a Hits battle's index row (22.11, NOTEBOOK Y15): its battleType and gameplay whenever the record
     names them - an ordinary battle too, so the replay viewer classifies it from the index alone (web/replay-mode.js
-    evidence: a battleType decides) - and 'special' for a special one. {} when the record names neither."""
+    evidence: a battleType decides) - and 'special' for a special one. {} when the record names neither.
+    With a battleType also what the removed game modes' judgement groups by (brief 2026-12-18 section 5,
+    mode_retirement.groups): the map's geometry and the client's names of the type - its bonusTypeName and guiLabel,
+    which only a live record carries."""
     mode = mode if isinstance(mode, dict) else {}
     out = {}
     try: bonus = None if mode.get('bonusType') is None or mode.get('bonusType') == '' else int(mode.get('bonusType'))
     except (TypeError, ValueError): bonus = None
     gameplay = mode.get('gameplayName')
-    if bonus is not None: out['battleType'] = bonus
+    if bonus is not None:
+        out['battleType'] = bonus
+        for key, name in (('geometry', 'geometryName'), ('bonusTypeName', 'bonusTypeName'), ('guiLabel', 'guiLabel')):
+            if mode.get(name): out[key] = text(mode[name])
     if gameplay: out['gameplay'] = text(gameplay)
     special = special_mode(bonus, gameplay)
     if special: out['special'] = special
@@ -140,9 +148,11 @@ def own_vehicle(block):
     return None, None
 
 
-def results_block(path):
+def results_block(path, strict=False):
     """The .wotreplay's second JSON block (the battle's results the game appends at the end; a file written without
-    them, e.g. replay_last_battle of a battle left early, has one block): its first part (a dict), or None."""
+    them, e.g. replay_last_battle of a battle left early, has one block): its first part (a dict), or None. strict: a
+    file that cannot be read now (in use, no access) raises its IOError / OSError instead (entry_of, 18.12: no entry
+    without results is kept of it as final)."""
     try:
         with open(path, 'rb') as handle:
             magic, count = struct.unpack('<II', handle.read(8))
@@ -153,7 +163,10 @@ def results_block(path):
             if size > (16 << 20): return None
             value = json.loads(handle.read(size).decode('utf-8'))
         return value[0] if isinstance(value, list) and value and isinstance(value[0], dict) else None
-    except (IOError, OSError, ValueError, TypeError, struct.error):
+    except (IOError, OSError):
+        if strict: raise
+        return None
+    except (ValueError, TypeError, struct.error):
         return None
 
 
@@ -193,13 +206,25 @@ def results_of(block):
     return out
 
 
+UNREADABLE = 'unreadable: '      # a reason that is no fact about the file (open failed): never cached, read again
+
+
 def entry_of(path, rel, size, mtime):
-    """One file's entry and its roster, or (None, reason) when it is no readable replay."""
+    """One file's entry and its roster, or (None, reason) when it is no readable replay. A file that cannot be opened now
+    (in use, no access) gives a reason starting with UNREADABLE: the scan keeps no verdict of it (18.12, BACKLOG 189)."""
     block = first_block(path)
-    if not block: return None, 'no readable first JSON block'
+    if not block:
+        try:
+            with open(path, 'rb'): pass
+        except (IOError, OSError) as error:
+            return None, UNREADABLE + str(error)
+        return None, 'no readable first JSON block'
     if not block.get('mapName'): return None, 'the header names no map'
     vid, vtype = own_vehicle(block)
-    results = results_block(path)
+    try:
+        results = results_block(path, strict=True)
+    except (IOError, OSError) as error:
+        return None, UNREADABLE + str(error)
     entry = {'id': file_id(block, size), 'file': rel, 'kept': rel.split('/')[0] == KEPT, 'size': size, 'mtime': mtime,
              'arena': results_arena(path, results) if results is not None else None,
              'when': when_of(block), 'map': block.get('mapName'), 'mapTitle': block.get('mapDisplayName'),
@@ -212,12 +237,16 @@ def entry_of(path, rel, size, mtime):
 
 
 def listing(replays):
-    """[(relative name, absolute path, size, mtime)] of the replay files: replays/*.wotreplay and replays/bullba_hits/*."""
+    """[(relative name, absolute path, size, mtime)] of the replay files: replays/*.wotreplay and replays/bullba_hits/*.
+    Raises OSError when replays/ itself cannot be listed: a failed listing is not an empty folder (the caller keeps its
+    last good list); the old keep folder is optional."""
     out = []
     for sub in ('', KEPT):
         folder = os.path.join(replays, sub) if sub else replays
         try: names = os.listdir(folder)
-        except OSError: continue
+        except OSError:
+            if not sub: raise
+            continue
         for name in names:
             if not name.lower().endswith(EXT) or (not sub and name.lower() in SKIP): continue
             path = os.path.join(folder, name)
@@ -228,6 +257,26 @@ def listing(replays):
                 continue
             out.append(((sub + '/' + name) if sub else name, path, int(st.st_size), int(st.st_mtime)))
     return out
+
+
+def stat_of(replays, rel):
+    """(absolute path, size, mtime) of one listed name, None when it is no file there (listing's rules)."""
+    name = rel.split('/')[-1]
+    if not name.lower().endswith(EXT) or ('/' not in rel and name.lower() in SKIP): return None
+    path = os.path.join(replays, *rel.split('/'))
+    try:
+        st = os.stat(path)
+        if not os.path.isfile(path): return None
+    except OSError:
+        return None
+    return path, int(st.st_size), int(st.st_mtime)
+
+
+def renamed_from(size, mtime, gone):
+    """The cached item of a file that left under another name with this size and time (a rename: the keep star, the
+    player's own) - its entry carried over without reading the file; None when no single one matches."""
+    found = [rel for rel, old in gone.items() if old.get('entry') and old.get('size') == size and old.get('mtime') == mtime]
+    return found[0] if len(found) == 1 else None
 
 
 def cache_path(folder):
@@ -267,12 +316,19 @@ def find(folder, file_id_):
 
 class Scan(object):
     """One pass over the replay files (module doc): steps() yields after each header read; `value` is the published view,
-    `read` / `cached` / `broken` its counts. `library`: the replay limit (bh_ files tied to Hits battles), may be None."""
+    `read` / `cached` / `renamed` / `broken` its counts. `library`: the replay limit (bh_ files tied to Hits battles), may
+    be None. `changes` (18.12, BACKLOG 189): the names in replays/ the replay limit added, removed or renamed
+    (replay_library.take_changes) - only those are looked at, the rest of the cache is the list as it is, no folder
+    listing; None (or no cache yet): the whole folder listed. A file whose name changed but whose size and time did not
+    keeps its entry unread (renamed_from); a file that cannot be opened now is listed nowhere and cached never (read
+    again next time); a folder that cannot be listed keeps the last cache and list (`failed`)."""
 
-    def __init__(self, folder, replays, library=None, client=None):
+    def __init__(self, folder, replays, library=None, client=None, changes=None):
         self.folder, self.replays, self.library, self.client = folder, replays, library, client
-        self.read = self.cached = 0
+        self.changes = changes
+        self.read = self.cached = self.renamed = 0
         self.broken = []
+        self.failed = None
         self.value = None
         self.name = 'files'
 
@@ -302,26 +358,60 @@ class Scan(object):
                 if arena.isdigit(): out[arena] = battle
         return out
 
+    def found(self, old):
+        """[(rel, path, size, mtime)] to compare with the cache `old`: the changed names only, or the whole listing."""
+        if self.changes is not None and old:
+            out = []
+            for rel in sorted(set(self.changes)):
+                got = stat_of(self.replays, rel)
+                if got is not None: out.append((rel,) + got)
+            return out, set(self.changes)
+        return listing(self.replays), None
+
     def steps(self):
         old = read_cache(self.folder)
-        files = {}
-        for rel, path, size, mtime in listing(self.replays):
-            item = old.get(rel)
-            if item and item.get('size') == size and item.get('mtime') == mtime:
-                files[rel] = item
-                self.cached += 1
-                if item.get('broken'): self.broken.append(rel)
-                continue
-            entry, roster = entry_of(path, rel, size, mtime)
-            self.read += 1
-            if entry is None:
-                LOG.info('Replay files: %s skipped: %s', rel, roster)
-                files[rel] = {'size': size, 'mtime': mtime, 'broken': roster}
-                self.broken.append(rel)
-            else:
-                files[rel] = {'size': size, 'mtime': mtime, 'entry': entry, 'roster': roster}
-            yield
-        write_cache(self.folder, files)
+        try: found, only = self.found(old)
+        except OSError as error:
+            # not an empty folder: the last list stays as it is (nothing written)
+            self.failed = str(error)
+            LOG.warning('Replay files: the replays folder %s could not be listed (%s); the last list is kept', self.replays, error)
+            found, only = None, None
+        if found is None: files = dict(old)
+        else:
+            # an incremental pass keeps every cached name it was not told about
+            files = dict((rel, item) for rel, item in old.items() if only is not None and rel not in only)
+            here = set(rel for rel, _, _, _ in found)
+            gone = dict((rel, item) for rel, item in old.items() if rel not in here and rel not in files)
+            for rel, path, size, mtime in found:
+                item = old.get(rel)
+                if item and item.get('size') == size and item.get('mtime') == mtime:
+                    files[rel] = item
+                    self.cached += 1
+                    continue
+                was = renamed_from(size, mtime, gone)
+                if was is not None:
+                    item = gone.pop(was)
+                    files[rel] = dict(item, entry=dict(item['entry'], file=rel))
+                    self.renamed += 1
+                    continue
+                entry, roster = entry_of(path, rel, size, mtime)
+                self.read += 1
+                if entry is None and roster.startswith(UNREADABLE):
+                    LOG.info('Replay files: %s not read now (%s); read again next time', rel, roster)
+                elif entry is None:
+                    LOG.info('Replay files: %s skipped: %s', rel, roster)
+                    files[rel] = {'size': size, 'mtime': mtime, 'broken': roster}
+                else:
+                    files[rel] = {'size': size, 'mtime': mtime, 'entry': entry, 'roster': roster}
+                yield
+            if files != old: write_cache(self.folder, files)
+        self.broken = sorted(rel for rel, item in files.items() if item.get('broken'))
+        self.value = self.view(files)
+        yield
+
+    def view(self, files):
+        """The published list of the cached files (module doc): ties, kept state, marks, special modes, one entry per id,
+        newest first. Reads no replay."""
         tied, kept = self.battles_of()
         arenas = self.arenas()
         chosen = {}
@@ -347,5 +437,4 @@ class Scan(object):
             elif entry.get('battle') and not have.get('battle'):
                 have['battle'] = entry['battle']
         listed = sorted(chosen.values(), key=lambda e: (e.get('when') or '', e['mtime']), reverse=True)
-        self.value = {'format': FORMAT, 'client': self.client, 'files': listed, 'broken': sorted(self.broken)}
-        yield
+        return {'format': FORMAT, 'client': self.client, 'files': listed, 'broken': sorted(self.broken)}

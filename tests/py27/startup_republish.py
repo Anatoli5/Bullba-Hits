@@ -28,6 +28,17 @@ Temp folders only.
 Verdict through BULLBA_PY27_RESULT (see run27.py).
 """
 import json, logging, os, shutil, sys, tempfile, zipfile
+
+# Setup's housekeeping jobs (18.12): the hit archive's backfill (BACKLOG 139), the battle files that follow their replay
+# (BACKLOG 140) and the replay list against the folder (BACKLOG 189). None publishes or reads a raw battle; each runs in
+# BATTLE_SLICE slices at JOB_BULK, so a page's 'battle' job (JOB_PAGE) always goes first - what this script protects
+# (no battle published at the start, each when the page opens it) does not depend on them.
+HOUSEKEEPING = ('hitarchive', 'battlefiles', 'replayfiles')
+
+
+def housekeeping_bulk(exporter_):
+    import local_armor_inspector.exporter as ex_
+    return all(j[0] == ex_.JOB_BULK for j in exporter_.jobs if j[2] in HOUSEKEEPING)
 try: import Queue as queue
 except ImportError: import queue
 REPO = os.environ.get('BULLBA_REPO') or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -158,9 +169,11 @@ try:
     first = exporter()
     first.setup()
     check(reads == [], 'first: setup reads no raw battle', reads)
-    kinds = [job[2] for job in sorted(first.jobs)]
+    kinds = [job[2] for job in sorted(first.jobs) if job[2] not in HOUSEKEEPING]
     # BACKLOG 55 (02.10): no battle is published at the start or in the background - each when the page opens it.
     check(kinds == ['vehicle'], 'first: no battle job - only the migration', kinds)
+    check(housekeeping_bulk(first), 'first: the housekeeping jobs are bulk - a page\'s battle goes before them',
+          [(j[0], j[2]) for j in first.jobs])
     check(sorted(index_rows()) == names and all(index_rows()[n].get('stale') is True for n in names),
           'first: the index lists every battle from the previous one, each stale', index_rows())
     check(os.path.exists(orphan), 'first: no prune before the references are known')
@@ -276,8 +289,8 @@ try:
     write(orphan, 'ArmorInspectorData.receive(["model:y",{}]);\n')
     second = exporter()
     second.setup()
-    check(reads == [] and [j[2] for j in second.jobs] == ['vehicle'], 'current: no raw read, no battle job',
-          '%s %s' % (reads, [j[2] for j in second.jobs]))
+    check(reads == [] and [j[2] for j in second.jobs if j[2] not in HOUSEKEEPING] == ['vehicle'] and housekeeping_bulk(second),
+          'current: no raw read, no battle job', '%s %s' % (reads, [j[2] for j in second.jobs]))
     check(second.backlog is None and sorted(index_rows()) == names, 'current: every battle in the index')
     check(index_rows()['12-c'].get('rev') == again['12-c']['rev'], 'rev: the next start keeps a current battle\'s revision')
     check(not os.path.exists(orphan) and os.path.exists(model), 'current: references known - the prune at setup')

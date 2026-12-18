@@ -3739,7 +3739,7 @@
     // the one value written at once (a saveNow inside Reset to defaults would write the controls not reset yet)
     try { settingStore.remember(this, this.value); } catch (e) {}
     location.hash = (host.game ? 'host=game&' : '') + (FULL_VIEW ? 'view=full&' : '') + viewState();
-    location.reload();
+    if (typeof flushOpening === 'function') flushOpening(); location.reload();
   };
   $('sw-light').onchange = function () { setLight(this.checked); };
   $('rng-light').oninput = function () { setLight($('sw-light').checked); };
@@ -3881,6 +3881,7 @@
     var shot = Object.assign({ battleId: BID }, p);
     return function () {
       if (host.game && host.canSend()) { host.send('bullba_hits', Object.assign({ action: 'openHits' }, shot)).catch(function (e) { console.warn('Bullba Hits openHits failed: ' + e.message); }); return; }
+      if (typeof flushOpening === 'function') flushOpening();   // the waiting opening's record, before the page goes
       location.href = BASE + 'Viewer.html#' + (host.game ? 'host=game&' : '') + 'battle=' + encodeURIComponent(BID) + '&at=' + shot.at + '&attacker=' + shot.attacker + '&target=' + shot.target + '&focus=' + shot.focus + (shot.shotId!=null?'&shotId='+encodeURIComponent(shot.shotId):'');
     };
   }
@@ -3894,6 +3895,7 @@
     if (open) { open(); return; }
     var known = BID && hitsKnown();
     if (host.game && host.canSend()) { host.send('bullba_hits', known ? { action: 'openHits', battleId: BID } : { action: 'openHits' }).catch(function (e) { console.warn('Bullba Hits openHits failed: ' + e.message); }); return; }
+    if (typeof flushOpening === 'function') flushOpening();   // the waiting opening's record, before the page goes
     location.href = BASE + 'Viewer.html' + (host.game || known ? '#' : '') + (host.game ? 'host=game' : '') + (known ? (host.game ? '&' : '') + 'battle=' + encodeURIComponent(BID) : '');
   }
   function jumpTo(j) {
@@ -4862,6 +4864,8 @@
   // in a blob worker -> IndexedDB (mapbuild-page.js): terrain, global colour map, light map, water, sun, mode objects,
   // object visual models and atlas, collision records, plants, destruction lookup.
   var jsBuild = null;
+  // settled when the opened battle is on screen (just before its record is made): the map store publishes only then
+  var battleShown, battleOnScreen = new Promise(function (ok) { battleShown = ok; });
   function jsMap(b) {
     var arena = b.meta.map, gameplay = b.meta.gameplay;
     return MapBuildPage.obtain({ arena: arena, gameplay: gameplay, minimapFit: !!MapBuild.MINIMAP_RENDERED[arena], rawRoot: BASE + 'mapraw/', builderBase: PAGE_BASE + 'playback/',
@@ -4869,6 +4873,7 @@
       reader: !host.canSend() && GAMEV ? GAMEV.reader : null,   // 17.12: outside the game the map's files through the game folder
       maxTexture: renderer.capabilities.maxTextureSize,   // 23.11: the objects' atlas fits this renderer (mapbuild9.js fitAtlas)
       extent: settingStore.peek($('sel-extent')) === 'chunks' ? 'chunks' : null,   // 29.11 (BACKLOG 148): Settings > outside's extent
+      shown: battleOnScreen,
       progress: function (text) { $('msg').textContent = text; } }).then(function (r) {
       var A = r.arena, M = r.map;
       var t = Object.assign({}, A.terrain, { groundGlobal: { x0: A.glob.x0, z0: A.glob.z0, px: A.glob.px, w: A.glob.w, h: A.glob.h, bc1: A.glob.bc1 }, groundDefault: 'groundGlobal' });
@@ -5048,7 +5053,7 @@
       wants.push({ key: k, compact: c.compDescr });
     });
     if (!wants.length) return m;
-    var job = BullbaPlaybackVehicles.obtain(GAMEV.reader, wants, { client: GAMEV.client });
+    var job = BullbaPlaybackVehicles.obtain(GAMEV.reader.tagged('vehicles'), wants, { client: GAMEV.client });
     function take(k, doc) {
       var md; try { md = vehicleModel(doc.veh, doc.models); } catch (e) { console.warn('Bullba Replays: vehicle ' + k + ' from the game files: ' + e.message); return null; }
       md.from = 'game files';
@@ -5057,14 +5062,19 @@
     }
     return job.cached.then(function (got) {
       Object.keys(got).forEach(function (k) { var md = take(k, got[k]); if (md) m[k] = md; });
-      if (wants.some(function (w) { return !got[w.key]; })) {
+      // 18.12 (the opening's record): the vehicles drawn at once from IndexedDB, those read after the opening (late)
+      var late = wants.filter(function (w) { return !got[w.key]; }).length;
+      openStages.vehicles = { wanted: wants.length, stored: wants.length - late, late: late };
+      if (late) {
+        var lateStart = performance.now();
         job.later(function (k, doc, err) {
           if (got[k]) return;
           if (!doc) { if (m[k] && !m[k].model) m[k].reason = 'not in the game files: ' + err; return; }
           var md = take(k, doc); if (!md) return;
           m[k] = md;
           if (lateVehicles) lateVehicles(k, md);
-        }).catch(function (e) { console.warn('Bullba Replays: the vehicles could not be read from the game files: ' + (e && e.message || e)); });
+        }).then(function () { openStages.vehicles.lateMs = performance.now() - lateStart; openStages.vehicles.lateAt = performance.now() - loadStart; },
+          function (e) { console.warn('Bullba Replays: the vehicles could not be read from the game files: ' + (e && e.message || e)); });
       }
       return m;
     }, function () { return m; });
@@ -5118,17 +5128,24 @@
   // (replay-files.js scan), each battle's file (battleInfo), its source and definitions (battle-page.js) and the map's
   // files (mapbuild-page.js) come through its reader. In the game none of this runs (host.canSend()).
   var GAME = null, GAMEV = null;
+  // 18.12 (BACKLOG 189): the stages of an opening that are durations (openMarks holds the moments): the wait for the
+  // folder's permission (and whether the player was asked), the replay list's reconciliation (replay-files.js scan stats)
+  var openStages = {};
   function outside() { return !host.canSend() && !!window.BullbaGameFolder && !!window.BullbaReplayFiles; }
   function gameFolder() {
     if (GAME) return GAME;
-    var m = $('msg'), was = m.textContent;
+    var m = $('msg'), was = m.textContent, t0 = performance.now();
     GAME = BullbaGameFolder.stored().then(function (rd) {
       if (rd) return rd;
-      m.textContent = '';
+      m.textContent = ''; openStages.asked = true;
       return BullbaGameFolder.open({ parent: document.body, what: 'Bullba Replays' }).then(function (r) { if (!m.textContent) m.textContent = was; return r; });
     }).then(function (rd) {
+      openStages.permission = performance.now() - t0;
       return rd.text('version.xml').catch(function () { return ''; }).then(function (t) {
         var v = /<version>([^<]*)<\/version>/.exec(t);
+        // 18.12: the one control that allows saving maps into the game folder (game-folder.js saveControl: hidden once
+        // allowed or with no folder stored), beside the map name in the Settings head - this page shows no game folder
+        if (BullbaGameFolder.saveControl && $('mapname') && !document.querySelector('.gf-allow-save')) BullbaGameFolder.saveControl($('mapname').parentNode);
         return (GAMEV = { reader: rd, client: v ? v[1].trim() : null });
       });
     });
@@ -5137,11 +5154,25 @@
   function outsideFile(bid) {
     return gameFolder().then(function (g) {
       $('msg').textContent = 'Reading the replay file...';
-      return Promise.resolve(FILES || loadFiles()).then(function (files) {
-        return BullbaReplayFiles.battleInfo(g.reader, bid, files, { client: g.client });
+      return catalogueFor(bid).then(function (files) {
+        openMarks.lookup = performance.now() - loadStart;
+        return BullbaReplayFiles.battleInfo(g.reader.tagged('file'), bid, files, { client: g.client });
       });
     }).then(function (b) { if (b && b.error) { var e = new Error(b.error); e.final = true; throw e; } return b; });
   }
+  // 18.12 (BACKLOG 189): outside the game the replay list is the one catalogue (replay-files.js scan: the mod's saved
+  // catalogue and this browser's store against one listing of the folder; only added or changed files read). `first`:
+  // the list of the files already known, at once; `full`: with the added and changed ones read
+  var CAT = null;
+  function catalogue() {
+    if (CAT) return CAT;
+    var cat = gameFolder().then(function (g) { var c = BullbaReplayFiles.shared(g.reader, { client: g.client }); openStages.list = c.stats; return c; });
+    CAT = { cat: cat, first: cat.then(function (c) { return c.first; }), full: cat.then(function (c) { return c.full; }) };
+    return CAT;
+  }
+  // the catalogue that names the chosen battle (replay-files.js naming): a direct link does not wait for the reading of
+  // other new files
+  function catalogueFor(bid) { return catalogue().cat.then(function (c) { return BullbaReplayFiles.naming(c, bid); }); }
   function ask(bid) {
     if (!host.canSend()) return Promise.resolve(false);
     return host.send('bullba_hits', { action: 'playback', battleId: bid }).then(function () { return true; }, function (e) { console.warn('Bullba Hits playback command failed: ' + e.message); return false; });
@@ -5177,7 +5208,7 @@
   // them again (playback.current checks they are there) and says so
   function battleBuilt(info, force) {
     var o = { info: info, dataBase: BASE + 'data/', builderBase: PAGE_BASE + 'playback/', force: !!force, progress: function (m) { $('msg').textContent = m; } };
-    if (GAMEV && outside()) o.reader = GAMEV.reader;   // 17.12: outside the game the source through the folder's reader
+    if (GAMEV && outside()) o.reader = GAMEV.reader.tagged('playback');   // 17.12: outside the game the source through the folder's reader
     return BattlePage.obtain(o).catch(function (e) {
       if (!e.missing || o.reader) throw e;
       if (!host.canSend()) throw new Error('The replay files of this battle are missing. Open it here from Bullba Hits in the game once.');
@@ -5210,8 +5241,25 @@
   // the page's one report of an opening (19.11): the mod writes it as one line of its log
   // 17.12 (the user: the game's record of an opening's steps must exist outside the game too): the record is made
   // here always; in the game the mod writes it into its log, outside the game the page keeps it itself (openingLine)
-  function report(r) {
+  // 18.12 (the shared map store): the store's publication of the opening's map (mapbuild-page.js later/publish) ends 4 s
+  // or more after the opening. The record waits for it - checked every SETTLE_EVERY ms, at most SETTLE_MAX ms - and is
+  // made ONCE, complete: one line in the console, one entry of 'bullba-openings', one report to the mod. A page closed
+  // before then leaves no record of that opening; past SETTLE_MAX the line says the publication was still running.
+  var SETTLE_EVERY = 500, SETTLE_MAX = 60000;
+  // A record still waiting is made at once when the page goes (pagehide; flushOpening also before this page's own
+  // reloads - a battle choice, the map extent), saying the publication was still running: every opening keeps its record.
+  var pendingOpening = null;   // {r, done}: the opening whose record waits
+  function flushOpening() { var p = pendingOpening; if (p && !p.done) report(p.r, 0, true, p); }
+  if (typeof window.addEventListener === 'function') window.addEventListener('pagehide', flushOpening);
+  function report(r, waitedMs, now, wait) {
+    if (wait && wait.done) return;   // one record an opening: a check after a flush makes none
     var J = r.jsBuild || {}, JT = J.times || {}, W = (J.worker || {}), B = r.battleBuild || {};
+    var S = W.store;
+    if (!now && S && S.publish === 'waiting' && (waitedMs || 0) < SETTLE_MAX) {
+      wait = wait || (pendingOpening = { r: r, done: false });
+      setTimeout(function () { report(r, (waitedMs || 0) + SETTLE_EVERY, false, wait); }, SETTLE_EVERY); return;
+    }
+    if (wait) { wait.done = true; if (pendingOpening === wait) pendingOpening = null; }
     var s = function (ms) { return ms == null || !isFinite(ms) ? null : +(ms / 1000).toFixed(3); };
     var rep = { battleId: BID, map: FILE && FILE.record && FILE.record.map, mapFrom: J.source || null, mapBuiltAt: J.builtAt || null, battleFrom: B.source || null,
       waitMod: s(waited.mod), loadRaw: J.source === 'built' ? s((W.loadRawScripts || 0) + (W.resScriptsLoad || 0)) : 0, buildMap: J.source === 'built' ? s(W.build) : 0,
@@ -5219,23 +5267,100 @@
       // 23.11 (outputs/reopen-audit-2026-11-23.md D3): the parts of a reopen's long frame - the stored map's read, the scene's
       // build from it, the plant pictures
       idbRead: s(JT.idbRead), sceneBuild: s(r.build), impostors: s(r.impostors) };
+    // 18.12: the map store's part (mapbuild-page.js info.worker.store, settled): its words, as the line says them
+    if (S) rep.mapStore = storeText(S, JT, function (ms) { var v = s(ms); return v == null ? '?' : v.toFixed(1); }).replace(/^, /, '');
+    // 18.12: the page's own line (the console's), sent to the mod as rep.line for its log
+    var line = rep.line = openingText(r, rep, s);
     window.__report = rep;
     if (host.canSend()) { host.send('bullba_hits', { action: 'playbackReport', report: rep }).catch(function (e) { console.warn('Bullba Hits report failed: ' + e.message); }); return; }
-    openingLine(r, rep, s);
+    openingLine(line);
+  }
+  // the game folder's reader calls by purpose (game-folder.js counts): 'listing' its enumerations, entries and the
+  // files' size-and-time calls, 'header' the replays' headers and results, 'catalogue' the mod's list files, 'file'
+  // the battle file's inputs, 'playback' the replay's source, 'vehicles'; a purpose with no call is left out
+  function readsText(R) {
+    if (!R) return '';
+    var parts = Object.keys(R).sort().map(function (k) {
+      var c = R[k], w = [];
+      if (c.lists) w.push(c.lists + ' listings of ' + c.entries + ' entries');
+      if (c.metas) w.push(c.metas + ' file metadata');
+      if (c.lookups) w.push(c.lookups + ' lookups');
+      if (c.reads) w.push(c.reads + ' reads ' + (c.bytes / 1048576).toFixed(2) + ' MB');
+      return w.length ? k + ' ' + w.join(', ') : '';
+    }).filter(Boolean);
+    return parts.length ? '; game folder reads by purpose: ' + parts.join('; ') : '';
+  }
+  // 18.12: the battle's decode - the definitions tried (trials: the candidates; kept: the choice remembered for this
+  // source, replay-files.js fitted), the replay's full decodes and their time (a duration)
+  function decodeText(BT, f) {
+    if (BT.decodes == null) return BT.decode != null ? ', decoded in ' + f(BT.decode) + ' s' : '';
+    return ', definitions ' + (BT.fitKept ? 'kept from an earlier opening' : BT.trials ? 'tried among ' + BT.trials : 'given by the mod')
+      + ', replay decoded ' + BT.decodes + ' time' + (BT.decodes === 1 ? '' : 's') + ' in ' + f(BT.decode) + ' s';
+  }
+  // 18.12: the vehicles read from the game files (outside the game): drawn at once from IndexedDB, the rest read after the
+  // opening (late work: its duration and the moment it ended, or still running when the line was written)
+  function vehiclesText(V, f) {
+    if (!V || !V.wanted) return '';
+    return ' (' + V.stored + ' of ' + V.wanted + ' from the game files stored, ' + (V.late ? V.late + ' read late' + (V.lateMs != null ? ' in ' + f(V.lateMs) + ' s, done at ' + f(V.lateAt) + ' s' : ', still reading') : 'none late') + ')';
+  }
+  // 18.12: the map worker's package reads as actual calls and bytes (vehicles.js Packages counts, mapbuild-page.js J.worker),
+  // apart from the logical readCalls / readBytes in the map segment: the package index (its time, packages kept from
+  // IndexedDB / parsed), the reader's stat, directory and member calls with their bytes, requests and cache hits, the
+  // terrain's and the warm reads' times. store: the map store's hit / miss and published bytes, when the worker names them
+  var PK_FIELDS = [['pkIndexKept', 'index packages kept'], ['pkIndexParsed', 'parsed'], ['pkStatCalls', 'stat calls'], ['pkDirCalls', 'directory reads'],
+    ['pkDirBytes', 'directory bytes', 1], ['pkMemberCalls', 'member reads'], ['pkMemberBytes', 'member bytes', 1], ['pkRequests', 'requests'], ['pkCacheHits', 'cache hits']];
+  function packagesText(W, f) {
+    if (!W) return '';
+    var w = [];
+    if (W.packageIndex != null) w.push('package index took ' + f(W.packageIndex) + ' s');
+    PK_FIELDS.forEach(function (x) { var v = W[x[0]]; if (v != null) w.push(x[1] + ' ' + (x[2] ? (v / 1048576).toFixed(2) + ' MB' : v)); });
+    if (W.readTerrain != null) w.push('terrain read took ' + f(W.readTerrain) + ' s');
+    if (W.readWarm != null) w.push('warm reads took ' + f(W.readWarm) + ' s');
+    return w.length ? '; map worker package reads: ' + w.join(', ') : '';
+  }
+  // 18.12: the shared map store (mapbuild-page.js S = info.worker.store; T storeLook / storeRead): the map read from it, or
+  // why not; then its publication of this map - files, megabytes, seconds and the longest slice, or why none
+  var PUBLISH_WHY = { off: 'publishing from the game is off', 'read only': 'the game folder may only be read (saving maps not allowed)', there: 'already in the store' };
+  function storeText(S, JT, f) {
+    if (!S) return '';
+    var w = [];
+    if (S.hit) w.push('map from the store (' + (S.products || 0) + ' products in ' + (S.packs || 0) + ' packs' + (S.readMs != null ? ', read in ' + f(S.readMs) + ' s' : '')
+      + (S.how ? ', fresh by ' + S.how : '') + (S.by ? ', saved by ' + S.by : '') + ')');
+    else w.push('store miss' + (S.miss ? ': ' + S.miss : '') + (JT && JT.storeLook != null ? ' (looked in ' + Math.round(JT.storeLook) + ' ms)' : ''));
+    var P = S.publish;
+    if (P === 'done') w.push('published ' + (S.publishFiles || 0) + ' files, ' + ((S.publishedBytes || 0) / 1048576).toFixed(2) + ' MB in ' + (S.publishSeconds != null ? S.publishSeconds.toFixed(1) : '?') + ' s'
+      + (S.publishLongestMs != null ? ', longest slice ' + Math.round(S.publishLongestMs) + ' ms' : '') + (S.publishedBy ? ' (by ' + (S.publishedBy === 'game' ? 'the game' : 'this browser') + ')' : ''));
+    else if (P === 'waiting') w.push('publication still running when this line was written');
+    else if (P && /^failed/.test(P)) w.push('publication ' + P);
+    else if (P) w.push('not published: ' + (PUBLISH_WHY[P] || P));
+    return ', ' + w.join(', ');
   }
   // outside the game: the same record as one line - where the map and the battle came from and the seconds of each step,
   // with what only this way of opening has (the game files read by the page: the worker's seconds, its read calls and
   // megabytes; the step ends counted from the page's start). Written to the console, kept in localStorage
   // 'bullba-openings' (the last 20, newest first) and shown as the tooltip of the Settings head's map name.
-  function openingLine(r, rep, s) {
+  function openingText(r, rep, s) {
     var J = r.jsBuild || {}, W = J.worker || {}, K = r.marks || {}, BT = (r.battleBuild || {}).times || {};
     function f(v) { v = s(v); return v == null ? '?' : v.toFixed(1); }
     var map = 'map from ' + (J.from || J.source || '?');
     if (J.source === 'built') map += ' (game files read ' + f(W.readPackages) + ' s' + (W.readCalls ? ' in ' + W.readCalls + ' reads, ' + (W.readBytes / 1048576).toFixed(0) + ' MB' : '')
       + ', built ' + f(W.build) + ' s, stored ' + f(W.idbWrite) + ' s' + ((J.times || {}).rebuiltWhole ? ', read twice: a held resource was needed' : '') + ')';
-    var line = 'Opened ' + (rep.battleId || '?') + ' on ' + (rep.map || '?') + ' in ' + f(r.total) + ' s: battle file found at ' + f(K.file) + ' s, replay ready at ' + f(K.battle)
-      + ' s (from ' + (rep.battleFrom || '?') + (BT.defs != null ? ', definitions fitted ' + f(BT.defs) + ' s' : '') + (BT.decode != null ? ', decoded ' + f(BT.decode) + ' s' : '') + '), ' + map + ' ready at ' + f(K.map) + ' s, vehicle models ready at ' + f(K.vehicles)
-      + ' s, scene built ' + f(r.build) + ' s, plant pictures ' + f(r.impostors) + ' s; WebGL ' + (rep.webgl ? 'created' : 'NOT created');
+    // 18.12 (BACKLOG 189): the list's part - the wait for the folder's permission, the folder's one listing, the tiles
+    // (kept from the catalogue, renamed, read fresh), the moment the chosen file was found - and the game folder's
+    // actual reader calls by purpose (r.reads, game-folder.js counts: separate from the map worker's logical reads).
+    // 'at X s' is a moment counted from the page's start; 'in X s', 'took X s' and 'waited X s' are durations.
+    var G = r.stages || {}, L = G.list || {}, head = [];
+    if (G.permission != null) head.push('folder permission waited ' + f(G.permission) + ' s' + (G.asked ? ' (the player was asked)' : ''));
+    if (L.enumerateMs != null) head.push('replays folder listed in ' + f(L.enumerateMs) + ' s (' + L.listed + ' files' + (L.stale ? ', NOT listed: the last list kept' : '') + ')');
+    if (L.reused != null) head.push('tiles ' + L.reused + ' kept + ' + L.renamed + ' renamed + ' + L.fresh + ' read fresh' + (L.unreadable ? ' (' + L.unreadable + ' unreadable now)' : '') + ' took ' + f((L.tilesKnownMs || 0) + (L.freshMs || 0)) + ' s');
+    if (K.lookup != null) head.push('selected file found at ' + f(K.lookup) + ' s');
+    var line = 'Opened ' + (rep.battleId || '?') + ' on ' + (rep.map || '?') + ' in ' + f(r.total) + ' s: ' + head.map(function (x) { return x + ', '; }).join('') + 'battle file found at ' + f(K.file) + ' s, replay ready at ' + f(K.battle)
+      + ' s (from ' + (rep.battleFrom || '?') + decodeText(BT, f) + (K.refreshed ? ', its hit points placed again' + (r.battleBuild && r.battleBuild.refreshMs != null ? ' in ' + f(r.battleBuild.refreshMs) + ' s' : '') : '') + '), ' + map + ' ready at ' + f(K.map) + ' s, vehicle models ready at ' + f(K.vehicles)
+      + ' s' + vehiclesText(G.vehicles, f) + ', scene built ' + f(r.build) + ' s, plant pictures ' + f(r.impostors) + ' s; WebGL ' + (rep.webgl ? 'created' : 'NOT created') + readsText(r.reads) + packagesText(W, f)
+      + (W.store ? '; map store: ' + storeText(W.store, J.times || {}, f).replace(/^, /, '') : '');
+    return line;
+  }
+  function openingLine(line) {
     console.info('Bullba Replays: ' + line);
     window.__openingLine = line;
     try {
@@ -5243,7 +5368,7 @@
       list.unshift(new Date().toISOString().slice(0, 19).replace('T', ' ') + ' ' + line);
       localStorage.setItem('bullba-openings', JSON.stringify(list.slice(0, 20)));
     } catch (e) {}
-    $('mapname').title = 'This opening\n' + line.replace(/: /, ':\n• ').replace(/, (?=battle file|replay ready|map from|vehicle models|scene built|plant pictures)/g, '\n• ').replace('; WebGL', '\n• WebGL');
+    $('mapname').title = 'This opening\n' + line.replace(/: /, ':\n• ').replace(/, (?=folder permission|replays folder|tiles |selected file|battle file|replay ready|map from|vehicle models|scene built|plant pictures)/g, '\n• ').replace('; WebGL', '\n• WebGL').replace('; game folder reads', '\n• game folder reads').replace('; map worker package reads', '\n• map worker package reads').replace('; map store: ', '\n• map store: ');
   }
 
   // ------------------------------------------------------------------ the battle selector (top line)
@@ -5455,6 +5580,8 @@
   // press) and the file's folder otherwise. Read every REPLAY_EVERY ms in the game, every FALLBACK_MS while a press waits
   // for the mod's file to agree (BullbaReplayLimit.WAIT); outside the game once.
   var RL = window.BullbaReplayLimit, replayView = null, replayAsked = {}, replayStamp = '', replayTimer = null, REPLAY_EVERY = 2000;
+  // the removed game modes' answers shown at once ({group id: {answer, at, from: the group's status then}}), as replayAsked
+  var retireAsked = {};
   function replayKind(id, fileOnly) { return RL.kind(replayView, replayAsked, id, fileOnly); }
   // a battle's replay kept forever: the mod's word for an id it knows, else `fallback` (a replay file's folder)
   function keptForever(id, fallback) { var k = id ? replayKind(id) : ''; return k && k !== 'none' ? k === 'kept' : !!fallback; }
@@ -5474,6 +5601,7 @@
       if (!v || typeof v !== 'object') return;
       var stamp = JSON.stringify(v); if (stamp === replayStamp) return; replayStamp = stamp; replayView = v;
       Object.keys(replayAsked).forEach(function (id) { if (replayKind(id, true) === (replayAsked[id].keep ? 'kept' : 'rolling')) delete replayAsked[id]; });
+      (v.review || []).forEach(function (g) { var id = RL.reviewId(g); if (retireAsked[id] && g.status !== retireAsked[id].from) delete retireAsked[id]; });
       replayPaint(); battleSelect();
     }, function () {});
   }
@@ -5483,11 +5611,27 @@
       // a press the mod's file never confirmed shows the file's word again after its wait
       var late = Object.keys(replayAsked).filter(function (id) { return Date.now() - replayAsked[id].at >= RL.WAIT; });
       late.forEach(function (id) { delete replayAsked[id]; });
-      if (late.length) { replayPaint(); battleSelect(); }
-      if (host.canSend()) replayTimer = setTimeout(replayPoll, Object.keys(replayAsked).length ? FALLBACK_MS : REPLAY_EVERY);
+      var lateRetire = Object.keys(retireAsked).filter(function (id) { return Date.now() - retireAsked[id].at >= RL.WAIT; });
+      lateRetire.forEach(function (id) { delete retireAsked[id]; });
+      if (late.length || lateRetire.length) { replayPaint(); battleSelect(); }
+      if (host.canSend()) replayTimer = setTimeout(replayPoll, Object.keys(replayAsked).length + Object.keys(retireAsked).length ? FALLBACK_MS : REPLAY_EVERY);
     });
   }
-  function replayPaint() { RL.paint(limitEls(), replayView, host.canSend(), '• '); keepPaint(); }
+  function replayPaint() { RL.paint(limitEls(), replayView, host.canSend(), '• '); keepPaint(); reviewPaint(); }
+  // Settings > Replays: the removed game modes under the limit, and the top line's mark on Settings while one asks
+  function reviewPaint() {
+    var box = $('replay-review'); if (!box) return;
+    RL.paintReview(box, replayView, host.canSend(), '• ', retireAsked, sendRetire);
+    var marked = RL.marked(replayView);
+    topLine.setMark(marked ? 'settings' : null, marked ? '• Marked: a game update removed a game mode; its files can go to the recycle folder, below under Replays' : null);
+  }
+  function sendRetire(answer, id) {
+    if (!host.canSend()) return reviewPaint();
+    var g = (replayView && replayView.review || []).filter(function (x) { return RL.reviewId(x) === id; })[0];
+    retireAsked[id] = { answer: answer.answer, at: Date.now(), from: g ? g.status : '' };
+    host.send('bullba_hits', Object.assign({ action: 'replayRetire' }, answer)).catch(function (e) { console.warn('Bullba Hits replayRetire failed: ' + e.message); });
+    reviewPaint(); replayPoll();
+  }
   // the open battle's star: what it can do, or why it cannot
   function keepPaint() {
     var b = $('keep-replay'), live = host.canSend(), n = RL.limit(replayView), k = BID ? replayKind(BID) : '', tip, kept, active = false;
@@ -5645,7 +5789,7 @@
   function navigate(id, shot){
     // R5: a battle chosen in the game's full-screen view stays in it (the mod's view=full kept)
     location.hash = (host.game ? 'host=game&' : '') + (FULL_VIEW ? 'view=full&' : '') + 'battle=' + encodeURIComponent(id) + (shot?'&shot='+encodeURIComponent(shot):'');
-    location.reload();
+    if (typeof flushOpening === 'function') flushOpening(); location.reload();
   }
   // the replay files: data/replay-files.js as it is now, at once (a missing one is left unread). 23.11
   // (outputs/reopen-audit-2026-11-23.md D2: every open waited for the mod's scan first, and the battle with it): in the game the
@@ -5653,9 +5797,18 @@
   // `later(files)` gets it when it differs (the selector repainted)
   var FILES_AGAIN = [1500, 5000, 15000];
   function loadFiles(later) {
-    // 17.12: outside the game the replays folder itself (the mod's list is as old as its last scan in the game)
-    if (outside()) return gameFolder().then(function (g) { return BullbaReplayFiles.scan(g.reader, { client: g.client }); }).catch(function (e) {
-      console.warn('Bullba Replays: the replays folder could not be read: ' + (e && e.message || e)); return null; });
+    // 17.12: outside the game the replays folder itself; 18.12 (BACKLOG 189): the mod's saved list at once (its tiles
+    // before the folder is even allowed), then the catalogue reconciled with the folder (catalogue): the known files,
+    // then the added and changed ones - `later` gets each
+    if (outside()) {
+      var cat = catalogue(), latest = null;
+      var take = function (v) { if (v && v !== latest) { latest = v; if (later) later(v); } };
+      cat.first.then(take);
+      cat.full.then(take, function (e) { console.warn('Bullba Replays: the replays folder could not be read: ' + (e && e.message || e)); });
+      return loadData('data/replay-files.js', 'replayFiles').catch(function () { return null; }).then(function (saved) {
+        return latest || saved || cat.first;
+      });
+    }
     var now = loadData('data/replay-files.js', 'replayFiles').catch(function () { return null; });
     if (!host.canSend()) return now;
     host.send('bullba_hits', { action: 'replayFiles' }).catch(function (e) { console.warn('Bullba Hits replayFiles failed: ' + e.message); });
@@ -5787,6 +5940,9 @@
       if (r.effects) return r.effects(raw);
       // 23.11 (D5): the stored battle's hits were placed without a vehicle file that is there now: the battle is built again
       if (!(r.lacked || []).some(function (k) { return m[k] && m[k].model; })) return;
+      // 18.12 (BACKLOG 189): only its hit points placed again, from the inputs kept with it (no decode); a battle stored
+      // before they were kept is built again as before
+      if (r.refresh) { openMarks.refreshed = true; return r.refresh(raw); }
       return battleBuilt(openedInfo, true).then(function (r2) { store['battle:' + BID] = r2.battle; battleInfo = r2.info; return r2.effects && r2.effects(raw); });
     })]);
   }).then(function () {
@@ -5860,10 +6016,11 @@
       warmPrograms();  // 23.11: the shaders of what appears later compiled now, not at its first sight
       openShotParam();  // 21.11 (BACKLOG 118): a shot carried by Hits' link or by that state
       if (autoStart(params) && !playing) togglePlay();  // 28.11 after 1.39: an opened battle plays by itself
-      window.__ready = { jsBuild: jsBuild, battleBuild: battleInfo, marks: openMarks, load: +(tLoaded - loadStart).toFixed(0), build: +(tBuilt - tLoaded).toFixed(0), impostors: +(performance.now() - tBuilt).toFixed(0), total: +(performance.now() - loadStart).toFixed(0),
+      window.__ready = { jsBuild: jsBuild, battleBuild: battleInfo, marks: openMarks, stages: openStages, reads: GAMEV && GAMEV.reader.counts ? GAMEV.reader.counts() : null, load: +(tLoaded - loadStart).toFixed(0), build: +(tBuilt - tLoaded).toFixed(0), impostors: +(performance.now() - tBuilt).toFixed(0), total: +(performance.now() - loadStart).toFixed(0),
         view: startKind, vehicles: vehicles.length, boxes: vehicles.filter(function (r) { return !r.md.model; }).length, shots: shots.length, own: own && own.type, ownId: own && own.id, owned: battle.vehicles.filter(function (v) { return v.own; }).length,
         destructionEvents: dEvents.length, s3tc: s3tc,
         hits: { points: fxHits.length, muzzles: fxMuzzles.length, stickerMarks: (battle.marks || []).length, marks: fxMarkInfo } };
+      battleShown();
       report(window.__ready);
     });
     });

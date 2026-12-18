@@ -5,7 +5,12 @@
    its own IndexedDB (battle-page.js).
      BullbaReplayFiles.scan(reader, o)        -> Promise<value>: replay_files.Scan's published view {format, client, files
                                                  newest first, broken}; o.client (the game's version text). The headers'
-                                                 rosters ride on value.items (not enumerable): {id: {file, entry, roster}}
+                                                 rosters ride on value.items (not enumerable): {id: {file, entry, roster}}.
+                                                 18.12: the mod's saved catalogue and the browser's store (o.store /
+                                                 useStore) against one listing: only added or changed files read; o.early,
+                                                 o.stats, value.stats, value.stale (the folder could not be listed)
+     BullbaReplayFiles.browserStore()         the page's store (IndexedDB 'bullba-replay-files', BullbaGameFolder.kv), set
+                                                 as the default of scan, battleInfo and source
      BullbaReplayFiles.battleInfo(reader, id, files, o) -> Promise<info>: playback.Job's battle file (format 3) for a
                                                  replay file ('f-' id of `files`) or a battle of Bullba Hits (its record
                                                  in CFG/battles, its source as the mod keeps it), with `source.path` (the
@@ -133,23 +138,29 @@
   // ---- the file's blocks (replay_library.first_block, replay_files.results_block) -------------------------------------
   function u32(b, at) { return (b[at] | b[at + 1] << 8 | b[at + 2] << 16) + b[at + 3] * 16777216; }
   function json(bytes) { return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
-  async function firstBlock(rd, path) {
+  // `strict`: a failed read (the file in use, no access) throws instead of reading as no block - it is no fact about the file
+  async function firstBlock(rd, path, strict) {
+    var h, raw;
     try {
-      var h = await rd.read(path, 0, 12);
+      h = await rd.read(path, 0, 12);
       if (h.length < 12 || u32(h, 0) !== REPLAY_MAGIC || u32(h, 4) < 1) return {};
       var size = u32(h, 8);
       if (size > (1 << 20)) return {};
-      var v = json(await rd.read(path, 12, size));
-      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-    } catch (e) { return {}; }
+      raw = await rd.read(path, 12, size);
+    } catch (e) { if (strict) throw e; return {}; }
+    try { var v = json(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { return {}; }
   }
-  async function resultsBlock(rd, path) {
+  async function resultsBlock(rd, path, strict) {
+    var raw;
     try {
       var h = await rd.read(path, 0, 12);
       if (h.length < 12 || u32(h, 0) !== REPLAY_MAGIC || u32(h, 4) < 2) return null;
       var at = 12 + u32(h, 8), s = await rd.read(path, at, 4), size = u32(s, 0);
       if (s.length < 4 || size > (16 << 20)) return null;
-      var raw = await rd.read(path, at + 4, size), v = json(raw);
+      raw = await rd.read(path, at + 4, size);
+    } catch (e) { if (strict) throw e; return null; }
+    try {
+      var v = json(raw);
       if (!(Array.isArray(v) && v.length && v[0] && typeof v[0] === 'object' && !Array.isArray(v[0]))) return null;
       // an arena's id passes 2^53 (2307553748021318575): JSON.parse rounds it, so its digits are taken from the text
       var m = /"arenaUniqueID"\s*:\s*(\d+)\s*[,}]/.exec(latin1(raw));
@@ -164,12 +175,15 @@
     var n = pyInt(a);
     return a === null || a === undefined || n === null ? null : String(n);
   }
-  /* (entry, roster) or (null, why): replay_files.entry_of */
+  /* (entry, roster) or (null, why): replay_files.entry_of; (null, why, true) when the file could not be read now (in
+     use, no access): no verdict on it */
   async function entryOf(rd, path, rel, size, mtime) {
-    var block = await firstBlock(rd, path);
+    var block, results;
+    try { block = await firstBlock(rd, path, true); } catch (e) { return [null, 'unreadable: ' + (e && e.message || e), true]; }
     if (!Object.keys(block).length) return [null, 'no readable first JSON block'];
     if (!block.mapName) return [null, 'the header names no map'];
-    var own = ownVehicle(block), results = await resultsBlock(rd, path), roster = rosterOf(block);
+    try { results = await resultsBlock(rd, path, true); } catch (e) { return [null, 'unreadable: ' + (e && e.message || e), true]; }
+    var own = ownVehicle(block), roster = rosterOf(block);
     var entry = { id: fileId(block, size), file: rel, kept: rel.split('/')[0] === KEPT, size: size, mtime: mtime,
       arena: results !== null ? resultsArena(results) : null, when: whenOf(block), map: nul(block.mapName), mapTitle: nul(block.mapDisplayName),
       gameplay: nul(block.gameplayID), battleType: nul(block.battleType), player: nul(block.playerName),
@@ -180,13 +194,23 @@
   }
 
   // ---- the list (replay_files.Scan) ------------------------------------------------------------------------------------
+  // 18.12.2026 (BACKLOG 189): the folder listed ONCE - replays/ enumerated, its old keep folder only when it is there -,
+  // each file's size and time from the handle the listing gave (no lookup, no folder probe). replays/ that cannot be
+  // listed throws: not an empty folder (scan keeps the last list).
   async function listing(rd) {
-    var out = [];
+    var out = [], kept = false, top;
+    top = rd.entries ? await rd.entries(REPLAYS) : (await rd.list(REPLAYS)).map(function (n) { return { name: n, kind: null }; });
     for (var sub of ['', KEPT]) {
       var folder = sub ? REPLAYS + '/' + sub : REPLAYS, names;
-      try { names = await rd.list(folder); } catch (e) { continue; }
-      for (var name of names) {
-        if (name.toLowerCase().slice(-EXT.length) !== EXT || (!sub && SKIP.indexOf(name.toLowerCase()) >= 0)) continue;
+      if (!sub) names = top;
+      else {
+        if (!kept) continue;
+        try { names = rd.entries ? await rd.entries(folder) : (await rd.list(folder)).map(function (n) { return { name: n, kind: null }; }); } catch (e) { continue; }
+      }
+      for (var e of names) {
+        var name = e.name;
+        if (!sub && e.kind !== 'file' && name.toLowerCase() === KEPT) { kept = true; continue; }
+        if (e.kind === 'directory' || name.toLowerCase().slice(-EXT.length) !== EXT || (!sub && SKIP.indexOf(name.toLowerCase()) >= 0)) continue;
         var st = await rd.stat(folder + '/' + name).catch(function () { return null; });
         if (!st || st.dir) continue;
         out.push([sub ? sub + '/' + name : name, folder + '/' + name, st.size, st.mtime]);
@@ -194,6 +218,24 @@
     }
     return out;
   }
+  // the mod's saved catalogue (CFG/replay/files.json, replay_files.read_cache): {rel: {size, mtime, entry, roster} or
+  // {size, mtime, broken}}; {} when there is none of this format
+  var CACHE_FORMAT = 3;
+  async function modCatalogue(rd) {
+    var v = await dataJson(rd, 'replay/files.json');
+    return v && v.format === CACHE_FORMAT && v.files && typeof v.files === 'object' ? v.files : {};
+  }
+  // the browser's own store of what it learnt beyond the mod's catalogue (IndexedDB 'bullba-replay-files', the page sets
+  // it: useStore): {all() -> {key: value}, get(key), put(key, value), del(key)} (promises); keys 'f:<rel>' a file's item, 'crc:<path>' a source's
+  // CRC by its size and time, 'fit:<path>' the definitions that fitted that source (definitions / fitted)
+  var STORE = null;
+  function useStore(s) { STORE = s || null; return STORE; }
+  function browserStore() {
+    if (STORE) return STORE;
+    var GF = root.BullbaGameFolder;
+    return GF && GF.kv && typeof indexedDB !== 'undefined' ? useStore(GF.kv('bullba-replay-files', 'items')) : null;
+  }
+  function same(item, size, mtime) { return !!item && item.size === size && item.mtime === mtime; }
   async function dataJson(rd, path) {   // a JSON file of the mod's folder, or null
     try { return JSON.parse(await rd.text(MOD + '/' + path)); } catch (e) { return null; }
   }
@@ -213,18 +255,121 @@
     var names = await rd.list(MOD + '/battles').catch(function () { return []; });
     return new Set(names.filter(function (n) { return /\.jsonl$/.test(n); }).map(function (n) { return n.slice(0, -6); }).sort());
   }
+  /* 18.12.2026 (BACKLOG 189; outputs/replays-shared-data-brief-2026-12-18.md section 2): the ONE catalogue of both pages
+     and of the mod. The mod's saved catalogue (CFG/replay/files.json, its cache of headers and rosters by name, size
+     and time) and what this browser learnt beyond it (o.store, IndexedDB) are compared with ONE listing of the folder:
+     a file of the same name, size and time is taken as it is (no read of its contents), a renamed one (its size and
+     time those of a file that left) keeps its entry, only an added or changed file has its header and results read -
+     once: the browser keeps it (the game folder is only read here; the mod brings its own catalogue up to date when the
+     game next runs). A file that cannot be read now is not kept (read again next time); a broken one is kept with its
+     size and time (read again once it changes). replays/ that cannot be listed is not an empty folder: the last
+     catalogue is the list (value.stale). o.early(value): the list of the known files at once, before the fresh reads.
+     o.stats: filled with the counts and stage times (the opening's record). */
   async function scan(rd, o) {
     o = o || {};
-    var files = {}, broken = [], list = await listing(rd);
-    for (var i = 0; i < list.length; i++) {
-      var rel = list[i][0], got = await entryOf(rd, list[i][1], rel, list[i][2], list[i][3]);
-      if (got[0] === null) { files[rel] = { size: list[i][2], mtime: list[i][3], broken: got[1] }; broken.push(rel); }
-      else files[rel] = { size: list[i][2], mtime: list[i][3], entry: got[0], roster: got[1] };
+    var store = o.store === undefined ? STORE : o.store, now = function () { return typeof performance !== 'undefined' ? performance.now() : Date.now(); };
+    // the game folder's reader calls counted by purpose (game-folder.js tagged): the catalogue files, the listing (its
+    // enumerations and each file's size and time), the headers and results read
+    var R = function (p) { return rd.tagged ? rd.tagged(p) : rd; };
+    var S = o.stats || {}, t0 = now();
+    S.catalogue = 0; S.listed = 0; S.reused = 0; S.renamed = 0; S.fresh = 0; S.unreadable = 0; S.stale = false;
+    var mod = await modCatalogue(R('catalogue')).catch(function () { return {}; }), own = {};
+    var all = null;
+    if (store) { try { all = await store.all(); Object.keys(all || {}).forEach(function (k) { if (k.indexOf('f:') === 0) own[k.slice(2)] = all[k]; }); } catch (e) { own = {}; } }
+    S.catalogue = Object.keys(mod).length; S.own = Object.keys(own).length; S.catalogueMs = now() - t0;
+    var t1 = now(), list = null;
+    try { list = await listing(R('listing')); } catch (e) { S.stale = true; S.why = String(e && e.message || e); }
+    S.enumerateMs = now() - t1; S.listed = list ? list.length : 0;
+    var files = {}, fresh = [];
+    if (!list) {
+      // the last good catalogue: the mod's, what the browser learnt over it, as the last listing this browser made saw it
+      var last = all && all.list && Array.isArray(all.list.rels) ? new Set(all.list.rels) : null;
+      Object.keys(mod).forEach(function (rel) { if (!last || last.has(rel)) files[rel] = mod[rel]; });
+      Object.keys(own).forEach(function (rel) { if (own[rel] && (own[rel].entry || own[rel].broken) && (!last || last.has(rel))) files[rel] = own[rel]; });
+    } else {
+      var here = {};
+      list.forEach(function (l) { here[l[0]] = true; });
+      var gone = [];
+      [mod, own].forEach(function (src) { Object.keys(src).forEach(function (rel) { if (!here[rel] && src[rel] && src[rel].entry) gone.push(src[rel]); }); });
+      list.forEach(function (l) {
+        var rel = l[0], size = l[2], mtime = l[3];
+        if (same(mod[rel], size, mtime)) { files[rel] = mod[rel]; S.reused++; return; }
+        if (same(own[rel], size, mtime)) { files[rel] = own[rel]; S.reused++; return; }
+        var was = gone.filter(function (g) { return same(g, size, mtime); });
+        if (was.length === 1 || (was.length > 1 && was.every(function (g) { return g.entry.id === was[0].entry.id; }))) {
+          gone.splice(gone.indexOf(was[0]), 1);
+          files[rel] = Object.assign({}, was[0], { entry: Object.assign({}, was[0].entry, { file: rel }) }); S.renamed++;
+          if (store) store.put('f:' + rel, files[rel]).catch(function () {});
+          return;
+        }
+        fresh.push(l);
+      });
     }
-    var records = await recordNames(rd), tk = battlesOf(await dataJson(rd, 'replay/library.json'), records), tied = tk[0], kept = tk[1];
+    var tie = await ties(R('catalogue')), t2 = now();
+    S.tilesKnownMs = t2 - t0;
+    if (fresh.length && typeof o.early === 'function') { try { o.early(view(files, tie, o)); } catch (e) { /* the page's own */ } }
+    for (var i = 0; i < fresh.length; i++) {
+      var l = fresh[i], rel = l[0], got = await entryOf(R('header'), l[1], rel, l[2], l[3]);
+      S.fresh++;
+      if (got[2]) { S.unreadable++; continue; }   // not read now: nothing kept, read again next time
+      files[rel] = got[0] === null ? { size: l[2], mtime: l[3], broken: got[1] } : { size: l[2], mtime: l[3], entry: got[0], roster: got[1] };
+      if (store) { try { await store.put('f:' + rel, files[rel]); } catch (e) { /* kept for this visit only */ } }
+    }
+    S.freshMs = now() - t2;
+    if (store && list) {
+      // what the browser kept of files no longer there, or that the mod's catalogue now holds as they are, goes
+      Object.keys(own).forEach(function (rel) {
+        if (!(rel in files) || files[rel] === mod[rel]) store.del('f:' + rel).catch(function () {});
+      });
+      var rels = Object.keys(files).sort();
+      if (!(all && all.list && JSON.stringify(all.list.rels) === JSON.stringify(rels))) store.put('list', { rels: rels }).catch(function () {});
+      Object.keys(all || {}).forEach(function (k) {
+        if (k.indexOf('crc:' + REPLAYS + '/') === 0 && !(k.slice(('crc:' + REPLAYS + '/').length) in files)) store.del(k).catch(function () {});
+        if (k.indexOf('fit:' + REPLAYS + '/') === 0 && !(k.slice(('fit:' + REPLAYS + '/').length) in files)) store.del(k).catch(function () {});
+      });
+    }
+    var value = view(files, tie, o);
+    Object.defineProperty(value, 'stats', { value: S, enumerable: false });
+    if (S.stale) Object.defineProperty(value, 'stale', { value: true, enumerable: false });
+    return value;
+  }
+  /* the page's ONE catalogue (Replays and Hits' battle builder on one page share it): {first, full} - `first` the list
+     of the files already known (at once), `full` with the added and changed files read; one reconciliation a page. */
+  var SHARED = null;
+  function shared(rd, o) {
+    if (SHARED) return SHARED;
+    o = Object.assign({}, o || {});
+    var first, early = o.early, cat = { first: new Promise(function (ok) { first = ok; }) };
+    o.early = function (v) { first(v); if (early) early(v); };
+    if (o.store === undefined) o.store = browserStore();
+    cat.stats = o.stats = o.stats || {};
+    cat.full = scan(rd, o).then(function (v) { first(v); return v; }, function (e) { first(null); if (SHARED === cat) SHARED = null; throw e; });
+    return (SHARED = cat);
+  }
+  function forget() { SHARED = null; }   // a new page's catalogue (the page itself never forgets: one a page)
+  /* the catalogue that names `id` (a file's 'f-' id or a Hits battle a file is tied to): the known files' list when it
+     names it, else the full one - an opening does not wait for the reading of unrelated new files */
+  function naming(cat, id) {
+    return cat.first.then(function (v) {
+      var there = v && ((v.items && v.items[id]) || (v.files || []).some(function (f) { return f.battle === id; }));
+      return there ? v : cat.full;
+    });
+  }
+  // the Hits battles the files are tied to: the replay limit's manifest and the battles Bullba Hits has a record of
+  async function ties(rd) {
+    var records = await recordNames(rd), tk = battlesOf(await dataJson(rd, 'replay/library.json'), records);
     var arenas = {};
     Array.from(records).forEach(function (battle) { var a = battle.split('-')[0]; if (/^\d+$/.test(a)) arenas[a] = battle; });
+    return { tied: tk[0], kept: tk[1], arenas: arenas };
+  }
+  /* the published view of the catalogue's files (Scan.view): one entry per id (the kept copy, then the newest), newest
+     first; reads nothing */
+  function view(files, tie, o) {
+    var tied = Object.assign({}, tie.tied), kept = tie.kept, arenas = tie.arenas, broken = [];
     var chosen = {}, items = {};
+    Object.keys(files).sort().forEach(function (rel) {
+      if (files[rel] && files[rel].broken) broken.push(rel);
+    });
     Object.keys(files).forEach(function (rel) {
       var item = files[rel], e0 = item.entry;
       if (!e0) return;
@@ -396,33 +541,78 @@
       });
       // the definitions: the client's version the replay was written by picks among them first (clientVersion of both)
       var want = clientVersion(replayClient);
+      // the source's size and CRC (the built battle's key) known already when this browser read the same file - its size
+      // and time unchanged - before (source() keeps them): a stored battle is then found without reading the file
+      var known = await knownCrc(rd, path, o.store === undefined ? STORE : o.store);
       return { format: PLAYBACK_FORMAT, id: id, defs: null, defsList: defs, defsVersion: want, sight: null,
-        source: { file: id + SOURCE_EXT, kind: kind, path: path, size: null, crc: null }, record: meta, roster: vehicles, boxes: boxes,
-        vehicleFiles: await vehicleFiles(rd), made: { page: true } };
+        source: { file: id + SOURCE_EXT, kind: kind, path: path, size: known ? known.size : null, crc: known ? known.crc : null, known: !!known },
+        record: meta, roster: vehicles, boxes: boxes, vehicleFiles: await vehicleFiles(rd), made: { page: true } };
     } catch (err) {
       if (err && err.unplayable) return { format: PLAYBACK_FORMAT, error: err.message, id: id };
       throw err;
     }
   }
   /* the source's bytes; info.source.size / crc (the built battle's IndexedDB key, battle-page.js) filled */
-  async function source(rd, info) {
+  async function source(rd, info, store) {
+    store = store === undefined ? STORE : store;
+    var st = store ? await rd.stat(info.source.path).catch(function () { return null; }) : null;
     var b = await rd.read(info.source.path);
     info.source.size = b.length; info.source.crc = crc32(b);
+    if (store && st && !st.dir && st.size === b.length) store.put('crc:' + info.source.path, { size: st.size, mtime: st.mtime, crc: info.source.crc }).catch(function () {});
     return b;
   }
+  // {size, crc} of a source this browser read before, its size and time unchanged since (the same file); null
+  async function knownCrc(rd, path, store) {
+    if (!store || !store.get) return null;
+    try {
+      var k = await store.get('crc:' + path);
+      if (!k) return null;
+      var st = await rd.stat(path);
+      return st && !st.dir && st.size === k.size && st.mtime === k.mtime ? { size: k.size, crc: k.crc } : null;
+    } catch (e) { return null; }
+  }
   /* the definitions files of info.defsList read (their values), the battle's client's first */
-  async function definitions(rd, info) {
-    var out = [];
+  /* 18.12 (BACKLOG 189, audit item 4): which definitions fit a source is decided once - fittingDefs decodes the replay
+     with each (on the owner's replays none leaves no event undecoded, so every candidate was decoded on every build).
+     fitted() keeps the choice under the source's path with what it depended on: the source (size, CRC), the candidates
+     in their order and the replay's client; definitions() then reads and returns only the chosen one while all of these
+     are the same (a changed or added definitions file has another name, a changed replay another CRC: tried again).
+     Replays and Hits share it (one store). info.defsFitted: true when the choice came from it */
+  function fitKey(info) { return info && info.source && info.source.path && info.source.crc != null ? 'fit:' + info.source.path : null; }
+  function fitOf(info) {
+    return { size: info.source.size, crc: info.source.crc, version: info.defsVersion || null,
+      names: (info.defsList || []).map(function (d) { return d.name; }) };
+  }
+  async function remembered(info, store) {
+    var key = fitKey(info);
+    if (!store || !store.get || !key) return null;
+    try {
+      var k = await store.get(key), now = fitOf(info);
+      return k && k.size === now.size && k.crc === now.crc && k.version === now.version && k.names.join('|') === now.names.join('|')
+        && now.names.indexOf(k.name) >= 0 ? k.name : null;
+    } catch (e) { return null; }
+  }
+  async function fitted(info, name, store) {
+    store = store === undefined ? STORE : store;
+    var key = fitKey(info);
+    if (!store || !store.put || !key || !name) return;
+    try { await store.put(key, Object.assign(fitOf(info), { name: name })); } catch (e) { /* tried again next time */ }
+  }
+  async function definitions(rd, info, store) {
+    var out = [], fit = await remembered(info, store === undefined ? STORE : store);
+    info.defsFitted = !!fit;
     for (var d of info.defsList || []) {
+      if (fit && d.name !== fit) continue;
       var v = await dataFile(rd, d.path.slice(MOD.length + 1));
       if (v && v.schema) out.push({ name: d.name, value: v, client: clientVersion(v.schema.client) });
     }
+    if (fit && !out.length) return definitions(rd, info, null);   // the chosen one no longer reads: every candidate
     var want = info.defsVersion;
     if (want) out.sort(function (a, b) { return (b.client === want) - (a.client === want); });
     return out;
   }
 
-  var api = { scan: scan, battleInfo: battleInfo, source: source, definitions: definitions, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
+  var api = { scan: scan, shared: shared, naming: naming, forget: forget, view: view, listing: listing, useStore: useStore, browserStore: browserStore, knownCrc: knownCrc, battleInfo: battleInfo, source: source, definitions: definitions, fitted: fitted, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
     ownVehicle: ownVehicle, resultsOf: resultsOf, specialMode: specialMode, entryOf: entryOf, firstBlock: firstBlock, resultsBlock: resultsBlock,
     sha1: sha1, crc32: crc32, clientVersion: clientVersion, vehicleId: vehicleId, dataValue: dataValue, MOD: MOD };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaReplayFiles = api;

@@ -326,8 +326,10 @@ else:
         # ---- phase 4: the same client again ---------------------------------------------------------------------
         del extracted[:], ttx_built[:]
         fourth = session(v3)
-        # The one job a start always queues: the session's replay definitions, built in the hangar (12.11, replay_defs_prepare).
-        queued = [job[2] for job in fourth.jobs if job[2] != 'definitions']
+        # The one job a start always queues: the session's replay definitions, built in the hangar (12.11, replay_defs_prepare);
+        # and since 18.12 the housekeeping that exports nothing - the battle files that follow their replay (BACKLOG 140), the
+        # replay list against the folder (BACKLOG 189), the hit archive's backfill (BACKLOG 139).
+        queued = [job[2] for job in fourth.jobs if job[2] not in ('definitions', 'battlefiles', 'replayfiles', 'hitarchive')]
         check(not queued, 'an ordinary start queues nothing but the session\'s replay definitions (0.9.3: one "ttx" job per '
               'requested vehicle on every start - 196)', queued[:5])
         drain(fourth)

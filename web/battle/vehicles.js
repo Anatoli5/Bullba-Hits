@@ -30,7 +30,26 @@
   function MB() { if (!root.MapBuild && typeof require === 'function') { require('../playback/mapbuild.js'); require('../playback/mapbuild9.js'); } return root.MapBuild; }
   var td = new TextDecoder('utf-8');
 
-  // ---- the client's packages (map_raw.Packages: a path's first package in name order wins) ---------------------------
+  // ---- the client's packages: THE ONE reader of them for the pages (map_raw.Packages: a path's first package in name
+  // order wins). 18.12.2026 (the user's case, Edge outside the game: 29_el_hallouf's files took 41.4 s to collect, the
+  // build 1.2 s - the browser's price per read, awaited one by one; outputs/shared-map-store-design-2026-12-18.md):
+  //  - one directory index per reader, shared by every user in a worker (the map's files, the vehicles' batches, Hits'
+  //    builder: Packages.of(reader)), held as columns of the mod's own key (map_raw.path_key: crc32 and adler32 of the
+  //    lower-case path) instead of 500 000 strings; outside the game kept in IndexedDB 'bullba-packages' a package a
+  //    record, valid while the package's size and modification time are the same (a client update reads only the
+  //    packages it changed);
+  //  - a member's reads asked together are read together: the requests of one turn of the event loop are grouped by
+  //    package, ranges at most GAP bytes apart read in one call of at most SPAN bytes, LANES calls at a time; the
+  //    member's local header rides in the same range as its data (its length is the central directory's, checked);
+  //  - keep(true) ... keep(false): the ranges read meanwhile are kept, so a second pass over the same members (map-raw.js
+  //    reads every object's files concurrently first, then in its own order) reads nothing again.
+  //    pk.io: the reader's calls and bytes - {listCalls, statCalls, dirCalls, dirBytes, memberCalls, memberBytes,
+  //    requests, cacheHits, indexKept, indexParsed, indexStored, indexMs}
+  var PK_INDEX_V = 1, PK_DB = 'bullba-packages', PK_STORE = 'p';
+  // measured on 29_el_hallouf in node, 18.12.2026 (cold, nothing held): 6919 reads of 69 MB before; gap 128 KB, ahead 16 KB,
+  // 4 lanes: about 1000 reads of 105 MB (4096 / 0: 4028 reads, 68 MB; 512 KB / 16 KB: 678 reads, 128 MB) - the browser's
+  // price of a read against a megabyte is not known: these are the middle of the measured trade
+  var PK_GAP = 128 << 10, PK_AHEAD = 16 << 10, PK_SPAN = 4 << 20, PK_LANES = 4, PK_CACHE_MAX = 256 << 20;
   async function inflateRaw(bytes) {
     var ds = new DecompressionStream('deflate-raw'), w = ds.writable.getWriter();
     w.write(bytes); w.close();
@@ -44,34 +63,52 @@
   function u16(b, at) { return b[at] | b[at + 1] << 8; }
   function u32(b, at) { return (b[at] | b[at + 1] << 8 | b[at + 2] << 16) + b[at + 3] * 16777216; }
   function u64(b, at) { return u32(b, at) + u32(b, at + 4) * 4294967296; }
-  function Packages(reader, folder) {
-    this.reader = reader; this.dir = folder || 'res/packages'; this.dirs = new Map(); this.list = null; this.files = new Map();
-  }
-  Packages.prototype.names = async function () {
-    if (!this.list) this.list = (await this.reader.list(this.dir)).filter(function (n) { return /\.pkg$/i.test(n); }).sort();
-    return this.list;
-  };
-  /* map_raw.read_directory: lower-case path -> [package, local header offset, method, compressed size, size, crc32] */
-  Packages.prototype.directory = async function (name) {
-    if (this.dirs.has(name)) return this.dirs.get(name);
-    var p = this.dir + '/' + name, size = await this.reader.size(p), tail = Math.min(size, 65557 + 20);
-    var buf = await this.reader.read(p, size - tail, tail), e = -1;
-    for (var i = buf.length - 22; i >= 0; i--) if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 5 && buf[i + 3] === 6) { e = i; break; }
-    if (e < 0) throw new Error('no end of central directory: ' + name);
-    var n = u16(buf, e + 10), cdSize = u32(buf, e + 12), cdOff = u32(buf, e + 16);
-    if (n === 0xffff || cdOff === 0xffffffff) {
-      var l = -1;
-      for (i = e - 20; i >= 0; i--) if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 6 && buf[i + 3] === 7) { l = i; break; }
-      var r = await this.reader.read(p, u64(buf, l + 8), 56);
-      n = u64(r, 32); cdSize = u64(r, 40); cdOff = u64(r, 48);
+  var CRC_T = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; }
+    return t;
+  }());
+  var pkKey = [0, 0];   // the last key computed (keyBytes): [crc32, adler32]
+  /* map_raw.path_key of the bytes [from, to) of a UTF-8 path, ASCII capitals lowered on the way (`lower`) */
+  function keyBytes(b, from, to, lower) {
+    var c = 0xffffffff, a = 1, s = 0, big = to - from >= 5552;
+    for (var i = from; i < to; i++) {
+      var x = b[i];
+      if (lower && x >= 65 && x <= 90) x += 32;
+      c = CRC_T[(c ^ x) & 255] ^ (c >>> 8);
+      a += x; s += a;
+      if (big) { a %= 65521; s %= 65521; }
     }
-    var cd = await this.reader.read(p, cdOff, cdSize), out = new Map(), q = 0;
+    pkKey[0] = (c ^ 0xffffffff) >>> 0; pkKey[1] = ((s % 65521) * 65536 + a % 65521) >>> 0;
+    return pkKey;
+  }
+  var te = typeof TextEncoder === 'function' ? new TextEncoder() : null, pkCodes = new Uint8Array(1024);
+  function keyText(low) {
+    var n = low.length, ascii = n <= pkCodes.length;
+    for (var i = 0; ascii && i < n; i++) { var c = low.charCodeAt(i); if (c > 127) ascii = false; else pkCodes[i] = c; }
+    return ascii ? keyBytes(pkCodes, 0, n, false) : (function (b) { return keyBytes(b, 0, b.length, false); }(te.encode(low)));
+  }
+  // names the index keeps as text: the terrain chunks (map-raw.js) and the vehicles' list.xml (Game.roots)
+  var KEEP_END = ['o.cdata_processed', 'list.xml'].map(function (s) { return Array.from(s).map(function (c) { return c.charCodeAt(0); }); });
+  function keepName(low) {
+    return (low.indexOf('spaces/') === 0 && low.slice(-17) === 'o.cdata_processed') || (low.slice(-9) === '/list.xml' && low.indexOf('scripts/item_defs/vehicles/') >= 0);
+  }
+  function endsLike(b, p, e, tail) {
+    if (e - p < tail.length) return false;
+    for (var i = 0, at = e - tail.length; i < tail.length; i++) { var x = b[at + i]; if (x >= 65 && x <= 90) x += 32; if (x !== tail[i]) return false; }
+    return true;
+  }
+  /* map_raw.read_directory of one package -> its record: the members' columns in the directory's order (k1, k2 the path
+     key; lho, csize, usize, crc, method; hdr = 30 + name + extra lengths, the local header's length when it repeats the
+     central one) and the kept names */
+  function directoryRecord(name, cd, n) {
+    var k1 = new Uint32Array(n), k2 = new Uint32Array(n), lhoA = new Float64Array(n), cs = new Float64Array(n), us = new Float64Array(n);
+    var crcA = new Uint32Array(n), hdr = new Uint16Array(n), meth = new Uint8Array(n), kept = [], m = 0, q = 0;
     for (var k = 0; k < n; k++) {
       var method = u16(cd, q + 10), crc = u32(cd, q + 16), csize = u32(cd, q + 20), usize = u32(cd, q + 24);
-      var nl = u16(cd, q + 28), xl = u16(cd, q + 30), cl = u16(cd, q + 32), lho = u32(cd, q + 42);
-      var path = td.decode(cd.subarray(q + 46, q + 46 + nl));
+      var nl = u16(cd, q + 28), xl = u16(cd, q + 30), cl = u16(cd, q + 32), lho = u32(cd, q + 42), p0 = q + 46, p1 = p0 + nl;
       if (csize === 0xffffffff || usize === 0xffffffff || lho === 0xffffffff) {
-        for (var x = q + 46 + nl, xe = x + xl; x + 4 <= xe; x += 4 + u16(cd, x + 2)) {
+        for (var x = p1, xe = x + xl; x + 4 <= xe; x += 4 + u16(cd, x + 2)) {
           if (u16(cd, x) !== 1) continue;
           var z = x + 4;
           if (usize === 0xffffffff) { usize = u64(cd, z); z += 8; }
@@ -79,24 +116,300 @@
           if (lho === 0xffffffff) lho = u64(cd, z);
         }
       }
-      if (path[path.length - 1] !== '/') { var low = path.toLowerCase(); if (!out.has(low)) out.set(low, [name, lho, method, csize, usize, crc]); }
-      q += 46 + nl + xl + cl;
+      q = p1 + xl + cl;
+      if (nl && cd[p1 - 1] === 0x2f) continue;   // a folder
+      var ascii = true;
+      for (var j = p0; j < p1; j++) if (cd[j] > 127) { ascii = false; break; }
+      var key = ascii ? keyBytes(cd, p0, p1, true) : keyText(td.decode(cd.subarray(p0, p1)).toLowerCase());
+      if (!ascii || endsLike(cd, p0, p1, KEEP_END[0]) || endsLike(cd, p0, p1, KEEP_END[1])) {
+        var low = td.decode(cd.subarray(p0, p1)).toLowerCase();
+        if (keepName(low)) kept.push(low);
+      }
+      k1[m] = key[0]; k2[m] = key[1]; lhoA[m] = lho; cs[m] = csize; us[m] = usize; crcA[m] = crc; hdr[m] = Math.min(65535, 30 + nl + xl); meth[m] = method; m++;
     }
-    this.dirs.set(name, out);
-    return out;
+    // offsets and sizes as u32 unless one passes 4 GB (zip64): 20 MB of records for the client's 500 000 members -> 14 MB
+    function fit(a) { a = a.subarray(0, m); for (var i = 0; i < m; i++) if (a[i] > 0xffffffff) return a.slice(); return Uint32Array.from(a); }
+    return { v: PK_INDEX_V, name: name, n: m, k1: k1.slice(0, m), k2: k2.slice(0, m), lho: fit(lhoA), csize: fit(cs), usize: fit(us),
+      crc: crcA.slice(0, m), hdr: hdr.slice(0, m), method: meth.slice(0, m), kept: kept };
+  }
+  /* the records of every package (in name order) as one table: an open-addressing hash of the path keys, the first row of
+     a key kept - the first package in name order, the first entry of a package */
+  function PackIndex(recs) {
+    var n = 0, i;
+    for (i = 0; i < recs.length; i++) n += recs[i].n;
+    var size = 1; while (size < n * 2) size *= 2;
+    this.recs = recs; this.mask = size - 1; this.slots = new Int32Array(size); this.pkgOf = new Uint16Array(n); this.rowOf = new Uint32Array(n);
+    this.k1 = new Uint32Array(n); this.k2 = new Uint32Array(n); this.kept = [];
+    var r = 0;
+    for (i = 0; i < recs.length; i++) {
+      var rec = recs[i];
+      this.k1.set(rec.k1, r); this.k2.set(rec.k2, r);
+      for (var j = 0; j < rec.n; j++, r++) {
+        this.pkgOf[r] = i; this.rowOf[r] = j;
+        var h = (rec.k1[j] ^ Math.imul(rec.k2[j], 0x9e3779b1)) & this.mask;
+        for (;;) {
+          var s = this.slots[h];
+          if (!s) { this.slots[h] = r + 1; break; }
+          if (this.k1[s - 1] === rec.k1[j] && this.k2[s - 1] === rec.k2[j]) break;   // the first one stays
+          h = (h + 1) & this.mask;
+        }
+      }
+      for (j = 0; j < rec.kept.length; j++) this.kept.push(rec.kept[j]);
+    }
+  }
+  /* [package, local header offset, method, compressed size, size, crc32, local header length (when it repeats the central
+     one)] of a lower-case path, or null */
+  PackIndex.prototype.find = function (low) {
+    var key = keyText(low), a = key[0], b = key[1], h = (a ^ Math.imul(b, 0x9e3779b1)) & this.mask;
+    for (;;) {
+      var s = this.slots[h];
+      if (!s) return null;
+      if (this.k1[s - 1] === a && this.k2[s - 1] === b) {
+        var rec = this.recs[this.pkgOf[s - 1]], j = this.rowOf[s - 1];
+        return [rec.name, rec.lho[j], rec.method[j], rec.csize[j], rec.usize[j], rec.crc[j], rec.hdr[j]];
+      }
+      h = (h + 1) & this.mask;
+    }
   };
-  /* (entry or null) of a client path, the first package in name order that has it (every directory read once: 500 000
-     entries of 134 packages in 0.3 s in node, measured 17.12.2026) */
+  // the records kept between visits (outside the game): IndexedDB, a package a record; none where there is no IndexedDB
+  var idbStore = {
+    available: function () { return typeof indexedDB !== 'undefined'; },
+    open: function () {
+      return new Promise(function (ok, fail) {
+        var r = indexedDB.open(PK_DB, 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore(PK_STORE); };
+        r.onsuccess = function () { ok(r.result); }; r.onerror = function () { fail(r.error); };
+      });
+    },
+    all: async function () {
+      var db = await this.open();
+      return new Promise(function (ok, fail) {
+        var r = db.transaction(PK_STORE, 'readonly').objectStore(PK_STORE).getAll();
+        r.onsuccess = function () { db.close(); ok(r.result || []); }; r.onerror = function () { db.close(); fail(r.error); };
+      });
+    },
+    write: async function (put, drop) {
+      var db = await this.open();
+      return new Promise(function (ok, fail) {
+        var tx = db.transaction(PK_STORE, 'readwrite'), st = tx.objectStore(PK_STORE);
+        put.forEach(function (rec) { st.put(rec, rec.name); });
+        drop.forEach(function (name) { st.delete(name); });
+        tx.oncomplete = function () { db.close(); ok(); }; tx.onerror = function () { db.close(); fail(tx.error); };
+      });
+    }
+  };
+  // the next turn of the event loop, after every pending promise (the requests of one turn are read together)
+  var nextTurn = (function () {
+    if (typeof setImmediate === 'function') return function (fn) { setImmediate(fn); };
+    if (typeof MessageChannel === 'function') {
+      var ch = null, fns = [];
+      return function (fn) {
+        if (!ch) { ch = new MessageChannel(); ch.port1.onmessage = function () { var f = fns.shift(); if (f) f(); }; }
+        fns.push(fn); ch.port2.postMessage(0);
+      };
+    }
+    return function (fn) { setTimeout(fn, 0); };
+  }());
+  var shared = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function Packages(reader, folder, o) {
+    o = o || {};
+    this.reader = reader; this.dir = folder || 'res/packages'; this.list = null; this.files = new Map(); this.idx = null;
+    this.store = o.store === undefined ? (idbStore.available() ? idbStore : null) : o.store;
+    this.gap = o.gap == null ? PK_GAP : o.gap; this.span = o.span || PK_SPAN; this.lanes = o.lanes || PK_LANES; this.ahead = o.ahead == null ? PK_AHEAD : o.ahead;
+    this.q = []; this.armed = false; this.active = 0; this.at = new Map(); this.last = null;
+    this.cache = null; this.cacheBytes = 0; this.keeping = 0;
+    this.io = { listCalls: 0, statCalls: 0, dirCalls: 0, dirBytes: 0, memberCalls: 0, memberBytes: 0, requests: 0, cacheHits: 0,
+      indexKept: 0, indexParsed: 0, indexStored: 0, indexMs: 0 };
+  }
+  /* the one Packages of a reader (its index read once for everyone in this worker or page) */
+  Packages.of = function (reader, folder) {
+    if (!shared || folder) return new Packages(reader, folder);
+    // 18.12 (wave 2): one per FOLDER - game-folder.js's tagged(purpose) readers are distinct objects over one handle
+    var at = reader && reader.handle && typeof reader.handle === 'object' ? reader.handle : reader;
+    var p = shared.get(at);
+    if (!p) shared.set(at, p = new Packages(reader));
+    return p;
+  };
+  Packages.prototype.names = async function () {
+    if (!this.list) { this.io.listCalls++; this.list = (await this.reader.list(this.dir)).filter(function (n) { return /\.pkg$/i.test(n); }).sort(); }
+    return this.list;
+  };
+  /* [size, modification time in whole seconds or null] of a package */
+  Packages.prototype.stat = async function (name) {
+    var p = this.dir + '/' + name;
+    this.io.statCalls++;
+    if (typeof this.reader.file === 'function') {
+      var f = await this.reader.file(p);
+      if (f && f.size != null) return [f.size, f.lastModified != null ? Math.floor(f.lastModified / 1000) : null];
+    }
+    return [await this.reader.size(p), null];
+  };
+  Packages.prototype.dirRead = async function (p, off, len) {
+    var b = await this.reader.read(p, off, len);
+    this.io.dirCalls++; this.io.dirBytes += b.length;
+    return b;
+  };
+  /* one package's directory read and made a record */
+  Packages.prototype.parse = async function (name, size) {
+    var p = this.dir + '/' + name, tail = Math.min(size, 65557 + 20);
+    var buf = await this.dirRead(p, size - tail, tail), e = -1;
+    for (var i = buf.length - 22; i >= 0; i--) if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 5 && buf[i + 3] === 6) { e = i; break; }
+    if (e < 0) throw new Error('no end of central directory: ' + name);
+    var n = u16(buf, e + 10), cdSize = u32(buf, e + 12), cdOff = u32(buf, e + 16);
+    if (n === 0xffff || cdOff === 0xffffffff) {
+      var l = -1;
+      for (i = e - 20; i >= 0; i--) if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 6 && buf[i + 3] === 7) { l = i; break; }
+      var r = await this.dirRead(p, u64(buf, l + 8), 56);
+      n = u64(r, 32); cdSize = u64(r, 40); cdOff = u64(r, 48);
+    }
+    // the directory often lies inside the tail read already
+    var cd = cdOff >= size - tail && cdOff + cdSize <= size ? buf.subarray(cdOff - (size - tail), cdOff - (size - tail) + cdSize) : await this.dirRead(p, cdOff, cdSize);
+    return directoryRecord(name, cd, n);
+  };
+  /* the index: the kept records of unchanged packages, the others' directories read (LANES at a time) */
+  Packages.prototype.index = function () {
+    if (!this.idx) {
+      var self = this, locks = typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function' && this.store ? navigator.locks : null;
+      // the workers of one page start together (the map, the vehicles, Hits' builder): one reads the directories and
+      // keeps them, the others wait for it and take what it kept
+      var load = function () { return self.loadIndex(); };
+      var locked = null;
+      if (locks) { try { locked = locks.request('bullba-packages-index', load).catch(function () { return load(); }); } catch (e) { locked = null; } }   // no lock here: alone
+      this.idx = (locked || load()).catch(function (e) { self.idx = null; throw e; });
+    }
+    return this.idx;
+  };
+  Packages.prototype.loadIndex = async function () {
+    var t0 = Date.now(), self = this, names = await this.names(), kept = new Map(), stats = new Array(names.length), recs = new Array(names.length);
+    if (this.store) { try { (await this.store.all()).forEach(function (r) { if (r && r.v === PK_INDEX_V) kept.set(r.name, r); }); } catch (e) { /* none kept */ } }
+    async function each(fn) {
+      var next = 0;
+      async function lane() { while (next < names.length) { var i = next++; await fn(i); } }
+      var ls = []; for (var k = 0; k < Math.min(self.lanes, names.length); k++) ls.push(lane());
+      await Promise.all(ls);
+    }
+    await each(async function (i) { stats[i] = await self.stat(names[i]); });
+    var fresh = [];
+    await each(async function (i) {
+      var k = kept.get(names[i]), st = stats[i];
+      if (k && st[1] != null && k.size === st[0] && k.mtime === st[1]) { recs[i] = k; self.io.indexKept++; return; }
+      recs[i] = await self.parse(names[i], st[0]); recs[i].size = st[0]; recs[i].mtime = st[1];
+      self.io.indexParsed++;
+      if (st[1] != null) fresh.push(recs[i]);
+    });
+    var gone = Array.from(kept.keys()).filter(function (n) { return names.indexOf(n) < 0; });
+    if (this.store && (fresh.length || gone.length)) {
+      try { await this.store.write(fresh, gone); this.io.indexStored += fresh.length; } catch (e) { /* kept for this visit only */ }
+    }
+    var idx = new PackIndex(recs);
+    // [lower-case name, size, whole seconds] of every package: map-store.js signature (the mod's map_raw.store_signature)
+    this.statList = names.map(function (n, i) { return [n.toLowerCase(), stats[i][0], stats[i][1]]; });
+    this.io.indexMs += Date.now() - t0;
+    return idx;
+  };
+  /* the packages' [name, size, mtime] list the index was made under (map-store.js signature) */
+  Packages.prototype.signatureList = async function () { await this.index(); return this.statList || []; };
+  /* (entry or null) of a client path, the first package in name order that has it */
   Packages.prototype.find = async function (path) {
-    var low = path.toLowerCase(), names = await this.names();
-    for (var i = 0; i < names.length; i++) { var e = (await this.directory(names[i])).get(low); if (e) return e; }
+    return (await this.index()).find(String(path).toLowerCase());
+  };
+  /* the kept names (the terrain chunks, the vehicles' list.xml) of every package in name order, lower case */
+  Packages.prototype.keptNames = async function () { return (await this.index()).kept; };
+  /* the terrain chunks' paths of one arena (map_raw.Packages.chunks; a name in two packages twice) */
+  Packages.prototype.chunks = async function (arena) {
+    var sp = ('spaces/' + arena + '/').toLowerCase();
+    return (await this.keptNames()).filter(function (path) {
+      return path.slice(-17) === 'o.cdata_processed' && path.indexOf(sp) === 0 && path.length - sp.length === 25;
+    }).sort();
+  };
+  // ---- the bytes: requests of one turn read together ----
+  Packages.prototype.keep = function (on) {
+    if (on) { if (!this.keeping++) { this.cache = new Map(); this.cacheBytes = 0; } }
+    else if (this.keeping && !--this.keeping) { this.cache = null; this.cacheBytes = 0; }
+  };
+  Packages.prototype.cached = function (pkg, off, end) {
+    var list = this.cache.get(pkg);
+    if (!list) return null;
+    for (var i = list.length - 1; i >= 0; i--) { var c = list[i]; if (c[0] <= off && end <= c[0] + c[1].length) return c[1].subarray(off - c[0], end - c[0]); }
     return null;
   };
-  Packages.prototype.read = async function (entry) {
-    var p = this.dir + '/' + entry[0], h = await this.reader.read(p, entry[1], 30);
-    var at = entry[1] + 30 + u16(h, 26) + u16(h, 28), raw = await this.reader.read(p, at, entry[3]);
-    return entry[2] === 0 ? raw : await inflateRaw(raw);
+  /* bytes [off, off + len) of a package */
+  Packages.prototype.raw = function (pkg, off, len) {
+    this.io.requests++;
+    if (!(len > 0)) return Promise.resolve(new Uint8Array(0));
+    var hit = this.cache && this.cached(pkg, off, off + len);
+    if (hit) { this.io.cacheHits++; return Promise.resolve(hit); }
+    var self = this;
+    return new Promise(function (ok, no) {
+      self.q.push({ pkg: pkg, off: off, end: off + len, ok: ok, no: no });
+      if (!self.armed) { self.armed = true; nextTurn(function () { self.armed = false; self.flush(); }); }
+    });
   };
+  // the requests wait while every lane is busy: when one frees, all that wait are grouped (by package, by offset; ranges
+  // at most `gap` apart and at most `span` long in one read) and as many reads start as lanes are free - the rest wait on
+  // with what comes meanwhile, so a read stays as large as the walk's requests allow
+  Packages.prototype.flush = function () { this.pump(); };
+  Packages.prototype.pump = function () {
+    var self = this;
+    if (this.active >= this.lanes || !this.q.length) return;
+    var q = this.q, by = new Map(), jobs = [];
+    q.forEach(function (r) { var l = by.get(r.pkg); if (!l) by.set(r.pkg, l = []); l.push(r); });
+    by.forEach(function (list, pkg) {
+      list.sort(function (a, b) { return a.off - b.off || a.end - b.end; });
+      var job = null;
+      list.forEach(function (r) {
+        if (job && r.off <= job.end + self.gap && Math.max(job.end, r.end) - job.off <= self.span) { job.end = Math.max(job.end, r.end); job.reqs.push(r); }
+        else { job = { pkg: pkg, off: r.off, end: r.end, reqs: [r] }; jobs.push(job); }
+      });
+    });
+    // while the ranges are kept, a read takes `ahead` bytes more: the next files of a model lie right after it
+    if (this.cache && this.ahead) jobs.forEach(function (job) { job.end += Math.min(self.ahead, Math.max(0, self.span - (job.end - job.off))); });
+    var start = jobs.slice(0, this.lanes - this.active);
+    this.q = [];
+    jobs.slice(start.length).forEach(function (job) { Array.prototype.push.apply(self.q, job.reqs); });
+    start.forEach(function (job) {
+      self.active++; self.io.memberCalls++;
+      self.reader.read(self.dir + '/' + job.pkg, job.off, job.end - job.off).then(function (b) {
+        self.io.memberBytes += b.length;
+        if (self.cache && self.cacheBytes + b.length <= PK_CACHE_MAX) {
+          var l = self.cache.get(job.pkg); if (!l) self.cache.set(job.pkg, l = []);
+          l.push([job.off, b]); self.cacheBytes += b.length;
+        }
+        job.reqs.forEach(function (r) { r.ok(b.subarray(r.off - job.off, r.end - job.off)); });
+      }, function (err) { job.reqs.forEach(function (r) { r.no(err); }); }).then(function () {
+        self.active--;
+        // the requests the answer brought come in the next turn: wait for them before grouping
+        if (!self.armed) { self.armed = true; nextTurn(function () { self.armed = false; self.pump(); }); }
+      });
+    });
+  };
+  /* where a member's data starts (its local header read) */
+  Packages.prototype.dataAt = async function (e) {
+    var k = e[0] + '|' + e[1];
+    if (!this.at.has(k)) { var h = await this.raw(e[0], e[1], 30); this.at.set(k, e[1] + 30 + u16(h, 26) + u16(h, 28)); }
+    return this.at.get(k);
+  };
+  /* bytes [start, start + length) of a member: a stored one read by offset (its local header asked in the same turn, so
+     both come in one read when near), a deflated one inflated whole (the last one kept) */
+  Packages.prototype.member = async function (e, start, length) {
+    start = start || 0;
+    var k = e[0] + '|' + e[1], at = this.at.get(k);
+    if (e[2] !== 0) {
+      var w;
+      if (this.last && this.last[0] === k) w = this.last[1];
+      else { w = await inflateRaw(await this.raw(e[0], at == null ? await this.dataAt(e) : at, e[3])); this.last = [k, w]; }
+      return w.subarray(start, length == null ? undefined : start + length);
+    }
+    if (length == null) length = e[4] - start;
+    if (at != null) return this.raw(e[0], at + start, length);
+    if (!e[6]) return this.raw(e[0], (await this.dataAt(e)) + start, length);
+    var hp = this.raw(e[0], e[1], 30), dp = this.raw(e[0], e[1] + e[6] + start, length), h = await hp;
+    at = e[1] + 30 + u16(h, 26) + u16(h, 28); this.at.set(k, at);
+    if (at === e[1] + e[6]) return dp;
+    dp.catch(function () {});
+    return this.raw(e[0], at + start, length);
+  };
+  Packages.prototype.read = function (entry) { return this.member(entry, 0, null); };
   Packages.prototype.bytes = async function (path) {
     var e = await this.find(path);
     if (!e) throw new Error('not in the client packages: ' + path);
@@ -167,9 +480,12 @@
   }
 
   // ---- source 2: the game's files ---------------------------------------------------------------------------------
-  function Game(reader) { this.pk = new Packages(reader); this.reader = reader; this.nations = new Map(); this.types = new Map(); this.havok = new Map(); this.mo = new Map(); }
+  function Game(reader) { this.pk = Packages.of(reader); this.reader = reader; this.nations = new Map(); this.types = new Map(); this.havok = new Map(); this.mo = new Map(); }
   Game.prototype.xml = async function (p, isOwn) {
-    var tree = await this.pk.xml(p);
+    // a Game's own parsed trees (own() marks them): the packages are shared by every Game of a reader, the trees are not
+    if (!this.trees) this.trees = new Map();
+    var tree = this.trees.get(p);
+    if (!tree) { tree = MB().packedXml(await this.pk.bytes(p), p); this.trees.set(p, tree); }
     if (isOwn && !tree.v) own(tree);
     return tree;
   };
@@ -177,8 +493,8 @@
      grinch/scripts/item_defs/vehicles/germany/list.xml ...) */
   Game.prototype.roots = async function () {
     if (this.rootList) return this.rootList;
-    var found = new Set(['']), names = await this.pk.names();
-    for (var i = 0; i < names.length; i++) (await this.pk.directory(names[i])).forEach(function (e, p) {
+    var found = new Set(['']);
+    (await this.pk.keptNames()).forEach(function (p) {   // every package's list.xml paths (Packages keeps them by name)
       var m = /^(?:([^/]+)\/)?scripts\/item_defs\/vehicles\/[a-z]+\/list\.xml$/.exec(p);
       if (m) found.add(m[1] ? m[1] + '/' : '');
     });

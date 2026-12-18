@@ -789,7 +789,8 @@
     shots.sort(cmpArr);
     return shots;
   }
-  function build(defs, info, stream) {
+  // `tally` (18.12, BACKLOG 189): {undecoded} counted on the same decode as fittingDefs counts it (undecodedEvent)
+  function build(defs, info, stream, tally) {
     var schema = defs.schemaObject || (defs.schemaObject = new D.Schema(defs.schema));
     var rec = info.record || {}, players = {};
     (info.roster || []).forEach(function (row) { if (row.id !== null && row.id !== undefined && row.player) players[String(row.id)] = row.player; });
@@ -797,7 +798,8 @@
     var c = new Collector();
     D.setInflate(function () { throw new Error('no synchronous inflate in the page'); });  // battle results, arena updates: not read here
     try {
-      new D.Decoder(schema, { skip: new Map(LEAN_TYPES), skipProperties: LEAN_PROPERTIES }).decode(stream, function (ev) { vehicles.feed(ev); c.feed(ev); });
+      if (tally) tally.undecoded = 0;
+      new D.Decoder(schema, { skip: new Map(LEAN_TYPES), skipProperties: LEAN_PROPERTIES }).decode(stream, function (ev) { if (tally && undecodedEvent(ev)) tally.undecoded++; vehicles.feed(ev); c.feed(ev); });
     } catch (e) { throw new Error(words(W_DECODE, (e && e.name || 'Error') + ': ' + (e && e.message || e))); }
     var tmax = c.tmax, own = c.own !== null ? c.own : rec.playerVehicleId;
     var vlist = [];
@@ -1105,16 +1107,19 @@
   // 17.12 (BACKLOG 111): which client's definitions fit a replay - the replay header's version does not tell (several
   // definitions files of one version as the client's packages changed): the one leaving the fewest events undecoded.
   // list: [{name, value}] in the order of preference; the first that leaves none is taken at once (one decode)
+  // an event the definitions could not decode (the battle results and arena updates stay undecoded with every
+  // definitions file: not counted)
+  var NO_INFLATE = 'no synchronous inflate in the page';
+  function undecodedEvent(ev) {
+    if (ev.error && String(ev.error).indexOf(NO_INFLATE) >= 0) return false;
+    return ev.ev === 'undecoded' || ev.ev === 'component_undecoded' || !!(ev.note && /no \.def|beyond/.test(ev.note));
+  }
   function undecoded(defs, stream) {
-    var n = 0, NO = 'no synchronous inflate in the page';
-    // as build decodes: the battle results and arena updates stay undecoded with every definitions file (not counted)
-    D.setInflate(function () { throw new Error(NO); });
+    var n = 0;
+    D.setInflate(function () { throw new Error(NO_INFLATE); });
     try {
       new D.Decoder(defs.schemaObject || (defs.schemaObject = new D.Schema(defs.schema)), { skip: new Map(LEAN_TYPES), skipProperties: LEAN_PROPERTIES })
-        .decode(stream, function (ev) {
-          if (ev.error && String(ev.error).indexOf(NO) >= 0) return;
-          if (ev.ev === 'undecoded' || ev.ev === 'component_undecoded' || (ev.note && /no \.def|beyond/.test(ev.note))) n++;
-        });
+        .decode(stream, function (ev) { if (undecodedEvent(ev)) n++; });
     } catch (e) { return Infinity; }
     return n;
   }
@@ -1127,6 +1132,40 @@
     }
     return best;
   }
-  Object.assign(api, { undecoded: undecoded, fittingDefs: fittingDefs });
+  /* 18.12 (BACKLOG 189, audit item 4): fittingDefs and build in one - the first candidate is built at once, its decode
+     counting what it left undecoded; none left: that build is the result (one decode where it took two or more). Else
+     the others are tried as fittingDefs tries them and the battle built again only when another one fits better. The
+     same choice as fittingDefs (same order, same count) and so the same battle. -> {built, fit, decodes} */
+  function buildFitting(list, info, stream) {
+    var tally = {}, first = null, n0 = Infinity, made = 0;
+    if (!list.length) return null;
+    try { first = build(list[0].value, info, stream, tally); n0 = tally.undecoded; made++; }
+    catch (e) { first = null; made++; n0 = undecoded(list[0].value, stream); made++; }   // as fittingDefs counts it; built again below if it is the one (the same error)
+    var best = { name: list[0].name, value: list[0].value, undecoded: n0 };
+    for (var i = 1; i < list.length && best.undecoded !== 0; i++) {
+      var n = undecoded(list[i].value, stream); made++;
+      if (n < best.undecoded) best = { name: list[i].name, value: list[i].value, undecoded: n };
+    }
+    var built = best.name === list[0].name && first ? first : null;
+    if (!built) { built = build(best.value, info, stream); made++; }
+    return { built: built, fit: best, decodes: made };
+  }
+  /* 18.12 (BACKLOG 189, audit item 5): what effects reads of the decode, kept with the stored battle - the hits, stickers,
+     ricochet tracers and shots of the collector and the definitions' sticker kinds - so that a vehicle file found later
+     places the hit points again (effects(inputs, battle, {stickers: inputs.kinds}, info, docs): the same function on the
+     same inputs, the same result) without decoding the replay again. lacked(battle, docs): the configurations whose
+     vehicle file the placement lacked (the stored battle's 'lacked'). */
+  function effectInputs(c, defs) {
+    var ric = [];
+    c.tracers.forEach(function (tr) { if (tr[5]) ric.push(tr); });
+    return { hits: c.hits, stickers: c.stickers, tracers: ric, shooting: c.shooting, kinds: defs.stickers || [] };
+  }
+  function lacked(battle, docs) {
+    var out = {};
+    battle.vehicles.forEach(function (v) { lives(v).forEach(function (c) { var k = c.key || c.type; if (k && !(docs && docs[k])) out[k] = 1; }); });
+    return Object.keys(out);
+  }
+  Object.assign(api, { undecoded: undecoded, fittingDefs: fittingDefs, buildFitting: buildFitting, undecodedEvent: undecodedEvent,
+    effectInputs: effectInputs, lacked: lacked });
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else self.PlaybackBattle = api;
 })();

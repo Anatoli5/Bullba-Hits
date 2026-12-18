@@ -11,7 +11,8 @@
        3. else a worker (BullbaGameFolder.worker, the one starter of the pages' workers) builds it - the vehicles' data
           from the game folder (web/battle/vehicles.js) when the folder is there - keeps it in IndexedDB and returns it.
      BullbaBuiltBattle.list(index) -> Promise<[summary]>: outside the game, the game folder's replays the index lacks, as
-       battle list rows {id, map, startedAt, vehicle, gameplay, battleType, fromReplay: true}; [] without a folder.
+       battle list rows {id, map, startedAt, vehicle, gameplay, battleType, results, fromReplay: true}; [] without a
+       folder. The replay list is the page's one catalogue (replay-files.js shared), shared with Replays.
    The battle is the expanded one Hits reads (BattleAssemble's shape, 'source' 'replay', 'builtBy' {page, defs}). */
 (function () {
   'use strict';
@@ -69,16 +70,19 @@
       } catch (err) { self.postMessage({ error: String(err && err.message || err), stack: String(err && err.stack || ''), missing: !!(err && err.missing) }); }
     };
   }
-  // the folder's scan, once a page (its replays do not change while nobody plays)
-  var scanned = null;
-  function folder() {
+  // 18.12 (BACKLOG 189): the replay list is the page's one catalogue (replay-files.js shared: the mod's saved catalogue
+  // and the browser's store against one listing; Replays on the same page shares it). `id`: the list that names that
+  // battle is enough (the known files' list when it does), else the full one
+  var client = null;
+  function folder(id) {
     if (game() || !window.BullbaGameFolder || !window.BullbaReplayFiles) return Promise.resolve(null);
     return BullbaGameFolder.stored().then(function (rd) {
       if (!rd) return null;
-      if (!scanned) scanned = rd.text('version.xml').catch(function () { return null; }).then(function (client) {
-        return BullbaReplayFiles.scan(rd, { client: client }).then(function (value) { return { reader: rd, value: value, client: client }; });
-      }).catch(function (e) { scanned = null; throw e; });
-      return scanned;
+      if (!client) client = rd.text('version.xml').catch(function () { return null; });
+      return client.then(function (c) {
+        var cat = BullbaReplayFiles.shared(rd, { client: c });
+        return (id ? BullbaReplayFiles.naming(cat, id) : cat.full).then(function (value) { return { reader: rd, value: value, client: c }; });
+      });
     }, function () { return null; });
   }
   // the replay files the mod wrote for Replays in the game: data/playback/<id>.js (its record and source), or null
@@ -102,11 +106,19 @@
     var progress = typeof o.progress === 'function' ? o.progress : function () {};
     var msg = { id: id, scripts: SCRIPTS.map(function (s) { return new URL(s, here).href; }), dataBase: new URL('../../data/', here).href,
       recorderVersion: document.documentElement.getAttribute('data-version') || null }, transfer = [], files = null, sig;
-    var place = await folder();
+    var place = await folder(id);
     if (place) {
-      var info = await BullbaReplayFiles.battleInfo(place.reader, id, place.value.files, {});
+      // the scan object itself (its files and, not enumerable, the rosters by id): battleInfo finds a replay file's
+      // entry there (18.12: it was given the files' array, so a replay file with no Hits battle was never found)
+      var info = await BullbaReplayFiles.battleInfo(place.reader.tagged('file'), id, place.value, {});
       if (!info || info.error || !info.source) return null;
-      var bytes = await BullbaReplayFiles.source(place.reader, info);
+      // the source's size and CRC known from an earlier reading of the same file (its size and time unchanged): a stored
+      // battle needs no reading of the replay
+      if (info.source.known) {
+        var hit = await get(await idb(), id);
+        if (hit && hit.sig === signature(info.source.size, info.source.crc)) return hit.battle;
+      }
+      var bytes = await BullbaReplayFiles.source(place.reader.tagged('playback'), info);
       sig = signature(info.source.size, info.source.crc);
       var cached = await get(await idb(), id);
       if (cached && cached.sig === sig) return cached.battle;
@@ -132,7 +144,10 @@
         w.onmessage = function (e) {
           var r = e.data;
           if (r.progress) { progress(r.progress); return; }
-          if (r.error) { var err = new Error(r.error); err.missing = r.missing; err.workerStack = r.stack; fail(err); } else ok(r.battle);
+          if (r.error) { var err = new Error(r.error); err.missing = r.missing; err.workerStack = r.stack; fail(err); return; }
+          // 18.12: the definitions that fitted, kept for this source (replay-files.js fitted; Replays reads the same)
+          if (place && info && !info.defsFitted && r.battle && r.battle.builtBy && r.battle.builtBy.defs) BullbaReplayFiles.fitted(info, r.battle.builtBy.defs);
+          ok(r.battle);
         };
         w.onerror = function (e) { fail(new Error('battle builder: ' + (e.message || e))); };
         w.postMessage(msg, transfer);
@@ -158,6 +173,7 @@
         battleType: f.battleType == null ? null : f.battleType, fromReplay: true };
       var v = f.vehicle && window.BattleNames ? BattleNames.identity(f.vehicle) : null;
       if (v) row.vehicle = v;
+      if (f.results) row.results = f.results;   // the outcome as the replay's results record it (the tile's details)
       out.push(row);
     });
     return out;

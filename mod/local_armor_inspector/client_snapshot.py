@@ -11,7 +11,11 @@ name the files themselves, and this snapshot is where their CRCs come from:
     rebuild-research-client-2026-10-02.md section 1.3);
   - what overrides them: res_mods/<version>/ and the .wotmod files of mods/<version>/ (the Paths of paths.xml, mounted
     before the packages), the mod's own package left out (its code is the formats' business, not the client's);
-  - the texts res/text/lc_messages/*.mo (loose files: their CRC from their bytes, read only when their size or time moved).
+  - the texts res/text/lc_messages/*.mo (loose files: their CRC from their bytes, read only when their size or time moved);
+  - (18.12, SCOPE_VERSION 2) each map's geometry, spaces/<arena>/space.bin - one line per arena: which maps the client
+    has, for mode_retirement (a temporary mode's own maps leaving the client). A stored snapshot of an earlier scope is
+    taken again once (stats.json 'scope'), its packages read anew; another client's older file stays readable (no
+    format change) and simply has no spaces/ line.
 
 The version text of version.xml is only a reason to look again, never part of a key. At each start (setup) the sizes and
 times of those sources are compared with the last ones (stats.json, a few hundred stat calls); unchanged - nothing is read.
@@ -42,12 +46,14 @@ SNAPSHOT_FORMAT = 1
 # the vehicles' XML), the collision models, the vehicles' prefabs, the material names.
 SCOPE = re.compile(r'^(?:[^/]+/)?scripts/|/collision_client/[^/]+\.havok$|^content/CGFPrefabs/Vehicle/.+\.prefab$'
                    r'|^system/data/(?:material_kinds|effect_materials)\.xml$|^gui/gui_settings\.xml$'
-                   r'|^text/lc_messages/[^/]+\.mo$')
+                   r'|^text/lc_messages/[^/]+\.mo$|^spaces/[^/]+/space\.bin$')
+# What SCOPE covers, kept in stats.json: a stored snapshot of another scope is taken again (its packages read anew).
+SCOPE_VERSION = 2               # 2 (18.12): spaces/<arena>/space.bin
 # An override of the texts (res_mods/<v>/text/..., a .wotmod's res/text/...) is named as the client's own file is.
 OVERRIDE_TEXTS = 'text/lc_messages/'
 # The bytes searched for in a package's raw directory before any record is parsed: a package without one has nothing in scope.
 MARKS = (b'scripts/', b'/collision_client/', b'CGFPrefabs/Vehicle/', b'system/data/material_kinds', b'system/data/effect_materials',
-         b'gui/gui_settings', b'text/lc_messages/')
+         b'gui/gui_settings', b'text/lc_messages/', b'spaces/')
 TEXTS = 'res/text/lc_messages'
 OWN_PACKAGE = re.compile(r'^local\.armor_inspector_.*\.wotmod$', re.I)
 ZIP_END = struct.Struct('<4s4H2LH')
@@ -59,6 +65,7 @@ KINDS = (('vehicle data', re.compile(r'(?:^|/)scripts/item_defs/vehicles/')),
          ('collision models', re.compile(r'\.havok$')),
          ('prefabs', re.compile(r'\.prefab$')),
          ('texts', re.compile(r'\.mo$')),
+         ('maps', re.compile(r'^spaces/')),
          ('other scripts', re.compile(r'')))
 
 
@@ -191,6 +198,7 @@ class ClientSnapshot(object):
         self.diff = None         # what the last refresh found changed: {'changed', 'added', 'removed'} or None
         self.previous_label = None
         self.others = {}         # {label: files} of other client versions (files)
+        self.missing = set()     # packages paths.xml names that are not on disk (an SD install's _hd ones; a patch going on)
 
     # ---- where the sources are and what they look like now (stat only)
     def mount(self):
@@ -218,6 +226,8 @@ class ClientSnapshot(object):
                             path = os.path.join(base, name)
                             found.append(('wotmod:' + os.path.relpath(path, self.game).replace('\\', '/'), 'wotmod', path))
         seen = set()
+        self.missing = set(os.path.basename(path) for path in packages
+                           if path.lower().endswith('.pkg') and not os.path.isfile(path))
         for path in packages:
             if path.lower().endswith('.pkg') and os.path.isfile(path) and path not in seen:
                 seen.add(path)
@@ -257,7 +267,8 @@ class ClientSnapshot(object):
     def stats(self):
         """What the sources look like now: version.xml, paths.xml, each package's and .wotmod's size and time, each loose
         file's. Cheap: no file is read but the two small manifests."""
-        result = {'format': SNAPSHOT_FORMAT, 'version': '%08x' % (zlib.crc32(self.version_text.encode('utf-8')) & 0xffffffff)}
+        result = {'format': SNAPSHOT_FORMAT, 'scope': SCOPE_VERSION,
+                  'version': '%08x' % (zlib.crc32(self.version_text.encode('utf-8')) & 0xffffffff)}
         manifest = os.path.join(self.game, 'paths.xml')
         result['paths'] = '%08x' % file_crc(manifest) if os.path.isfile(manifest) else ''
         sources = []
@@ -371,7 +382,9 @@ class ClientSnapshot(object):
     # ---- taking it
     def take(self, stats, previous):
         """The sources now, each package or .wotmod with the size and time of the previous snapshot's taken from it; a loose
-        file's CRC read only when its size or time moved."""
+        file's CRC read only when its size or time moved. A previous snapshot of another SCOPE_VERSION lends no package's
+        members (they lack what the scope added); its loose files' CRCs still hold."""
+        same_scope = (previous[0] or {}).get('scope') == SCOPE_VERSION
         old_stats = dict((entry[0], entry[1:]) for entry in (previous[0] or {}).get('sources') or ())
         old_members = dict(previous[1] or ())
         sources = []
@@ -381,7 +394,7 @@ class ClientSnapshot(object):
             kind, path = mounts[source]
             try:
                 if kind in ('pkg', 'wotmod'):
-                    if old_stats.get(source) == entry[1:] and source in old_members:
+                    if same_scope and old_stats.get(source) == entry[1:] and source in old_members:
                         members = old_members[source]
                     else:
                         members = package_members(path, 'res/' if kind == 'wotmod' else '')
@@ -417,7 +430,8 @@ class ClientSnapshot(object):
         identity = self.identity()
         last = index.get('current')
         if (old_stats is not None and last == identity and not self.failed and old_stats.get('sources') == stats['sources']
-                and old_stats.get('paths') == stats['paths'] and old_stats.get('version') == stats['version']):
+                and old_stats.get('paths') == stats['paths'] and old_stats.get('version') == stats['version']
+                and old_stats.get('scope') == SCOPE_VERSION):
             ident, sources = self.load(self.path(self.file_name(identity)))
             if sources is not None and ident == old_stats.get('id'):
                 self.id, self.sources, self.effective = ident, sources, self.merge(sources)
