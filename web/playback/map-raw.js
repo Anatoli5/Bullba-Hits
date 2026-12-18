@@ -2,13 +2,20 @@
    the mod's map_raw.py copy (collect, collect_resources, Resources, lod_info, the scenarios, the far relief's files) for
    Bullba Replays outside the game. Where the mod writes CFG/mapraw/<arena>/part-NNN.js + manifest.js, this hands the same
    manifest and the same named bytes to the map builder in its worker (mapbuild-page.js): nothing is written anywhere.
-   Same choice of files, same names, same manifest entries; the differences: no held-back resources (the page builds
-   from all of them; the builder's IndexedDB products still spare the work), no deps cache (found again each time), the
-   terrain chunks' paths in lower case (the package directories part E reads keep no other spelling), scenario.json's
-   numbers in JavaScript's spelling (its CRC is the page's own).
-     var set = await BullbaMapRaw.collect(reader, arena, {whole, progress(stage, done, total)})
+   Same choice of files, same names, same manifest entries; the differences: the terrain chunks' paths in lower case (the
+   package directories part E reads keep no other spelling), scenario.json's numbers in JavaScript's spelling (its CRC is
+   the page's own), the deps cache handed in and out instead of deps2.json.
+   17.12 (the user's case: Surroundings on built the map again and read all 190 objects' files once more): as the mod does,
+   a resource whose every builder product this browser's IndexedDB holds (`held`, mapbuild-page.js heldDigest) is listed
+   {path, crc, held: true, sourceSize} and not read; a build that needs it after all throws heldMissing and the page
+   collects again `whole`. The references found in a resource (model -> visual -> textures, the LOD ranges) are kept by
+   the page (`deps` in, `set.deps` the new ones out), so a held resource's references are not read again either.
+     var set = await BullbaMapRaw.collect(reader, arena, {whole, held, resv, deps, progress(stage, done, total)})
+       held           base64 of the held product keys' FNV-1a hashes (u32 LE) or a Set of them; resv: MapBuild.RESV
+       deps           {key: references} found before (map_raw's deps2.json, kept by the page)
        set.manifest   map_raw's manifest ({arena, version, files, parts, res, made})
        set.bytes      {name: Uint8Array} - MapBuild.Raw's bytes
+       set.deps       the references found by this collection ({key: references}, to keep)
        set.report     counts
    The packages are read through part E's reader of them (web/battle/vehicles.js BattleVehicles.Packages: a path's first
    package in name order, as map_raw.Packages finds it); a member's byte range is read here. Classic script, no DOM: a
@@ -19,7 +26,8 @@
   var SPACE_SECTIONS = ['BWT2', 'BWWa', 'UDOS', 'BWST', 'BSMI', 'BSMO', 'SpTr', 'WGDE', 'WTCP'], GLOBAL_LEVELS = 3;
   var SCENARIO_PREFIX = 'content/cgfprefabs/map_scenarios/', SKIP_PREFIX = ['particles/', 'objects/misc/', 'system/'];
   var TEX_MAX = 128, VIS_TEX_MAX = 512, ROCK_FX = 'pbs_tiled_atlas_global', ROCK_SIZE = 128, ROCK_SIZES = [2, 2, 8, 1];
-  var BUDGET_LO = 100, BUDGET_HI = 800;
+  var BUDGET_LO = 100, BUDGET_HI = 800, KIND_V = 2;   // KIND_V: the plant kind product's version (mapbuild9.js KIND_V, map_raw.KIND_V)
+  var DEPS_VERSION = 1;   // the references kept by the page (map_raw's deps2.json): a new finder's output gets a new number
   function lib(name, file) {
     if (root[name]) return root[name];
     if (typeof require === 'function') { var m = require(file); return root[name] || m; }
@@ -372,11 +380,44 @@
   }
   function ddsSlice(b, size) { var c = ddsCut(b.subarray(0, 148), size); return c ? concat([c[0], b.subarray(c[1])]) : b; }
 
-  // ---- the resources of one map (map_raw.Resources; nothing held back) -----------------------------------------------
-  function Resources(pk, parts, whole) {
-    this.pk = pk; this.parts = parts; this.whole = !!whole; this.entries = new Map(); this.found = new Map(); this.deps = new Map(); this.last = [null, null];
+  // ---- the resources of one map (map_raw.Resources) ---------------------------------------------------------------------
+  /* FNV-1a 32 of a text's characters (mapbuild.js MB.fnv, map_raw.fnv) */
+  function fnv(s) { var h = 0x811c9dc5; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; }
+  /* the page's digest (base64 of u32 LE hashes; exporter.request_map_raw's decoding) -> a Set of them */
+  function heldSet(held) {
+    if (!held) return new Set();
+    if (typeof held !== 'string') return new Set(held);
+    var bin = typeof atob === 'function' ? atob(held) : Buffer.from(held, 'base64').toString('latin1'), out = new Set();
+    for (var i = 0; i + 4 <= bin.length; i += 4) out.add((bin.charCodeAt(i) | bin.charCodeAt(i + 1) << 8 | bin.charCodeAt(i + 2) << 16) + bin.charCodeAt(i + 3) * 16777216);
+    return out;
+  }
+  /* `held`, `resv`: map_raw.Resources' (the page's word on its builder's products); `deps`: {key: references} found before */
+  function Resources(pk, parts, whole, held, resv, deps) {
+    this.pk = pk; this.parts = parts; this.whole = !!whole; this.entries = new Map(); this.found = new Map(); this.last = [null, null];
+    this.held = whole ? new Set() : heldSet(held); this.resv = resv == null ? null : resv;
+    this.deps = new Map(deps ? Object.keys(deps).map(function (k) { return [k, deps[k]]; }) : []); this.depsNew = {};
     this.count = { resources: 0, bytesRead: 0, bytesRaw: 0, depsFromCache: 0, depsFound: 0, texturesCut: 0, held: 0, heldSourceBytes: 0 };
   }
+  Resources.prototype.keep = function (k, v) { this.deps.set(k, v); this.depsNew[k] = v; };
+  /* the builder's product key of a resource (mapbuild9.js Products.key), or null when the client has no such file */
+  Resources.prototype.key = async function (kind, path, extra) {
+    var e = await this.entry(path);
+    if (!e || this.resv === null) return null;
+    return kind + '|' + e.low + '|' + e.crc + (extra == null ? '' : '|' + extra) + '|' + this.resv;
+  };
+  /* true when the page holds every product of `cover` (keys; an array inside it: any one of them) */
+  Resources.prototype.covered = function (cover) {
+    if (!cover || !cover.length || !this.held.size) return false;
+    var held = this.held;
+    return cover.every(function (k) { return (Array.isArray(k) ? k : [k]).some(function (a) { return a != null && held.has(fnv(a)); }); });
+  };
+  /* the products of one visual LOD (mapbuild9.js lodInfo, lodGeometry): its groups and its geometry, or null */
+  Resources.prototype.lodCover = async function (vs) {
+    var pe = await this.entry(vs + '.primitives_processed');
+    if (!pe) return null;
+    return [await this.key('lod', vs + '.visual_processed', pe.crc), await this.key('geo', vs + '.visual_processed', pe.crc)];
+  };
+  function first(cover) { return cover && cover.length ? cover.slice(0, 1) : null; }
   Resources.prototype.entry = async function (path) {
     var low = path.toLowerCase();
     if (!this.found.has(low)) this.found.set(low, await this.pk.find(low));
@@ -402,18 +443,22 @@
     }
     return ddsSlice(await this.bytes(path), size);
   };
-  Resources.prototype.add = async function (path, texture) {
-    var low = path.toLowerCase(), size = texture ? (texture === true ? TEX_MAX : Math.trunc(texture)) : null;
+  /* `cover`: the builder's products made of it (covered); when the page holds them all it is listed, not read - a later
+     use the page does not hold reads it after all */
+  Resources.prototype.add = async function (path, texture, cover) {
+    var low = path.toLowerCase(), size = texture ? (texture === true ? TEX_MAX : Math.trunc(texture)) : null, held = this.covered(cover);
     if (this.entries.has(low)) {
       var old = this.entries.get(low);
-      if (old === null) return old;
-      if (!old.sparse && (size === null || (old.slice || TEX_MAX) >= size)) return old;
-      if (old.sparse) { this.count.sparse--; this.count.sparseSourceBytes -= old.sourceSize; }
-      this.count.resources--; this.count.bytesRaw -= old.size;
+      if (old === null || (old.held && held)) return old;
+      if (!old.held && !old.sparse && (size === null || (old.slice || TEX_MAX) >= size)) return old;
+      if (old.sparse) { this.count.sparse--; this.count.sparseSourceBytes -= old.sourceSize; this.count.resources--; this.count.bytesRaw -= old.size; }
+      else if (old.held) { this.count.held--; this.count.heldSourceBytes -= old.sourceSize; }
+      else { this.count.resources--; this.count.bytesRaw -= old.size; }
       this.entries.delete(low);
     }
     var e = await this.entry(path);
     if (!e) { this.entries.set(low, null); return null; }
+    if (held) return this.heldEntry(low, e);
     var b = texture ? await this.texture(path, size) : await this.bytes(path);
     var name = 'res:' + low + (size === null || size === TEX_MAX ? '' : '@' + size);
     var ent = { path: low, crc: e.crc, name: name, part: this.parts.put(name, b), size: b.length, sourceSize: e.usize };
@@ -422,13 +467,21 @@
     this.entries.set(low, ent);
     return ent;
   };
-  Resources.prototype.addSparse = async function (path, ranges) {
+  Resources.prototype.heldEntry = function (low, e) {
+    var ent = { path: low, crc: e.crc, held: true, sourceSize: e.usize };
+    this.count.held++; this.count.heldSourceBytes += e.usize;
+    this.entries.set(low, ent);
+    return ent;
+  };
+  Resources.prototype.addSparse = async function (path, ranges, cover) {
     if (this.whole) return this.add(path);
-    var low = path.toLowerCase();
+    var low = path.toLowerCase(), held = this.covered(cover);
     var old = this.entries.get(low);
-    if (old) return old;
+    if (old && (!old.held || held)) return old;
+    if (old) { this.count.held--; this.count.heldSourceBytes -= old.sourceSize; this.entries.delete(low); }
     var e = await this.entry(path);
     if (!e) { this.entries.set(low, null); return null; }
+    if (held) return this.heldEntry(low, e);
     var whole = e.method === 0 ? null : await this.bytes(path), list = [];
     for (var r of ranges) list.push(whole === null ? await this.pk.read(e, r[0], r[1]) : whole.subarray(r[0], r[0] + r[1]));
     var b = concat(list), name = 'res:' + low;
@@ -438,14 +491,14 @@
     this.entries.set(low, ent);
     return ent;
   };
-  /* the references of a resource (find(bytes) -> [paths]), found once; the resource itself added first */
-  Resources.prototype.refs = async function (path, fn, kind) {
-    var ent = await this.add(path);
+  /* the references of a resource (find(bytes) -> [paths]), found once; the resource itself added first (`cover` as add's) */
+  Resources.prototype.refs = async function (path, fn, kind, cover) {
+    var ent = await this.add(path, false, cover);
     if (!ent) return [];
     var k = ent.path + '|' + ent.crc + (kind ? '|' + kind : '');
     if (this.deps.has(k)) { this.count.depsFromCache++; return this.deps.get(k); }
     var out = await fn(await this.bytes(path));
-    this.deps.set(k, out); this.count.depsFound++;
+    this.keep(k, out); this.count.depsFound++;
     return out;
   };
 
@@ -498,7 +551,7 @@
     if (!tex) return null;
     if (kind === 'atlasAlbedoHeight') {
       var ap = stem(tex) + '.atlas_processed';
-      if (await R.exists(ap)) { var tiles = await R.refs(ap, function (b) { return atlasTile(R, b); }); return tiles[0] || null; }
+      if (await R.exists(ap)) { var tiles = await R.refs(ap, function (b) { return atlasTile(R, b); }, null, [await R.key('atl', ap)]); return tiles[0] || null; }
       return /\.dds$/i.test(tex) && await R.exists(tex) ? tex : null;
     }
     return tex;
@@ -507,9 +560,9 @@
   async function lodInfo(R, vs) {
     var pe = await R.entry(vs + '.primitives_processed'), ve = await R.entry(vs + '.visual_processed');
     if (!pe || !ve) return null;
-    var key = pe.low + '|' + pe.crc + '|' + ve.crc + '|lod1', got = R.deps.get(key);
+    var key = pe.low + '|' + pe.crc + '|' + ve.crc + '|lod1', got = R.deps.get(key), lodKey = [await R.key('lod', vs + '.visual_processed', pe.crc)];
     if (!got) {
-      var groups = await R.refs(vs + '.visual_processed', visualGroups, 'groups'), size = pe.usize;
+      var groups = await R.refs(vs + '.visual_processed', visualGroups, 'groups', lodKey), size = pe.usize;
       var whole = pe.method === 0 ? null : await R.bytes(vs + '.primitives_processed');
       var read = function (o, n) { return whole === null ? R.pk.read(pe, o, n) : Promise.resolve(whole.subarray(o, o + n)); };
       var tsize = u32(await read(size - 4, 4), 0), tp = size - 4 - tsize, table = await read(tp, tsize), ranges = [[tp, tsize + 4]];
@@ -540,9 +593,9 @@
       ranges.forEach(function (r) { var k = r[0] + ',' + r[1]; if (!seen.has(k)) { seen.add(k); uniq.push(r); } });
       uniq.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
       got = { ntri: ntri, ranges: uniq };
-      R.deps.set(key, got);
+      R.keep(key, got);
     }
-    var gr = await R.refs(vs + '.visual_processed', visualGroups, 'groups'), total = 0, used = new Set();
+    var gr = await R.refs(vs + '.visual_processed', visualGroups, 'groups', lodKey), total = 0, used = new Set();
     for (var k2 = 0; k2 < Math.min(gr.length, got.ntri.length); k2++) {
       var counts = got.ntri[k2], gl2 = gr[k2][2];
       if (counts === null) continue;
@@ -582,50 +635,53 @@
     for (var o of objects) {
       tick();
       var prim = o[0], hav = o[1];
-      if (hav) await R.add(hav);
+      if (hav) await R.add(hav, false, [await R.key('hav', hav)]);
       if (!prim || skipped(prim)) continue;
       var st = stem(prim);
-      await R.add(st + '.visual_processed');
+      await R.add(st + '.visual_processed', false, first(await R.lodCover(st)));
       var seen = new Set(), chain = [], textures = {};
       while (st && !seen.has(st.toLowerCase())) {
         seen.add(st.toLowerCase());
-        var r = await R.refs(st + '.model', modelRefs);
+        var r = await R.refs(st + '.model', modelRefs, null, [await R.key('mdl', st + '.model')]);
         if (!r.length) break;
-        var vs = r[0] || st, info = await lodInfo(R, vs);
+        var vs = r[0] || st, lod = await R.lodCover(vs), info = await lodInfo(R, vs);
         if (info !== null) chain.push([vs, info]);
         var own = textures[vs] = [];
-        for (var kt of await R.refs(vs + '.visual_processed', visualTextures)) {
+        for (var kt of await R.refs(vs + '.visual_processed', visualTextures, null, first(lod))) {
           var kind = kt[0], tex = kt[1];
           if (kind === 'atlasAlbedoHeight') {
             var ap = stem(tex) + '.atlas_processed';
-            if (await R.exists(ap)) own.push.apply(own, await R.refs(ap, function (b) { return atlasTile(R, b); }));
+            if (await R.exists(ap)) own.push.apply(own, await R.refs(ap, function (b) { return atlasTile(R, b); }, null, [await R.key('atl', ap)]));
             else if (/\.dds$/i.test(tex) && await R.exists(tex)) own.push(tex);
           } else own.push(tex);
         }
-        for (var item of await R.refs(vs + '.visual_processed', visualRocks, 'rock1')) await rockTextures(R, item);
+        for (var item of await R.refs(vs + '.visual_processed', visualRocks, 'rock1', first(lod))) await rockTextures(R, item);
         st = r[1];
       }
       var drawn = lodDrawn(chain.map(function (c) { return [c[0], c[1][0], c[1][2]]; }));
       for (var c of chain) {
+        var lc = await R.lodCover(c[0]);
         if (drawn.has(c[0])) {
-          await R.add(c[0] + '.visual_processed');
-          await R.add(c[0] + '.primitives_processed');
-          for (var t of textures[c[0]] || []) await R.add(t, VIS_TEX_MAX);
-        } else await R.addSparse(c[0] + '.primitives_processed', c[1][1]);
+          await R.add(c[0] + '.visual_processed', false, lc);
+          await R.add(c[0] + '.primitives_processed', false, lc);
+          for (var t of textures[c[0]] || []) await R.add(t, VIS_TEX_MAX, [await R.key('tex', t)]);
+        } else await R.addSparse(c[0] + '.primitives_processed', c[1][1], first(lc));
       }
     }
     for (var path of plants) {
       tick();
-      if (await R.add(path) === null) continue;
+      var kcov = [await R.key('kind', path, KIND_V)];
+      if (await R.add(path, false, kcov) === null) continue;
       var folder = path.slice(0, path.lastIndexOf('/'));
       var names = await R.refs(path, function (b) {
         var s = latin.decode(b), re = /([A-Za-z0-9_\-]+_AM\.dds)\x00/g, m, set = new Set();
         while ((m = re.exec(s))) if (m[1].toLowerCase().indexOf('billboard') < 0) set.add(m[1]);
         return Array.from(set).sort();
-      });
-      for (var n of names) await R.add(folder + '/' + n, true);
+      }, null, kcov);
+      // a leaf (128 px) or a bark (64 px) texture: the kind says which (mapbuild9.js plants)
+      for (var n of names) { var tp = folder + '/' + n; await R.add(tp, true, [[await R.key('ptex', tp, 128), await R.key('ptex', tp, 64)]]); }
     }
-    for (var p2 of ['scripts/destructibles.xml', 'vegetation/bushes.xml']) await R.add(p2);
+    for (var pk2 of [['scripts/destructibles.xml', 'destr'], ['vegetation/bushes.xml', 'bush']]) await R.add(pk2[0], false, [await R.key(pk2[1], pk2[0])]);
   }
 
   // ---- the arena's own inputs (map_raw.collect) -------------------------------------------------------------------------
@@ -770,17 +826,18 @@
     function put(name, b, src) { files.push(Object.assign({ name: name, size: b.length, part: parts.put(name, b) }, src)); }
     progress('terrain', 0, 0);
     await collect(pk, arena, put, found, function () {});
-    var R = new Resources(pk, parts, o.whole), total = found.objects.length + found.plants.length;
+    var R = new Resources(pk, parts, o.whole, o.held, o.resv, o.deps), total = found.objects.length + found.plants.length;
     progress('objects', 0, total);
     await collectResources(R, found.objects, found.plants, function () { done++; if (done % 50 === 0) progress('objects', done, total); });
     parts.flush();
     var res = Array.from(R.entries.keys()).sort().map(function (k) { return R.entries.get(k); }).filter(Boolean);
     var manifest = { arena: arena, version: MANIFEST_VERSION, files: files, parts: parts.names, res: res, made: new Date().toISOString().slice(0, 19).replace('T', ' ') };
-    return { manifest: manifest, bytes: parts.bytes, report: { seconds: (Date.now() - t0) / 1000, files: files.length, parts: parts.names.length, written: parts.written,
+    return { manifest: manifest, bytes: parts.bytes, deps: R.depsNew, report: { seconds: (Date.now() - t0) / 1000, files: files.length, parts: parts.names.length, written: parts.written,
       resources: Object.assign({}, R.count), rawBytes: files.reduce(function (a, f) { return a + f.size; }, 0), counts: Object.assign({}, pk.count), scenarios: found.scenarios || {} } };
   }
 
   var api = { collect: collectSet, Packs: Packs, ddsCut: ddsCut, ddsSlice: ddsSlice, chunkBox: chunkBox, lodDrawn: lodDrawn, eulerMatrix: eulerMatrix,
-    pyJson: pyJson, MANIFEST_VERSION: MANIFEST_VERSION };
+    pyJson: pyJson, MANIFEST_VERSION: MANIFEST_VERSION, DEPS_VERSION: DEPS_VERSION, fnv: fnv, heldSet: heldSet,
+    Resources: Resources, Parts: Parts, collectResources: collectResources };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaMapRaw = api;
 }(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : globalThis));

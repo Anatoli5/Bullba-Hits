@@ -5208,8 +5208,9 @@
     return w;
   }
   // the page's one report of an opening (19.11): the mod writes it as one line of its log
+  // 17.12 (the user: the game's record of an opening's steps must exist outside the game too): the record is made
+  // here always; in the game the mod writes it into its log, outside the game the page keeps it itself (openingLine)
   function report(r) {
-    if (!host.canSend()) return;
     var J = r.jsBuild || {}, JT = J.times || {}, W = (J.worker || {}), B = r.battleBuild || {};
     var s = function (ms) { return ms == null || !isFinite(ms) ? null : +(ms / 1000).toFixed(3); };
     var rep = { battleId: BID, map: FILE && FILE.record && FILE.record.map, mapFrom: J.source || null, mapBuiltAt: J.builtAt || null, battleFrom: B.source || null,
@@ -5218,8 +5219,31 @@
       // 23.11 (outputs/reopen-audit-2026-11-23.md D3): the parts of a reopen's long frame - the stored map's read, the scene's
       // build from it, the plant pictures
       idbRead: s(JT.idbRead), sceneBuild: s(r.build), impostors: s(r.impostors) };
-    host.send('bullba_hits', { action: 'playbackReport', report: rep }).catch(function (e) { console.warn('Bullba Hits report failed: ' + e.message); });
     window.__report = rep;
+    if (host.canSend()) { host.send('bullba_hits', { action: 'playbackReport', report: rep }).catch(function (e) { console.warn('Bullba Hits report failed: ' + e.message); }); return; }
+    openingLine(r, rep, s);
+  }
+  // outside the game: the same record as one line - where the map and the battle came from and the seconds of each step,
+  // with what only this way of opening has (the game files read by the page: the worker's seconds, its read calls and
+  // megabytes; the step ends counted from the page's start). Written to the console, kept in localStorage
+  // 'bullba-openings' (the last 20, newest first) and shown as the tooltip of the Settings head's map name.
+  function openingLine(r, rep, s) {
+    var J = r.jsBuild || {}, W = J.worker || {}, K = r.marks || {}, BT = (r.battleBuild || {}).times || {};
+    function f(v) { v = s(v); return v == null ? '?' : v.toFixed(1); }
+    var map = 'map from ' + (J.from || J.source || '?');
+    if (J.source === 'built') map += ' (game files read ' + f(W.readPackages) + ' s' + (W.readCalls ? ' in ' + W.readCalls + ' reads, ' + (W.readBytes / 1048576).toFixed(0) + ' MB' : '')
+      + ', built ' + f(W.build) + ' s, stored ' + f(W.idbWrite) + ' s' + ((J.times || {}).rebuiltWhole ? ', read twice: a held resource was needed' : '') + ')';
+    var line = 'Opened ' + (rep.battleId || '?') + ' on ' + (rep.map || '?') + ' in ' + f(r.total) + ' s: battle file found at ' + f(K.file) + ' s, replay ready at ' + f(K.battle)
+      + ' s (from ' + (rep.battleFrom || '?') + (BT.defs != null ? ', definitions fitted ' + f(BT.defs) + ' s' : '') + (BT.decode != null ? ', decoded ' + f(BT.decode) + ' s' : '') + '), ' + map + ' ready at ' + f(K.map) + ' s, vehicle models ready at ' + f(K.vehicles)
+      + ' s, scene built ' + f(r.build) + ' s, plant pictures ' + f(r.impostors) + ' s; WebGL ' + (rep.webgl ? 'created' : 'NOT created');
+    console.info('Bullba Replays: ' + line);
+    window.__openingLine = line;
+    try {
+      var list = JSON.parse(localStorage.getItem('bullba-openings') || '[]');
+      list.unshift(new Date().toISOString().slice(0, 19).replace('T', ' ') + ' ' + line);
+      localStorage.setItem('bullba-openings', JSON.stringify(list.slice(0, 20)));
+    } catch (e) {}
+    $('mapname').title = 'This opening\n' + line.replace(/: /, ':\n• ').replace(/, (?=battle file|replay ready|map from|vehicle models|scene built|plant pictures)/g, '\n• ').replace('; WebGL', '\n• WebGL');
   }
 
   // ------------------------------------------------------------------ the battle selector (top line)
@@ -5723,7 +5747,7 @@
   // ------------------------------------------------------------------ start
   var mapData, battleInfo = null, openedInfo = null;
   function paintGap() { return new Promise(function (ok) { requestAnimationFrame(function () { setTimeout(ok, 0); }); }); }
-  var loadStart = performance.now();
+  var loadStart = performance.now(), openMarks = {};   // openMarks: ms from loadStart at which each step of an opening ended (report)
   Promise.resolve().then(function () {
     BID = params.battle || '';
     // the selector is filled beside the load, whatever becomes of it: another battle can be chosen from an error too
@@ -5746,18 +5770,19 @@
     });
   }).then(function (info) {
     if (info.error) throw new Error(info.error);
-    openedInfo = info;
+    openedInfo = info; openMarks.file = performance.now() - loadStart;
     $('msg').textContent = 'Opening the replay...';   // 23.11 (D1): battle-page.js says "Reading the replay..." only when it decodes it
     return battleBuilt(info);
   }).then(function (r) {
     var b = r.battle;
-    battleInfo = r.info;
+    battleInfo = r.info; openMarks.battle = performance.now() - loadStart;
     store['battle:' + BID] = b;
     // 23.11 (outputs/reopen-audit-2026-11-23.md D1): every open said "Building the map..." though a reopen only reads the stored
     // map; mapbuild-page.js says "Building the map..." on its build path alone
     $('msg').textContent = 'Loading the map...';
     var raw = {};
-    return Promise.all([jsMap(b), vehiclesFor(b, raw).then(function (m) {
+    return Promise.all([jsMap(b).then(function (x) { openMarks.map = performance.now() - loadStart; return x; }), vehiclesFor(b, raw).then(function (m) {
+      openMarks.vehicles = performance.now() - loadStart;
       store['vehicles:' + BID] = m;
       if (r.effects) return r.effects(raw);
       // 23.11 (D5): the stored battle's hits were placed without a vehicle file that is there now: the battle is built again
@@ -5835,7 +5860,7 @@
       warmPrograms();  // 23.11: the shaders of what appears later compiled now, not at its first sight
       openShotParam();  // 21.11 (BACKLOG 118): a shot carried by Hits' link or by that state
       if (autoStart(params) && !playing) togglePlay();  // 28.11 after 1.39: an opened battle plays by itself
-      window.__ready = { jsBuild: jsBuild, battleBuild: battleInfo, load: +(tLoaded - loadStart).toFixed(0), build: +(tBuilt - tLoaded).toFixed(0), impostors: +(performance.now() - tBuilt).toFixed(0), total: +(performance.now() - loadStart).toFixed(0),
+      window.__ready = { jsBuild: jsBuild, battleBuild: battleInfo, marks: openMarks, load: +(tLoaded - loadStart).toFixed(0), build: +(tBuilt - tLoaded).toFixed(0), impostors: +(performance.now() - tBuilt).toFixed(0), total: +(performance.now() - loadStart).toFixed(0),
         view: startKind, vehicles: vehicles.length, boxes: vehicles.filter(function (r) { return !r.md.model; }).length, shots: shots.length, own: own && own.type, ownId: own && own.id, owned: battle.vehicles.filter(function (v) { return v.own; }).length,
         destructionEvents: dEvents.length, s3tc: s3tc,
         hits: { points: fxHits.length, muzzles: fxMuzzles.length, stickerMarks: (battle.marks || []).length, marks: fxMarkInfo } };

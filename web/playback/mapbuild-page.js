@@ -20,7 +20,12 @@
    through the reader when it is there in RAW_VERSION (its parts handed to the worker as files: the browser refuses
    importScripts of file://), else the worker reads the map's files from the game's packages itself (map-raw.js, the
    port of map_raw.py, over the folder's handle) and builds from them in memory; nothing is written into the game
-   folder. The worker is started by BullbaGameFolder.worker, the pages' one starter. */
+   folder. The worker is started by BullbaGameFolder.worker, the pages' one starter.
+   17.12 (the user's case: Surroundings on read every object's files of the map again): the packages are read as the mod
+   reads them in the game - the worker gets heldDigest of this IndexedDB, so map-raw.js leaves out the resources whose
+   products are stored (a build that needs one after all: heldMissing, collected again whole), and the references found
+   in the resources (map_raw's deps2.json) are kept in IndexedDB 'bullba-map-deps' (another database, so heldDigest never
+   counts them as products). */
 (function () {
   'use strict';
   var DB = 'bullba-map-build', STORE = 'products', MAP_RECORDS = /^(arena|relief|fit|map|built)\|/;
@@ -69,6 +74,24 @@
     var DB = 'bullba-map-build', STORE = 'products';
     function idb() { return new Promise(function (ok, fail) { var r = indexedDB.open(DB, 1); r.onupgradeneeded = function () { r.result.createObjectStore(STORE); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { fail(r.error); }; }); }
     function getAll(db, keys) { return new Promise(function (ok, fail) { var tx = db.transaction(STORE, 'readonly'), st = tx.objectStore(STORE), out = {}; keys.forEach(function (k) { var r = st.get(k); r.onsuccess = function () { if (r.result !== undefined) out[k] = r.result; }; }); tx.oncomplete = function () { ok(out); }; tx.onerror = function () { fail(tx.error); }; }); }
+    // the references found in the game's resources (map-raw.js deps), keyed by path + zip crc: a database of their own
+    function depsDb() { return new Promise(function (ok, fail) { var r = indexedDB.open('bullba-map-deps', 1); r.onupgradeneeded = function () { r.result.createObjectStore('deps'); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { fail(r.error); }; }); }
+    function depsRead(db, pre) {
+      return new Promise(function (ok, fail) {
+        var st = db.transaction('deps', 'readonly').objectStore('deps'), range = IDBKeyRange.bound(pre, pre + '\uffff'), ks = st.getAllKeys(range), vs = st.getAll(range);
+        vs.onsuccess = function () { var out = {}; ks.result.forEach(function (k, i) { out[k.slice(pre.length)] = vs.result[i]; }); ok(out); };
+        vs.onerror = function () { fail(vs.error); };
+      });
+    }
+    function depsWrite(db, pre, add) {
+      var keys = Object.keys(add || {});
+      if (!keys.length) return Promise.resolve();
+      return new Promise(function (ok, fail) {
+        var tx = db.transaction('deps', 'readwrite'), st = tx.objectStore('deps');
+        keys.forEach(function (k) { st.put(add[k], pre + k); });
+        tx.oncomplete = ok; tx.onerror = function () { fail(tx.error); };
+      });
+    }
     function buffers(v, set, seen) {  // every ArrayBuffer reachable from v (transferred, not copied)
       if (!v || typeof v !== 'object' || seen.has(v)) return; seen.add(v);
       if (ArrayBuffer.isView(v)) { set.add(v.buffer); return; }
@@ -82,12 +105,18 @@
         if (d.port) {
           // 17.12 (outside the game, no raw set of the mod): the map's files read from the game's packages here
           importScripts(d.base + '../game-folder.js', d.base + '../battle/vehicles.js', d.base + 'replay-files.js', d.base + 'map-raw.js');
-          var set = await BullbaMapRaw.collect(BullbaGameFolder.reader(d.port.handle), d.arena, { whole: d.port.whole,
+          var dpre = 'v' + BullbaMapRaw.DEPS_VERSION + '|', ddb = null, deps = {};
+          try { ddb = await depsDb(); deps = await depsRead(ddb, dpre); } catch (x) { ddb = null; deps = {}; }   // no cache: found again
+          T.depsRead = performance.now() - t; t = performance.now();
+          var set = await BullbaMapRaw.collect(BullbaGameFolder.reader(d.port.handle), d.arena, { whole: d.port.whole, held: d.port.held, resv: d.port.resv, deps: deps,
             progress: function (stage, done, total) { self.postMessage({ progress: { stage: stage, done: done, total: total } }); } });
+          if (ddb) { try { await depsWrite(ddb, dpre, set.deps); } catch (x) { /* kept next time */ } }
           d.manifest = set.manifest; d.keys = MapBuild.keys(set.manifest, d.gameplay, d.extent);
           raw.manifest = set.manifest; raw.bytes = set.bytes;
           raw.loadRes = function (en) { throw new Error('the map file ' + en.path + ' was not read'); };
           T.readPackages = performance.now() - t; t = performance.now();
+          var rc = set.report.counts || {};   // the opening's record (playback.js report): how much was read
+          T.readCalls = rc['members read'] || 0; T.readBytes = rc['bytes read from packages'] || 0;
         } else {
           raw.manifest = d.manifest;
           self.MapRaw = { put: function (n, s) { raw.put(n, s); }, manifest: function () {} };
@@ -150,9 +179,10 @@
   function hydrated(db, M) {
     return getAll(db, MapBuild.kindRecordKeys(M.trees.kinds)).then(function (rec) { M.trees.kinds = MapBuild.hydrateKinds(M.trees.kinds, rec); return Object.keys(rec).length; });
   }
-  // man null with o.reader: the port (the worker reads the packages); `whole`: no LOD read in part (the builder needed one)
+  // man null with o.reader: the port (the worker reads the packages); `whole`: no LOD read in part and nothing held back
+  // (the builder needed one); `dg`: heldDigest of this IndexedDB (the port leaves out what its products cover)
   var PORT_STAGES = { terrain: 'the terrain', objects: 'the objects and plants' };
-  async function build(o, man, keys, whole) {
+  async function build(o, man, keys, whole, dg) {
     var rawBase = new URL(o.rawRoot, base).href + o.arena + '/', builder = new URL(o.builderBase, base).href, files = null, rd = o.reader;
     if (rd) {
       var scripts = ['sky.js', 'mapbuild.js', 'mapbuild9.js'].concat(man ? [] : ['../game-folder.js', '../battle/vehicles.js', 'replay-files.js', 'map-raw.js']);
@@ -169,7 +199,7 @@
       };
       w.onerror = function (e) { fail(new Error('map build worker: ' + (e.message || e))); };
       w.postMessage({ base: builder, rawBase: rawBase, manifest: man, keys: keys, arena: o.arena, gameplay: o.gameplay, minimapFit: !!o.minimapFit, maxTexture: o.maxTexture || 0, extent: o.extent || null,
-        port: man ? null : { handle: rd.handle, whole: !!whole } });
+        port: man ? null : { handle: rd.handle, whole: !!whole, held: !whole && dg ? dg.held : null, resv: MapBuild.RESV } });
     }).then(function (r) { w.stop(); window.__mapWorker.done = performance.now(); return r; });
   }
   // the mod's raw set read through the game folder's reader (outside the game), or null when it is not there in RAW_VERSION
@@ -216,7 +246,7 @@
         if (!held) {
           T.manifestAndKeys = performance.now() - t; t = performance.now();
           progress('Reading the map from the game files...');
-          var p = await build(o, null, null);
+          var p = await build(o, null, null, false, await heldDigest(db));
           if (p.error && p.heldMissing) { p = await build(o, null, null, true); T.rebuiltWhole = true; }
           if (p.error) throw new Error('map build: ' + p.error);
           var at = Date.now();
