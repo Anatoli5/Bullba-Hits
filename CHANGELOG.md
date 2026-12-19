@@ -2,6 +2,10 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.62 (2026-12-18)
+
+- Bullba Replays: a map no longer fails to open with "plant kind product missing". Since 1.58, once a map had gone into the shared map store, the trees it shares with other maps were removed from the page's own memory, and those other maps could not be shown. The trees are kept now, and a prepared map that lacks anything is built again instead of stopping on an error.
+
 ## 1.61 (2026-12-18)
 
 - Bullba Hits outside the game asks for the game folder, as Bullba Replays does (with a "Not now"); the battles recorded by the mod are listed meanwhile. Once the folder is allowed, the battles that exist only as replays join the list and the newest battle opens - unless you already chose a battle or a hit, or a link named one.

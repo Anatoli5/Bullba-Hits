@@ -1,6 +1,6 @@
 // web/playback/mapbuild-page.js and the shared map store (18.12.2026): a map taken from the store writes nothing into
 // IndexedDB (its worker's store path), and a page drops its own IndexedDB copy of a variant only once the store is READ
-// BACK holding it whole (dropServed) - exactly the products the store serves; unconfirmed, nothing. Fakes: IndexedDB,
+// BACK holding it whole (dropServed) - the products the store serves less the plant kinds and what other map records here stand on; unconfirmed, nothing. Fakes: IndexedDB,
 // the game folder's reader, the worker's importScripts.
 'use strict';
 const assert = require('assert');
@@ -111,16 +111,120 @@ function loadPage(idb, extra) {
     const held = disk.get(dir + firstPack); disk.delete(dir + firstPack);
     assert.deepStrictEqual(Array.from(await page.MapBuildPage._dropServed(o, S, 'ctf', v.keys.map, 1)), []);
     assert.strictEqual(idb.log.deletes.length, 0);
-    // whole: the served products go, the rest (another map's product, the record) stays
+    // whole: the served products go, the rest (another map's product, the record) stays; the plant kinds stay too (any
+    // other map record here may name them - 18.12 after 1.61, the owner's Pilsen)
     disk.set(dir + firstPack, held);
     const dropped = await page.MapBuildPage._dropServed(o, S, 'ctf', v.keys.map, 1);
     assert.strictEqual(S.confirmed, true);
-    assert.deepStrictEqual(Array.from(dropped).sort(), v.prods.map((p) => p[0]).sort());
-    assert.deepStrictEqual(Array.from(idb.data.keys()).sort(), ['built|a|ctf', other[0]].sort());
+    assert.deepStrictEqual(Array.from(dropped).sort(), v.prods.map((p) => p[0]).filter((k) => v.kinds.indexOf(k) < 0).sort());
+    assert.deepStrictEqual(Array.from(idb.data.keys()).sort(), ['built|a|ctf', other[0]].concat(v.kinds).sort());
     // another build of the variant (another map key) in this page: nothing of it dropped
     idb = fakeIdb(initial); page = loadPage(idb, { BattleVehicles: BV }); page.BullbaGameFolder = { MOD_DIR: 'mods/configs/local.armor_inspector' };
     assert.deepStrictEqual(Array.from(await page.MapBuildPage._dropServed(o, {}, 'ctf', 'map|a|ctf|k0', 1)), []);
     assert.strictEqual(idb.log.deletes.length, 0);
+  });
+
+  // ---- the owner's case 18.12 22:11 (1.61, in the game): Pilsen 'plant kind product missing' ----------------------------
+  // His session: Prohorovka (map A) opened from IndexedDB, published into the store, its IndexedDB copy dropped (the drop
+  // took the 58 plant kind / texture products the variant names); then Pilsen (map B, built 12.12 under client
+  // v.2.4.2.1, now v.2.4.2.2) opened: its built| record's client differs -> the mod asked for the raw set -> the map
+  // record found under the raw set's keys -> its poplar kind (shared with Prohorovka) read from IndexedDB: gone.
+  // (Measured in his IndexedDB: map|114_czech|comp7|e69186573423b7b9~chunks and built|114_czech|comp7|chunks client
+  // v.2.4.2.1 present, the poplar kind's record deleted in the log after 21:14; the store's Prohorovka variant names it.)
+  const CFG = 'file:///C:/G/mods/configs/local.armor_inspector/';
+  const K = 'kind|vegetation/broadleaves/poplar/poplar_regular.srt|2964841684|2|p3', TX = 'ptex|vegetation/broadleaves/poplar/poplar_am.dds|965368592|128|p3';
+  const stub = () => ({ trees: { kinds: [{ kindKey: K, texKeys: { leaf: TX }, geo: [{ n: 3 }], tex: { leaf: { w: 2 } } }] } });
+  const kindProd = () => ({ geo: [{ p: new Float32Array([0, 1, 2]), uv: new Float32Array([0, 1]), i: new Uint16Array([0, 1, 2]) }] });
+  /* the game's page: classic scripts from a fake game folder, MapBuild loaded, a fake build worker */
+  function gamePage(idb, disk, worker) {
+    const page = loadPage(idb, { Uint32Array, Int32Array, Float64Array, Int8Array, Int16Array, Uint8ClampedArray, DataView, Number, TextDecoder, TextEncoder, atob: (s) => Buffer.from(s, 'base64').toString('binary') });
+    page.document = { createElement: () => ({ remove() {} }), head: { appendChild(s) { setTimeout(() => { const t = disk.get(s.src.replace(/\?.*$/, '')); if (t == null) s.onerror(); else { vm.runInContext(t, page); s.onload(); } }, 0); } } };
+    vm.runInContext(fs.readFileSync(path.join(WEB, 'playback', 'mapbuild.js'), 'utf8'), page);
+    vm.runInContext(fs.readFileSync(path.join(WEB, 'playback', 'mapbuild9.js'), 'utf8'), page);
+    page.BullbaGameFolder = { MOD_DIR: 'mods/configs/local.armor_inspector', worker: worker || (() => { throw new Error('a build was started'); }) };
+    return page;
+  }
+  const manB = { arena: 'b', version: 7, files: [{ name: 'space.bin', path: 'spaces/b/space.bin', crc: 11 }], res: [], parts: [] };
+  function pilsenSession() {
+    // Prohorovka: its variant in IndexedDB, built under the client of today; Pilsen: built under the client before
+    const a = { arena: 'arena|a|ka~chunks', map: 'map|a|domination|ka~chunks' };
+    const disk = new Map(), idb = fakeIdb(), page = gamePage(idb, disk);
+    const kb = page.MapBuild.keys(manB, 'comp7', 'chunks');
+    [[a.arena, { arena: 'a' }], [a.map, stub()], [K, kindProd()], [TX, { rgba: new Uint8Array([1, 2, 3, 4]) }],
+      ['built|a|domination|chunks', { keys: a, client: 'v2', builder: page.MapBuild.VERSION }],
+      [kb.arena, { arena: 'b' }], [kb.map, stub()], ['built|b|comp7|chunks', { keys: kb, client: 'v1', builder: page.MapBuild.VERSION }]].forEach((p) => idb.data.set(p[0], p[1]));
+    disk.set(CFG + 'mapraw/b/manifest.js', 'MapRaw.manifest(' + JSON.stringify(manB) + ');');
+    return { a, kb, disk, idb, page };
+  }
+  const oB = (asks) => ({ arena: 'b', gameplay: 'comp7', extent: 'chunks', client: 'v2', rawRoot: '../mapraw/', builderBase: 'playback/', ask: async (q) => { asks.push(q); } });
+
+  await test("the owner's Pilsen: Prohorovka published and its copy dropped, then Pilsen opens from IndexedDB with its plant kinds", async () => {
+    const P = pilsenSession();
+    // Prohorovka into the store (the mod placed its packs and document), confirmed in the game, its copy dropped
+    const entry = { keys: P.a, kinds: [K, TX], res: [], builder: P.page.MapBuild.VERSION, resv: 'p3', sig: 'S1', recipe: [], recipeFull: false, at: 1, by: 'game' };
+    const pub = MS.publication(null, 'a', 'domination|chunks', entry, [P.a.arena, P.a.map, K, TX].map((k) => [k, P.idb.data.get(k)]));
+    pub.files.forEach((f) => P.disk.set(CFG + 'mapstore/' + f.name, Buffer.from(f.bytes).toString('utf8')));
+    const oA = { arena: 'a', gameplay: 'domination', extent: 'chunks', rawRoot: '../mapraw/', builderBase: 'playback/', ask: async () => {} };
+    const S = {};
+    await P.page.MapBuildPage._dropServed(oA, S, 'domination|chunks', P.a.map, 1);
+    assert.strictEqual(S.confirmed, true);
+    assert.ok(!P.idb.data.has(P.a.map), "Prohorovka's map record dropped (the store serves it)");
+    assert.ok(P.idb.data.has(K) && P.idb.data.has(TX), 'the plant kind Pilsen names is kept');
+    // Pilsen opens: no build, its map from IndexedDB with the poplar kind
+    const asks = [], r = await P.page.MapBuildPage.obtain(oB(asks));
+    assert.strictEqual(r.info.source, 'IndexedDB');
+    assert.deepStrictEqual(Array.from(r.map.trees.kinds[0].geo[0].p), [0, 1, 2]);
+    assert.strictEqual(asks.length, 1, 'the mod asked once (the client of the built record differs)');
+  });
+
+  await test("the owner's IndexedDB as 1.61 left it (the kind gone): Pilsen's map record dropped and the map built again", async () => {
+    const P = pilsenSession(), asks = [], sent = [];
+    P.idb.data.delete(K); P.idb.data.delete(TX);
+    P.page.BullbaGameFolder.worker = () => {
+      const w = { stop() {}, postMessage(m) { sent.push(m); setTimeout(() => w.onmessage({ data: { arena: { arena: 'b' }, map: { built: true, trees: { kinds: [] } }, keys: m.keys, times: {}, store: { products: 0, packs: 0 }, made: { kinds: [K, TX], res: [] } } }), 0); } };
+      return w;
+    };
+    const r = await P.page.MapBuildPage.obtain(oB(asks));
+    assert.strictEqual(r.info.source, 'built');
+    assert.strictEqual(r.map.built, true);
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].keys.map, P.kb.map);
+    assert.ok(P.idb.log.deletes.indexOf(P.kb.map) >= 0, 'the unusable map record dropped');
+    assert.strictEqual(r.info.times.kindsMissing, true);
+  });
+
+  await test('a map built with plant kinds and arena taken from the store keeps them in IndexedDB with its record', async () => {
+    // the build worker (real) with the builder's build stubbed: it reads the kind and the arena through its cache
+    const idb = fakeIdb(), out = [], files = {};
+    const man = { arena: 'b', version: 7, files: [], parts: [], res: [{ path: 'vegetation/broadleaves/poplar/poplar_regular.srt', crc: 2964841684 }, { path: 'vegetation/broadleaves/poplar/poplar_am.dds', crc: 965368592 }] };
+    const sk = { arena: 'arena|b|kb', fit: 'fit|b|kb', relief: 'relief|b|kb', map: 'map|b|comp7|kb' };
+    const pub = MS.publication(null, 'b', 'ctf', { keys: { arena: sk.arena, map: 'map|b|ctf|kb' }, kinds: [K, TX], res: [] },
+      [[sk.arena, { arena: 'b', terrain: { h: new Float32Array([1]) } }], ['map|b|ctf|kb', stub()], [K, kindProd()], [TX, { rgba: new Uint8Array([9, 9, 9, 9]) }]]);
+    pub.files.forEach((f) => { files[CFG + 'mapstore/' + f.name] = Buffer.from(f.bytes).toString('utf8'); });
+    const page = loadPage(idb);
+    const w = vm.createContext({ console, performance, Set, Map, Uint8Array, Uint16Array, Float32Array, Float64Array, Int32Array, Uint32Array, Int8Array, Int16Array, Uint8ClampedArray, ArrayBuffer, DataView, JSON, Object, Array, Math, Promise, Error, String, Number, Date, TextEncoder, TextDecoder, IDBKeyRange: { bound: () => null }, atob: (s) => Buffer.from(s, 'base64').toString('binary'), btoa: (s) => Buffer.from(s, 'binary').toString('base64') });
+    w.self = w; w.indexedDB = idb.api; w.postMessage = (m) => out.push(m);
+    w.importScripts = function () {
+      for (const u of arguments) {
+        vm.runInContext(files[u] != null ? files[u] : fs.readFileSync(path.join(WEB, decodeURIComponent(u.slice(BASE.length))), 'utf8'), w);
+        if (/mapbuild9\.js$/.test(u)) {
+          w.MapBuild.build = async (raw, o) => {
+            const kp = o.cache.get(K), tp = o.cache.get(TX);
+            assert.ok(kp && tp && o.have.arena, 'the store gave the kind, its texture and the arena');
+            const kind = { name: 'poplar', geo: [{ n: 3, p: kp.geo[0].p, uv: kp.geo[0].uv, i: kp.geo[0].i }], tex: { leaf: { w: 2, rgba: tp.rgba } } };
+            return { arena: o.have.arena, map: { trees: { kinds: [kind] } }, kindKeys: [{ kind: K, tex: { leaf: TX } }], times: {} };
+          };
+        }
+      }
+    };
+    vm.runInContext('(' + page.MapBuildPage._workerMain.toString() + ')()', w);
+    const at = {}, urls = {};
+    Object.keys(pub.doc.packs).forEach((id) => { urls[id] = CFG + 'mapstore/' + MS.packName(id); pub.doc.packs[id].keys.forEach((k) => { at[k] = id; }); });
+    await w.onmessage({ data: { base: BASE + 'playback/', rawBase: CFG + 'mapraw/b/', manifest: man, keys: sk, gameplay: 'comp7', store: { urls, at } } });
+    assert.strictEqual(out.length, 1); assert.ok(!out[0].error, out[0].error);
+    assert.ok(idb.data.has(sk.map), 'the map record kept');
+    [K, TX, sk.arena].forEach((k) => assert.ok(idb.data.has(k), k + ' kept in IndexedDB with the record'));
+    assert.deepStrictEqual(Array.from(idb.data.get(TX).rgba), [9, 9, 9, 9]);
   });
 
   console.log(passed + ' passed');

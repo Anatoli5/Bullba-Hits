@@ -181,9 +181,14 @@
         T.build = performance.now() - t - resMs; T.resScriptsLoad = resMs; t = performance.now();
         var rawDecodedTwice = Object.keys(MapBuild.counts.rawDecoded).filter(function (k) { return MapBuild.counts.rawDecoded[k] > 1; });
         var stored = Object.assign({}, res.map, { trees: Object.assign({}, res.map.trees, { kinds: MapBuild.stripKinds(res.map.trees.kinds, res.kindKeys) }) });
+        // 18.12 after 1.61: the map record kept here stands on its arena and plant kinds read from HERE (obtain's first
+        // steps read no store) - the ones taken from the store go into IndexedDB with it, or every later opening would
+        // find the record unusable and build the map again
+        var fromStoreKept = MapBuild.kindRecordKeys(stored.trees.kinds).filter(function (k) { return sg[k] !== undefined && newProducts.indexOf(k) < 0; });
         await new Promise(function (ok, fail) {
           var tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
-          if (!have[d.keys.arena]) st.put(res.arena, d.keys.arena);
+          if (!have[d.keys.arena] || sg[d.keys.arena] !== undefined) st.put(res.arena, d.keys.arena);
+          fromStoreKept.forEach(function (k) { st.put(sg[k], k); });
           // 19.11: the relief terms (19.6 MB an arena, ~0.2 s to compute) are not kept - only a second gameplay of the
           // arena would read them, and it computes them again; the ones an older build kept go
           st.delete(IDBKeyRange.bound('relief|', 'relief|￿'));
@@ -224,8 +229,21 @@
     var a = M && M.atlas;
     return !(maxTexture > 0 && a && (a.w > maxTexture || a.h > maxTexture));
   }
+  /* a stored map's plant kinds read back (their products are records of their own, shared by every map) -> the number of
+     records read, or null when one is missing: the map is then not usable from here (18.12, the owner's Pilsen of 1.61:
+     the product had been dropped - see dropServed) and the caller drops the map record and builds the map again */
   function hydrated(db, M) {
-    return getAll(db, MapBuild.kindRecordKeys(M.trees.kinds)).then(function (rec) { M.trees.kinds = MapBuild.hydrateKinds(M.trees.kinds, rec); return Object.keys(rec).length; });
+    var want = MapBuild.kindRecordKeys(M.trees.kinds);
+    return getAll(db, want).then(function (rec) {
+      if (want.some(function (k) { return rec[k] === undefined; })) return null;
+      M.trees.kinds = MapBuild.hydrateKinds(M.trees.kinds, rec); return Object.keys(rec).length;
+    });
+  }
+  function drop(db, key) {
+    return new Promise(function (ok, fail) {
+      var tx = db.transaction(STORE, 'readwrite'); tx.objectStore(STORE).delete(key);
+      tx.oncomplete = ok; tx.onerror = function () { fail(tx.error); };
+    });
   }
   // ---- the shared map store (18.12.2026, wave 2; web/map-store.js, outputs/shared-map-store-design-2026-12-18.md) ----
   // ONE switch: false = the game's page never publishes into the store (it still reads it)
@@ -340,8 +358,27 @@
     S.publishSeconds = +((performance.now() - t0) / 1000).toFixed(3);
   }
   /* no lasting duplicate (the brief section 3): once the store is READ BACK holding the variant whole (its document in
-     place naming this map; outside the game every pack it needs there), this page's own IndexedDB copy of exactly the
-     products the store serves is dropped - the store serves them from now on. Not confirmed: kept as before. */
+     place naming this map; outside the game every pack it needs there), this page's own IndexedDB copy of the
+     products the store serves is dropped (less keptHere) - the store serves them from now on. Not confirmed: kept as before. */
+  /* 18.12 after 1.61 (the owner's Pilsen: 'plant kind product missing' - dropping Prohorovka's copy deleted the poplar
+     kind Pilsen's map record in this IndexedDB still names): what dropServed leaves here although the store serves it -
+     the variant's plant kinds and their textures (shared by every map: any other map record here may name them, and
+     knowing which would mean reading every map record), and the arena / fit another map record of the same arena and
+     raw set here stands on (told by the keys alone: map|<arena>|<gameplay>|<k> stands on arena|<arena>|<k>) */
+  function keptHere(db, mapKey, entry) {
+    var kept = new Set((entry && entry.kinds) || []);
+    return new Promise(function (ok, fail) {
+      var r = db.transaction(STORE, 'readonly').objectStore(STORE).getAllKeys();
+      r.onsuccess = function () {
+        r.result.forEach(function (k) {
+          var m = typeof k === 'string' && k !== mapKey && /^map\|([^|]+)\|[^|]+\|(.+)$/.exec(k);
+          if (m) { kept.add('arena|' + m[1] + '|' + m[2]); kept.add('fit|' + m[1] + '|' + m[2]); }
+        });
+        ok(kept);
+      };
+      r.onerror = function () { fail(r.error); };
+    });
+  }
   var CONFIRM_TRIES = 30, CONFIRM_EVERY_MS = 1000;
   async function dropServed(o, S, vk, mapKey, tries) {
     var MS = window.MapStore;
@@ -350,7 +387,8 @@
       var look = await storeLook(o).catch(function () { return null; });
       var exists = o.reader && !o.ask ? function (id) { return o.reader.stat(storeDir() + 'packs/' + id + '.js').then(function (st) { return !!st && !st.dir; }, function () { return false; }); } : null;
       if (look && await MS.confirm(look.doc, vk, mapKey, exists)) {
-        var keys = MS.served(look.doc, vk, mapKey), db = await idb();
+        var db = await idb(), keys = MS.served(look.doc, vk, mapKey), kept = await keptHere(db, mapKey, look.doc.variants[vk]);
+        keys = keys.filter(function (k) { return !kept.has(k); });
         await new Promise(function (ok, fail) {
           var tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
           keys.forEach(function (k) { st.delete(k); });
@@ -429,11 +467,14 @@
         if (g[rec.keys.arena] && g[rec.keys.map] && fitsRenderer(g[rec.keys.map], o.maxTexture)) {
           var kinds0 = MapBuild.kindRecordKeys(g[rec.keys.map].trees.kinds), at0 = atlasOf(g[rec.keys.map]);
           var n = await hydrated(db, g[rec.keys.map]);
-          T.idbRead = performance.now() - t; T.total = performance.now() - t0;
-          S.miss = 'IndexedDB first';
-          // 18.12: a map this IndexedDB holds goes into the store too (copied; IndexedDB keeps its own)
-          return done({ arena: g[rec.keys.arena], map: g[rec.keys.map], info: { source: 'IndexedDB', keys: rec.keys, builtAt: rec.builtAt, times: T, kindRecords: n } },
-            { keys: rec.keys, kinds: kinds0, res: rec.res || [], recipe: rec.recipe || [], recipeFull: !!rec.recipeFull, atlas: at0 });
+          if (n === null) { await drop(db, rec.keys.map); T.kindsMissing = true; }   // built again below
+          else {
+            T.idbRead = performance.now() - t; T.total = performance.now() - t0;
+            S.miss = 'IndexedDB first';
+            // 18.12: a map this IndexedDB holds goes into the store too (copied; IndexedDB keeps its own)
+            return done({ arena: g[rec.keys.arena], map: g[rec.keys.map], info: { source: 'IndexedDB', keys: rec.keys, builtAt: rec.builtAt, times: T, kindRecords: n } },
+              { keys: rec.keys, kinds: kinds0, res: rec.res || [], recipe: rec.recipe || [], recipeFull: !!rec.recipeFull, atlas: at0 });
+          }
         }
       }
       // 2. 18.12: the shared store - this variant whole and fresh: nothing built, nothing read from the packages, nothing
@@ -487,10 +528,13 @@
       var man = o.reader && !o.ask ? held : await raw(false), keys = MapBuild.keys(man, o.gameplay, extent);
       T.manifestAndKeys = performance.now() - t; t = performance.now();
       // 2b. stored under the raw set's keys (built before this record existed, or under another client's record)
-      var got = await getAll(db, [keys.arena, keys.map]);
+      var got = await getAll(db, [keys.arena, keys.map]), kr = null;
       if (got[keys.arena] && got[keys.map] && fitsRenderer(got[keys.map], o.maxTexture)) {
         var kinds2 = MapBuild.kindRecordKeys(got[keys.map].trees.kinds), at2 = atlasOf(got[keys.map]);
-        var kr = await hydrated(db, got[keys.map]);
+        kr = await hydrated(db, got[keys.map]);
+        if (kr === null) { await drop(db, keys.map); T.kindsMissing = true; }   // built again below
+      }
+      if (kr !== null) {
         var m2 = { recipe: window.MapStore ? MapStore.recipe(man) : [], recipeFull: false, res: [] };
         await put(db, builtKey, record(keys, m2));
         T.idbRead = performance.now() - t; T.total = performance.now() - t0;
