@@ -27,6 +27,7 @@
                                       game's CEF 109 allows it, so in the game `files` is null and nothing changes.
                                       worker.stop() ends it and frees its URL.
      BullbaGameFolder.scripts(reader, urls) -> Promise<{url: File}>: the files map for worker() of the page's own URLs
+                                      (from disk only; from a web address {} - the worker imports them natively)
      BullbaGameFolder.canSave()    -> Promise<bool>: the stored folder is allowed for writing now (no prompt)
      BullbaGameFolder.allowSaving() -> Promise<bool>: the browser asked to allow writing the stored folder (on a click)
      BullbaGameFolder.saveControl(parent) -> the one control that does it (a button; gone when writing is allowed)
@@ -414,7 +415,13 @@
     w.stop = function () { w.terminate(); URL.revokeObjectURL(url); };
     return w;
   }
+  // the page opened from disk (file://): the only case whose own scripts a worker cannot import itself
+  function fromDisk() { return /^file:/i.test(here()); }
   async function scripts(rd, urls) {
+    // 18.12.2026 (the installable trial): from a web address (http/https) the page's own scripts are the server's - the
+    // worker's importScripts loads them natively, nothing is read through the folder (an empty map: the caller may still
+    // add its data Blobs - the map's raw parts, the store's packs)
+    if (!fromDisk()) return {};
     var out = {}, base = here().replace(/[#?].*$/, '').replace(/[^/]*$/, '');
     await Promise.all(urls.map(async function (u) {
       var abs = new URL(u, base || undefined).href.replace(/[?#].*$/, ''), p = pathOf(abs, base.replace(/[^/]*\/$/, ''));

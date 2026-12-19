@@ -484,6 +484,10 @@
   // THE HIT OF A SHOT GIVEN BY ITS MOMENT (moved out of app.js shotHit 19.11.2026; users: app.js openShot - the replay
   // viewer's row link -, the replay viewer's shot view): the hit of `battle` by `attacker` on `target` whose gameTime is
   // nearest `at` (the server's clock), within HIT_AT seconds - a guess for live-recorded battles. Null: none.
+  // With `shotId` the hit's tracer must be that shot: resolved on the hit AS SHOWN (sceneHit - the scene's target pose and
+  // resolved points), as Hits resolves it. 18.12.2026 (the user's K-91 -> Dravec replay, a battle built from the replay
+  // alone): a replay-made hit holds its target and points only in its rebuilt scene, so resolved on the bare record it had
+  // no contact point, no tracer was tied, and every row of the Replays shot view and its Hits link found no hit.
   var HIT_AT=0.5;
   function hitAt(battle,at,attacker,target,shotId){
     var candidates=[],exact=[];
@@ -491,7 +495,7 @@
       if(h.attackerId!==attacker||h.targetId!==target||!Number.isFinite(h.gameTime))return;
       var d=Math.abs(h.gameTime-at);if(d>HIT_AT)return;
       if(shotId!=null){
-        var ctx=ArmorShotContext.resolve(h,battle.shotEvents||[],battle);
+        var ctx=ArmorShotContext.resolve(sceneHit(h,'replay',battle).hit,battle.shotEvents||[],battle);
         if(!ctx.tracer||String(ctx.tracer.shotId)!==String(shotId))return;
       }
       candidates.push(h);if(d<=.002)exact.push(h);

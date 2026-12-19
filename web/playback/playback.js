@@ -301,11 +301,15 @@
     FOG_LOOK_SET.forEach(function (id) { $(id).disabled = on; });
   }
   function fogLookPick(slot) { fogLookAnswer(fogLooks.pick(slot)); fogLookList(); }
+  // 18.12.2026 (the page from a web address): there a missing file is a request answered 404 each second - the look
+  // stops after the first failure (the file there from the start is still followed); from disk as before
+  var fogLookDisk = /^file:/i.test(location.href), fogLookGone = false;
   function fogLookPoll() {
-    if (fogLookTag || document.hidden || !skyMesh || !$('sw-surround').checked) return;
+    if (fogLookGone || fogLookTag || document.hidden || !skyMesh || !$('sw-surround').checked) return;
     var t = fogLookTag = document.createElement('script');
     t.src = '../looks/fog.js?t=' + Date.now();
-    t.onload = t.onerror = function () { t.remove(); fogLookTag = null; };
+    t.onload = function () { t.remove(); fogLookTag = null; };
+    t.onerror = function () { t.remove(); fogLookTag = null; if (!fogLookDisk) fogLookGone = true; };
     document.head.appendChild(t);
   }
   setInterval(fogLookPoll, 1000);

@@ -59,8 +59,11 @@ ok('a chosen slot: drawn; its edits redraw, others\' do not; gone -> the sliders
 ok('the page: the file loaded by a removed script tag about once a second, the row hidden without looks, the choice kept beside the store', () => {
   const js = read('web/playback/playback.js'), html = read('web/playback.html');
   assert.ok(/window\.BullbaFogLooks = \{ receive: function \(d\) \{ fogLookAnswer\(fogLooks\.receive\(d\)\); \} \};/.test(js), 'the global the file calls');
-  assert.ok(/t\.src = '\.\.\/looks\/fog\.js\?t=' \+ Date\.now\(\);/.test(js) && /t\.onload = t\.onerror = function \(\) \{ t\.remove\(\); fogLookTag = null; \};/.test(js), 'a cache-buster; the tag removed after each load, an error silent');
-  assert.ok(/if \(fogLookTag \|\| document\.hidden \|\| !skyMesh \|\| !\$\('sw-surround'\)\.checked\) return;/.test(js) && /setInterval\(fogLookPoll, 1000\);/.test(js), 'only while visible, the map up, the surroundings on');
+  assert.ok(/t\.src = '\.\.\/looks\/fog\.js\?t=' \+ Date\.now\(\);/.test(js) && /t\.onload = function \(\) \{ t\.remove\(\); fogLookTag = null; \};/.test(js)
+    && /t\.onerror = function \(\) \{ t\.remove\(\); fogLookTag = null; if \(!fogLookDisk\) fogLookGone = true; \};/.test(js), 'a cache-buster; the tag removed after each load, an error silent');
+  // 18.12.2026: from a web address a missing file stops the look after its first failure (no 404 each second); from disk as before
+  assert.ok(/var fogLookDisk = \/\^file:\/i\.test\(location\.href\), fogLookGone = false;/.test(js), 'from disk told apart by the page\'s address');
+  assert.ok(/if \(fogLookGone \|\| fogLookTag \|\| document\.hidden \|\| !skyMesh \|\| !\$\('sw-surround'\)\.checked\) return;/.test(js) && /setInterval\(fogLookPoll, 1000\);/.test(js), 'only while visible, the map up, the surroundings on');
   assert.ok(/drawLook\(fogLooks\.drawn\(\) \|\| BullbaSky\.sliderLook\(\{/.test(js), 'one path: a file look or the sliders');
   assert.ok(/<div class="srow" id="row-fog-look" hidden><label title="Fog look \(experimental\)&#10;[^&]+\.&#10;• [^"]*">fog look <select id="sel-fog-look"><option value="" selected>sliders<\/option><\/select><\/label><\/div>/.test(html), 'the row, hidden by default, sliders the default');
   const sur = html.indexOf('id="set-surroundings"'), row = html.indexOf('id="row-fog-look"');

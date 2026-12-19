@@ -5,7 +5,16 @@ made and installed. The data folder is a junction to the installed mod's data (r
 preview always shows the current battles, models and vehicles; nothing is written into the game folder.
 
     runtime/python.exe tools/preview.py
+
+--serve (18.12.2026, the installable trial): the pages from a web address instead - http://127.0.0.1:8770/ serves,
+laid out as the mod's folder (CFG = <game>/mods/configs/local.armor_inspector), the page files of THIS working tree
+(Viewer.html = web/index.html, Replays.html, web/...) and every other path read-only from CFG (data/, definitions/,
+mapstore/, mapraw/, replay/, looks/ ...), so every relative URL of the pages works as from disk. 127.0.0.1 only, GET
+and HEAD only, no directory listings, nothing cached by the browser, nothing written.
+
+    runtime/python.exe tools/preview.py --serve [--port 8770]
 """
+import http.server
 import io
 import os
 import re
@@ -18,6 +27,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, 'web')
 PREVIEW = os.path.join(ROOT, 'preview')
 GAME_DATA = r'C:\Games\World_of_Tanks_NA\mods\configs\local.armor_inspector\data'
+CFG = os.path.dirname(GAME_DATA)
+SERVE_PORT = 8770
 
 
 def copy_web():
@@ -70,7 +81,92 @@ def link_definitions():
     return 'definitions: junction to the installed mod'
 
 
+# ---- --serve: the pages from http://127.0.0.1:<port>/ (the installable trial) ------------------------------------------
+TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+         '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png',
+         '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8'}
+
+
+def serve_target(path, root=ROOT, cfg=CFG):
+    """The file one request path names, or None: the page files from the working tree, the rest from CFG. A path that
+    leaves its folder, a folder and a missing file are None."""
+    path = path.split('?', 1)[0].split('#', 1)[0]
+    try:
+        from urllib.parse import unquote
+        rel = unquote(path).replace('\\', '/').lstrip('/')
+    except Exception:
+        return None
+    parts = [p for p in rel.split('/') if p not in ('', '.')]
+    if any(p == '..' or ':' in p for p in parts):
+        return None
+    rel = '/'.join(parts)
+    if rel in ('', 'Viewer.html'):
+        base, rel = root, 'web/index.html'
+    elif rel == 'Replays.html' or rel.split('/')[0] == 'web':
+        base = root
+    else:
+        base = cfg
+    full = os.path.realpath(os.path.join(base, *rel.split('/')))
+    home = os.path.realpath(base)
+    if os.path.commonpath([full, home]) != home or not os.path.isfile(full):
+        return None
+    return full
+
+
+def serve_body(full, root=ROOT):
+    """The bytes served for a file: Viewer.html stamped as the preview stamps it (the version names the trial)."""
+    with open(full, 'rb') as stream:
+        data = stream.read()
+    if os.path.normcase(full) == os.path.normcase(os.path.realpath(os.path.join(root, 'web', 'index.html'))):
+        data = data.replace(b'data-version="dev"', ('data-version="trial ' + time.strftime('%d.%m %H:%M') + '"').encode('utf-8'), 1)
+    return data
+
+
+class TrialHandler(http.server.BaseHTTPRequestHandler):
+    server_version = 'BullbaTrial'
+
+    def answer(self, body):
+        full = serve_target(self.path)
+        if full is None:
+            self.send_error(404, 'Not found')
+            return
+        data = serve_body(full)
+        self.send_response(200)
+        self.send_header('Content-Type', TYPES.get(os.path.splitext(full)[1].lower(), 'application/octet-stream'))
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        if body:
+            self.wfile.write(data)
+
+    def do_GET(self):
+        self.answer(True)
+
+    def do_HEAD(self):
+        self.answer(False)
+
+
+def serve(port):
+    if not os.path.isdir(CFG):
+        print('the mod folder is not there: ' + CFG)
+        return 1
+    httpd = http.server.ThreadingHTTPServer(('127.0.0.1', port), TrialHandler)
+    print('pages from ' + ROOT + ', the rest read-only from ' + CFG)
+    print('open: http://127.0.0.1:%d/Viewer.html  (Replays: http://127.0.0.1:%d/Replays.html); Ctrl+C stops' % (port, port))
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 def main():
+    if '--serve' in sys.argv:
+        port = SERVE_PORT
+        if '--port' in sys.argv:
+            port = int(sys.argv[sys.argv.index('--port') + 1])
+        return serve(port)
     if not os.path.isdir(PREVIEW):
         os.makedirs(PREVIEW)
     copy_web()

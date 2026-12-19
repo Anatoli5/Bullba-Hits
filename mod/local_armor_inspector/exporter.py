@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.58'
+VERSION = '1.59'
 RESOURCE = re.compile(r'^(?:[A-Za-z0-9_-]+/)?vehicles/[A-Za-z0-9_/-]+\.(?:model|havok)\Z')
 IDENTIFIER = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
 # The interface icons of the aim configuration (equipment, perks, shells) ship with the page in web/icons
@@ -147,6 +147,9 @@ ASSETS = ('Viewer.html', 'web/style.css', 'web/icon.svg', 'web/viewer.js', 'web/
           'web/map-store.js',
           'web/playback/vehicle-files.js',
           'Replays.html',
+          # the web app manifest and its icons (18.12.2026: both pages installable as one app from a web address; the
+          # game's browser ignores them)
+          'web/app.webmanifest', 'web/app-icon-192.png', 'web/app-icon-512.png',
           # Bullba Hits' battle built by the page from its replay when the mod has not published one (17.12.2026, BACKLOG
           # 131): the replay's records, the other vehicles' aim circles, the hits' scenes, the battle's assembly, the
           # vehicles' data from the game's files, the client's names table and the builder with its page side

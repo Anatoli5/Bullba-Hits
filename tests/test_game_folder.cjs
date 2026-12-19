@@ -64,6 +64,27 @@ function fileHandle(name, v) {
   assert.deepStrictEqual(await GF.check(top), { ok: true });
   delete global.location;
 
+  // ---- the page from a web address (18.12.2026, the installable trial at http://127.0.0.1): its own scripts are the
+  // server's - a worker imports them natively, nothing of the page is read through the folder; no path can be named ----
+  const touched = [];
+  const spy = { file: async (p) => { touched.push(p); return new File(['x'], 'x.js'); } };
+  const web = 'http://127.0.0.1:8767/web/playback.html#battle=x';
+  assert.strictEqual(GF.likelyPath(web), null, 'a web address names no game folder');
+  global.location = { href: web };
+  const own = await GF.scripts(spy, ['http://127.0.0.1:8767/web/playback/decoder.js', 'http://127.0.0.1:8767/web/battle/vehicles.js']);
+  assert.deepStrictEqual(own, {}, 'no Blob for the page\'s own scripts on a web address');
+  global.location = { href: 'http://127.0.0.1:8767/Viewer.html' };
+  assert.deepStrictEqual(await GF.scripts(spy, ['http://127.0.0.1:8767/web/battle/build.js']), {}, 'Hits at the root: the same');
+  assert.deepStrictEqual(touched, [], 'the folder is not read for the page\'s own files');
+  // the game folder of another copy is accepted: the page's files do not come from it
+  assert.deepStrictEqual(await GF.check(dirHandle('World_of_Tanks_EU', { 'WorldOfTanks.exe': 'MZ', res: { packages: {} } })), { ok: true });
+  // from disk the page's own scripts still come through the folder (an ordinary browser refuses importScripts of file://)
+  global.location = { href: page };
+  const disk = await GF.scripts(spy, ['file:///C:/Games/World_of_Tanks_NA/mods/configs/local.armor_inspector/web/playback/decoder.js']);
+  assert.deepStrictEqual(Object.keys(disk), ['file:///C:/Games/World_of_Tanks_NA/mods/configs/local.armor_inspector/web/playback/decoder.js']);
+  assert.deepStrictEqual(touched, ['mods/configs/local.armor_inspector/web/playback/decoder.js']);
+  delete global.location;
+
   // ---- the reader: case-blind names, ranges, list, stat ----
   const rd = GF.reader(top);
   assert.strictEqual(await rd.text('VERSION.XML'), game['version.xml']);

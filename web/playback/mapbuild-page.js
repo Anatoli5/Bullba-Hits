@@ -322,7 +322,8 @@
         recipeFull: !!v.recipeFull, client: o.client || null, at: Date.now(), by: how, atlas: v.atlas || null };
       var whole = MS.wholeKeys(entry), keys = Array.from(new Set(whole.concat(entry.res))).filter(function (k) { return !look.at.has(k); });
       var files = null, sj = new URL(o.builderBase, base).href + '../map-store.js';
-      if (o.reader && !o.ask) { files = {}; files[sj] = await o.reader.file(BullbaGameFolder.pathOf(sj)); }
+      // from a web address the worker imports map-store.js natively ({}); from disk as before
+      if (o.reader && !o.ask) { files = {}; if (/^file:/i.test(location.href)) files[sj] = await o.reader.file(BullbaGameFolder.pathOf(sj)); }
       var w = BullbaGameFolder.worker(publishMain, files);
       var r = await new Promise(function (ok) { w.onmessage = function (e) { ok(e.data); }; w.onerror = function (e) { ok({ error: e.message || String(e) }); };
         w.postMessage({ storeJs: sj, keys: keys, whole: whole, doc: look.doc, arena: o.arena, vk: vk, entry: entry }); });
