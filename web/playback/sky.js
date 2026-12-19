@@ -18,6 +18,7 @@
    BullbaSky.setMap(U, o)       -> the map's own haze { haze, reach, k } and the far relief shown { far } into U
    BullbaSky.sliderLook(o)      -> the Surroundings sliders as a look (mode C, drawn as the page's "1.46" button: presetF)
    BullbaSky.fileLook(l)        -> one look of the looks file (looks/fog.js) as a look; looks() the file reader's state
+                                   and the choice (19.12: nothing chosen = the built-in DEFAULT_LOOK, 'custom' = the sliders)
    BullbaSky.lookFog(look)      -> the F values a look draws (F as it is, C by presetF; off: null)
    BullbaSky.fogAt(cfg, p, F)   -> { total, b, x } of the fog at a point p (game axes) by place (GLSL sfAt, the view
                                    range not applied); hazeAt(F, e) the haze band's amount on the sky at elevation sine e
@@ -319,15 +320,27 @@
     var s = (l && l.sky) || {}, f = l && l.fog && typeof l.fog === 'object' ? l.fog : null;
     return { fog: f ? 'F' : 'off', sky: s.choice, skyB: s.bright, raise: s.horizon, mix: s.share, far: !!(l && l.far), values: f ? { F: f } : {} };
   }
-  // the reader's state: the file's looks by slot and the slot chosen (wanted: remembered even while the file lacks it).
+  // the built-in look (19.12.2026, the owner: a player who turns Surroundings on must see a good look at once, not the
+  // black sky of the sliders' starting values): drawn while nothing is chosen in Settings > Surroundings > fog look
+  // ("default"). Data in the looks file's own shape, converted by fileLook - replacing it with another of the owner's
+  // slots is this one edit. Today his slot 9 as his looks file held it on 11.12 (his choice of 19.12, "for now")
+  var DEFAULT_LOOK = { slot: 9, fog: { ceil: 0.9, view: 0, band: 0.93, bandH: 4.5, soft: 0.28, hazeB: 0.6, hazeT: '', hazeTk: 0,
+    layers: [{ on: true, b: 0.55, t: '', k: 0, pts: [[0, 0, 5], [20, 0.84, 5]] }, { on: true, b: 0.55, t: '', k: 0, pts: [[0, 0, 35], [150, 0.79, 35]] },
+      { on: true, b: 0.6, t: '', k: 0, pts: [[0, 0, 3000], [100, 0, 3000], [460, 0.66, 3000]] }] },
+    sky: { choice: 'game', bright: 0.65, horizon: 0, share: 1 }, far: true };
+  // the choice "custom": the Surroundings sliders (the look before 19.12's default)
+  var CUSTOM = 'custom';
+  // the reader's state: the file's looks by slot and the choice (wanted: null = the built-in look, CUSTOM = the sliders,
+  // a slot number - remembered even while the file lacks it).
   //   receive(data) -> { list: the list of slots changed, redraw: the look to draw changed } (an unknown version, a
   //                    stamp already read, a malformed file: nothing changes)
-  //   pick(slot | null) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look to draw, or null
-  //                    (the sliders: nothing chosen, or the chosen slot not in the file)
+  //   pick(null | '' | 'custom' | slot) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look
+  //                    to draw, or null = the sliders ('custom'); nothing chosen, or a chosen slot not in the file: the
+  //                    built-in look (fileLook(DEFAULT_LOOK))
   function looks() {
     var byslot = {}, order = [], stamp = null, wanted = null;
     function key() { var l = drawn(); return l ? JSON.stringify(l) : ''; }
-    function drawn() { return wanted != null && byslot[wanted] ? byslot[wanted] : null; }
+    function drawn() { return wanted === CUSTOM ? null : wanted != null && byslot[wanted] ? byslot[wanted] : fileLook(DEFAULT_LOOK); }
     return {
       receive: function (d) {
         if (!d || d.version !== LOOKS_VERSION || !Array.isArray(d.looks) || d.stamp === stamp) return { list: false, redraw: false };
@@ -336,7 +349,11 @@
         d.looks.forEach(function (l) { var n = l && Math.round(+l.slot); if (n > 0 && !byslot[n]) { byslot[n] = fileLook(l); order.push(n); } });
         return { list: order.join() !== o0, redraw: key() !== k0 };
       },
-      pick: function (slot) { var k0 = key(); wanted = slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot); return { list: false, redraw: key() !== k0 }; },
+      pick: function (slot) {
+        var k0 = key();
+        wanted = slot === CUSTOM ? CUSTOM : slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot);
+        return { list: false, redraw: key() !== k0 };
+      },
       slots: function () { return order.slice(); },
       wanted: function () { return wanted; },
       drawn: drawn };
@@ -404,5 +421,5 @@
     F_LAYERS: F_LAYERS, F_POINTS: F_POINTS, H_NONE: H_NONE, LAYER_B: LAYER_B, F_SCALARS: F_SCALARS, MIN_GAP: MIN_GAP, GAP_K: GAP_K, gap: gap,
     tintRgb: tintRgb, tintFix: tintFix, cleanLayers: cleanLayers, fValues: fValues, presetF: presetF, roundOut: roundOut, fogOut: fogOut, fCurve: fCurve,
     fogAt: fogAt, hazeAt: hazeAt, uniforms: uniforms, lookFog: lookFog, setLook: setLook, setMap: setMap, sliderLook: sliderLook,
-    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, looks: looks };
+    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, looks: looks, DEFAULT_LOOK: DEFAULT_LOOK, CUSTOM: CUSTOM };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

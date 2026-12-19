@@ -280,11 +280,12 @@
   // cache-buster about once a second while the page is visible, the map is up and the surroundings switch is on; the
   // tag is removed after each load. No file (every other player): the load fails silently each second (a console
   // line only), the list stays hidden and nothing changes. The logic (a new stamp, the conversion, the slot chosen) is
-  // sky.js looks(); the list Settings > Surroundings > fog look (#sel-fog-look, hidden while the file holds no look):
-  // sliders first (the default), then a slot per look. The slot chosen is kept in the settings box beside the values
-  // (field fogLook: the list's options come only with the file, after restore); while a file look is drawn, the
+  // sky.js looks(); the list Settings > Surroundings > fog look (#sel-fog-look, always shown since 19.12): default (the
+  // built-in look, sky.js DEFAULT_LOOK - nothing chosen), custom (the sliders), then a slot per look of the file. The
+  // choice is kept in the settings box beside the values (field fogLook: null = default, 'custom', or a slot number;
+  // the list's slot options come only with the file, after restore); while the default or a file look is drawn, the
   // controls it replaces - the fog sliders and the sky group - are greyed out; a slot gone from the file draws the
-  // sliders again (the list shows sliders), and comes back by itself when the slot is marked again
+  // default again (the list shows default), and comes back by itself when the slot is marked again
   var fogLooks = BullbaSky.looks(), fogLookTag = null;
   var FOG_LOOK_SET = ['sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix'];
   window.BullbaFogLooks = { receive: function (d) { fogLookAnswer(fogLooks.receive(d)); } };
@@ -293,11 +294,10 @@
     if (r.redraw && skyMesh) applySky();
   }
   function fogLookList() {
-    var el = $('sel-fog-look'), ns = fogLooks.slots(), on = !!fogLooks.drawn();
-    while (el.options.length > 1) el.remove(1);
+    var el = $('sel-fog-look'), ns = fogLooks.slots(), w = fogLooks.wanted(), on = !!fogLooks.drawn();
+    while (el.options.length > 2) el.remove(2);   // default, custom stay
     ns.forEach(function (n) { var o = document.createElement('option'); o.value = String(n); o.textContent = 'slot ' + n; el.appendChild(o); });
-    el.value = on ? String(fogLooks.wanted()) : '';
-    $('row-fog-look').hidden = !ns.length;
+    el.value = !on ? BullbaSky.CUSTOM : w != null && ns.indexOf(w) >= 0 ? String(w) : '';
     FOG_LOOK_SET.forEach(function (id) { $(id).disabled = on; });
   }
   function fogLookPick(slot) { fogLookAnswer(fogLooks.pick(slot)); fogLookList(); }
@@ -3671,6 +3671,7 @@
   $('sw-haze').onchange = function () { setHaze(this.checked); };
   $('sel-sky').onchange = function () { setSky(this.value); };
   $('sel-fog-look').onchange = function () { fogLookPick(this.value); settingStore.save(); };   // kept as the box's field fogLook (extra)
+  fogLookList();   // 19.12: the default look's state (the controls it replaces greyed) from the start, before restore
   // 29.11 after 1.44 (EXPERIMENTAL): the top line's surroundings switch; Settings > Surroundings - the sky's horizon
   // height, brightness and picture share, the fog's density, start, gradient, height and brightness (applySky reads them)
   $('sw-surround').onchange = function () { if (skyMesh) applySky(); };
@@ -6015,7 +6016,7 @@
       buildImpostors(mapData.trees.kinds);
       surroundSets = surroundOpen(settingStore);  // 30.11 after 1.45: the Map settings' two sets, before restore applies the stored ones
       settingStore.restore();  // runs every control's handler, the crowns' setCrowns among them
-      fogLookPick(settingStore.field('fogLook'));  // 03.12: the fog look chosen (drawn once the looks file has it)
+      fogLookPick(settingStore.field('fogLook'));  // 03.12: the fog look chosen (a slot drawn once the looks file has it; 19.12: nothing stored = default)
       // 21.11, once: a remembered foliage of exactly 0.8 is the shot view's forced value saved by the defect above, not a choice
       // (a drawn share since 28.11 after 1.39: that 0.8 see-through reads 0.2 here, the solid 0 it stood for 1)
       try { if (!localStorage.getItem('bullba-foliage-fix') && Math.abs(+$('rng-foliage').value - 0.2) < 1e-6) { setFoliage(1); settingStore.remember($('rng-foliage'), 1); }

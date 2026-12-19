@@ -2,6 +2,10 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.64 (2026-12-19)
+
+- Bullba Replays: turning Surroundings on now shows a ready look - the game's sky, haze toward the horizon and the far relief - instead of a black sky. Settings > Surroundings > fog look offers "default" (this look) and "custom" (your own sliders, as before). The Surroundings switch itself stays off until you turn it on.
+
 ## 1.63 (2026-12-19)
 
 - Outside the game Bullba Hits and Bullba Replays now open in their own program window and are never asked for the game folder again: the installer puts a small program (`app\BullbaHits.exe`, Microsoft Edge WebView2) into the mod's folder and makes two desktop icons, Bullba Hits and Bullba Replays. The program knows where the game is from where it is installed. Saving prepared maps follows the same "allow saving" choice as before. Without the WebView2 Runtime (it is part of Windows 11) the program offers to open the page in the browser, as before.
