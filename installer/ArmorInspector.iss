@@ -85,10 +85,10 @@ WelcomeLabel2=The mod records hits; the saved history opens in an ordinary brows
 SelectDirLabel3=Select the World of Tanks folder that contains version.xml and the res directory.
 SelectDirBrowseLabel=Game folder:
 FinishedLabelNoIcons=Installation complete. The mod starts recording hits once the game runs.%n%nThe viewer is Viewer.html in mods\configs\local.armor_inspector. New battles appear in the viewer on their own; it can stay open.
-FinishedLabel=Installation complete. The mod starts recording hits once the game runs.%n%nOpen the Bullba Hits shortcut to view them. New battles appear in the viewer on their own; it can stay open.
+FinishedLabel=Installation complete. The mod starts recording hits once the game runs.%n%nOpen the Bullba Hits shortcut to view them, Bullba Replays to watch the replays. New battles appear in the viewer on their own; it can stay open.
 
 [Tasks]
-Name: desktopicon; Description: "Create a desktop shortcut for the viewer"; GroupDescription: "Shortcut:"
+Name: desktopicon; Description: "Create the desktop shortcuts Bullba Hits and Bullba Replays"; GroupDescription: "Shortcuts:"
 
 [InstallDelete]
 ; No backup copies any more (user's decision 24.09): nobody rolls back, the builds are in git and the releases. What
@@ -106,10 +106,14 @@ Type: files; Name: "{app}\mods\{#PreviousClient2}\local.armor_inspector_*.wotmod
 #include "generated\files.iss"
 
 [Icons]
-Name: "{code:GetDesktopDir}\Bullba Hits"; Filename: "{code:GetViewerLauncher}"; Parameters: "{code:GetViewerArguments}"; WorkingDir: "{app}\mods\configs\local.armor_inspector"; IconFilename: "{app}\mods\configs\local.armor_inspector\web\icon.ico"; Comment: "Bullba Hits — local hits"; Tasks: desktopicon
+; 19.12.2026 (BACKLOG 194, 195): both shortcuts start the desktop shell (app\BullbaHits.exe, shell/BullbaShell.cs), which gives
+; the pages the game folder with no question; an earlier shortcut of ours with the same name (Edge or Chrome in app mode,
+; the page itself, the shell) is replaced (IsOurShortcut).
+Name: "{code:GetDesktopDir}\Bullba Hits"; Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "hits"; WorkingDir: "{app}\mods\configs\local.armor_inspector\app"; IconFilename: "{app}\mods\configs\local.armor_inspector\web\icon.ico"; Comment: "Bullba Hits — local hits"; AppUserModelID: "Bullba.Hits"; Tasks: desktopicon
+Name: "{code:GetDesktopDir}\Bullba Replays"; Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "replays"; WorkingDir: "{app}\mods\configs\local.armor_inspector\app"; IconFilename: "{app}\mods\configs\local.armor_inspector\web\icon.ico"; Comment: "Bullba Replays — the replays in 3D"; AppUserModelID: "Bullba.Replays"; Tasks: desktopicon
 
 [Run]
-Filename: "{code:GetViewerLauncher}"; Parameters: "{code:GetViewerArguments}"; Description: "Open Bullba Hits"; Flags: shellexec postinstall skipifsilent unchecked
+Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "hits"; Description: "Open Bullba Hits"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 type
@@ -159,10 +163,10 @@ begin
   if FileExists(Candidate) then Result := Candidate;
 end;
 
-function AppArguments(const Folder: String): String;
+function AppArguments(const Folder, Page: String): String;
 var URL: String;
 begin
-  URL := AddBackslash(Folder) + 'mods\configs\local.armor_inspector\Viewer.html';
+  URL := AddBackslash(Folder) + 'mods\configs\local.armor_inspector\' + Page;
   StringChangeEx(URL, '\', '/', True);
   StringChangeEx(URL, '%', '%25', True);
   StringChangeEx(URL, ' ', '%20', True);
@@ -171,25 +175,43 @@ begin
   Result := '--app="file:///' + URL + '" --no-first-run --no-default-browser-check';
 end;
 
-function GetViewerLauncher(Param: String): String;
+// A shortcut of ours to Page (Viewer.html or Replays.html): the desktop shell, the page itself, or Edge / Chrome in app
+// mode on it (the builds before 19.12.2026 and the Replays shortcut made by hand on 18.12).
+function IsOurShortcut(Link: Variant; const Folder, Page: String): Boolean;
+var Name, Viewer, Shell: String;
 begin
-  Result := BrowserExecutable;
-  if Result = '' then Result := ExpandConstant('{app}\mods\configs\local.armor_inspector\Viewer.html');
-end;
-
-function GetViewerArguments(Param: String): String;
-begin
-  Result := '';
-  if BrowserExecutable <> '' then Result := AppArguments(ExpandConstant('{app}'));
-end;
-
-function IsOurShortcut(Link: Variant; const Folder: String): Boolean;
-var Name, Viewer: String;
-begin
-  Viewer := AddBackslash(Folder) + 'mods\configs\local.armor_inspector\Viewer.html';
+  Viewer := AddBackslash(Folder) + 'mods\configs\local.armor_inspector\' + Page;
+  Shell := AddBackslash(Folder) + 'mods\configs\local.armor_inspector\app\BullbaHits.exe';
   Name := Lowercase(ExtractFileName(Link.Path));
   Result := (CompareText(ExpandFileName(Link.Path), ExpandFileName(Viewer)) = 0) or
-    (((Name = 'msedge.exe') or (Name = 'chrome.exe')) and (Link.Arguments = AppArguments(Folder)));
+    (CompareText(ExpandFileName(Link.Path), ExpandFileName(Shell)) = 0) or
+    (((Name = 'msedge.exe') or (Name = 'chrome.exe')) and (Link.Arguments = AppArguments(Folder, Page)));
+end;
+
+// [Files] Check of the shell's files: written only when the game folder lacks these bytes (a running window holds its exe)
+function NotSame(const Relative, Hash: String): Boolean;
+var Path: String;
+begin
+  Path := ExpandConstant('{app}\') + Relative;
+  Result := True;
+  if FileExists(Path) then
+    try
+      Result := CompareText(GetSHA256OfFile(Path), Hash) <> 0;
+    except
+      Result := True;
+    end;
+end;
+
+// Empty, or why the desktop's shortcut of this name cannot be replaced: it is not ours
+function ShortcutProblem(const Folder, LinkName, Page: String): String;
+var Shell, Shortcut: Variant;
+begin
+  Result := '';
+  if not FileExists(GetDesktopDir('') + '\' + LinkName) then Exit;
+  Shell := CreateOleObject('Shell.Application');
+  Shortcut := Shell.NameSpace(GetDesktopDir('')).ParseName(LinkName).GetLink;
+  if not IsOurShortcut(Shortcut, Folder, Page) then
+    Result := 'The desktop already has a different shortcut named ' + LinkName + '. Untick the shortcut option or rename the existing one.';
 end;
 
 // The shortcut of the Armor Inspector builds is replaced by "Bullba Hits"; it is removed only when it points at our
@@ -203,7 +225,7 @@ begin
   try
     Shell := CreateOleObject('Shell.Application');
     Link := Shell.NameSpace(GetDesktopDir('')).ParseName('Armor Inspector — попадания.lnk').GetLink;
-    if not IsOurShortcut(Link, ExpandConstant('{app}')) then Exit;
+    if not IsOurShortcut(Link, ExpandConstant('{app}'), 'Viewer.html') then Exit;
     DeleteFile(Path);
   except
     Log('Legacy shortcut retained: ' + GetExceptionMessage);
@@ -297,8 +319,8 @@ end;
 
 function CheckGame(const Folder: String; CheckShortcut: Boolean): String;
 var
-  Doc, Shell, Shortcut: Variant;
-  VersionText, ModPath, Viewer, LinkPath: String;
+  Doc: Variant;
+  VersionText, ModPath: String;
   Find: TFindRec;
 begin
   Result := '';
@@ -347,14 +369,8 @@ begin
     Result := CheckOwnedFiles(Folder);
     if Result <> '' then Exit;
     if CheckShortcut and WizardIsTaskSelected('desktopicon') then begin
-      Viewer := AddBackslash(Folder) + 'mods\configs\local.armor_inspector\Viewer.html';
-      LinkPath := GetDesktopDir('') + '\Bullba Hits.lnk';
-      if FileExists(LinkPath) then begin
-        Shell := CreateOleObject('Shell.Application');
-        Shortcut := Shell.NameSpace(GetDesktopDir('')).ParseName('Bullba Hits.lnk').GetLink;
-        if not IsOurShortcut(Shortcut, Folder) then
-          Result := 'The desktop already has a different shortcut with this name. Untick the shortcut option or rename the existing one.';
-      end;
+      Result := ShortcutProblem(Folder, 'Bullba Hits.lnk', 'Viewer.html');
+      if Result = '' then Result := ShortcutProblem(Folder, 'Bullba Replays.lnk', 'Replays.html');
     end;
   except
     Result := 'Installation check did not finish: ' + GetExceptionMessage;
@@ -381,8 +397,8 @@ function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoType
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
   Result := 'Game folder:' + NewLine + Space + WizardDirValue + NewLine + NewLine +
-    'Viewer:' + NewLine + Space + AddBackslash(WizardDirValue) +
-    'mods\configs\local.armor_inspector\Viewer.html' + NewLine + NewLine + MemoTasksInfo;
+    'Bullba Hits and Bullba Replays:' + NewLine + Space + AddBackslash(WizardDirValue) +
+    'mods\configs\local.armor_inspector\app\BullbaHits.exe' + NewLine + NewLine + MemoTasksInfo;
 end;
 
 // A previous build of our recorder goes once the new one is in place and verified: no copy is kept (24.09).

@@ -7,7 +7,9 @@ it before a build and refuses to build on red. Suites (they run side by side, ~1
             and every script/stylesheet index.html loads is in ASSETS (web/modifiers.js once shipped without it);
             the icons on disk = ICON_FILES + CRIT_ICON_FILES; CRIT_ICON_FILES = what tools/extract_crit_icons.py
             writes; the icon names of web/equipment.js are in ICON_FILES; web/aim-sound-samples.js is what the mod
-            Bullba Countdown's synthesis renders (tools/build_aim_sounds.py; that project absent: SKIP)
+            Bullba Countdown's synthesis renders (tools/build_aim_sounds.py; that project absent: SKIP); the desktop shell:
+            tools/build_shell.py check (shell/bin/BullbaHits.exe built from today's source, every shipped file as
+            recorded in shell/bin/shell.json)
   client    the installed client is the one tools/client_version.py names (another version or realm: another mods
             folder; the same version with another build number: a micro-update) and every client name the recorder
             hooks is in its bytecode (tools/inspect_hook_names.py, rule W7). No client or no game Python: SKIP
@@ -146,6 +148,24 @@ def check_lists(result):
         result.skip('lists: Bullba Countdown is not at %s - web/aim-sound-samples.js not compared with its samples' % build_aim_sounds.COUNTDOWN)
     elif build_aim_sounds.text() == io.open(build_aim_sounds.TARGET, encoding='utf-8', newline='').read(): result.passed += 1
     else: result.fail('web/aim-sound-samples.js is not what Bullba Countdown renders now: run tools/build_aim_sounds.py')
+    # the desktop shell's binary is current with its source (shell/bin/source.sha256)
+    check_shell(result)
+
+
+# ---------------------------------------------------------------------------------------------------- the desktop shell
+
+def shell_problems(root=ROOT):
+    """19.12.2026 (BACKLOG 194): [] when the desktop shell's tracked binary is current with its source and record
+    (tools/build_shell.py check: shell/bin/shell.json against shell/BullbaShell.cs, shell/app.manifest, the icon)."""
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import build_shell
+    return build_shell.check(root)
+
+
+def check_shell(result):
+    problems = shell_problems()
+    for p in problems: result.fail(p)
+    if not problems: result.passed += 1
 
 
 def check_version(result):

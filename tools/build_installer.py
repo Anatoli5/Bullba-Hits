@@ -16,6 +16,18 @@ from local_armor_inspector.exporter import ASSETS, VERSION, write_data
 sys.path.insert(0,str(ROOT/'tools'))
 import third_party
 import client_version
+import build_shell
+
+APP='mods/configs/local.armor_inspector/app/'
+
+
+def shell_payload(root=ROOT):
+    """The desktop shell (shell/bin: BullbaHits.exe, Microsoft's WebView2 libraries, their licence texts) for
+    <game>/mods/configs/local.armor_inspector/app/: the tracked binary as it is, never rebuilt by a mod build; refused
+    when it is not current with its source (tools/build_shell.py check)."""
+    problems=build_shell.check(root)
+    if problems: raise ValueError('The shell binary is not current: '+'; '.join(problems))
+    return [(Path(root)/'shell'/'bin'/name,APP+name) for name in build_shell.SHIPPED]
 
 
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -96,6 +108,9 @@ def build(test=False,sign_command=None,require_signature=False,only=None):
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes((ROOT/source).read_bytes())
         files.append((target,'mods/configs/local.armor_inspector/'+dest,True,False))
+    # The desktop shell (19.12.2026, BACKLOG 194): the program both desktop shortcuts start. Not in ASSETS - the mod never
+    # puts a program into the game folder - so a .wotmod-only install keeps the browser path.
+    files.extend((source,dest,True,False) for source,dest in shell_payload())
     seed=generated/'payload'/'data'/'index.js'
     seed.parent.mkdir(parents=True,exist_ok=True)
     write_data(str(seed),'index',{'application':'local.armor_inspector','version':VERSION,'updatedAt':None,'battles':[]})
@@ -113,7 +128,10 @@ def build(test=False,sign_command=None,require_signature=False,only=None):
         relative=relative.replace('/','\\')
         dest,_,name=relative.rpartition('\\')
         flags='ignoreversion'+(' uninsneveruninstall' if keep else '')+(' onlyifdoesntexist' if only_new else '')
-        lines.append('Source: "'+str(source)+'"; DestDir: "{app}\\'+dest+'"; DestName: "'+name+'"; Flags: '+flags)
+        # the shell's files are written only when they differ (NotSame in the .iss): a running window holds its exe, and
+        # the same bytes need no copy
+        check='; Check: NotSame(\''+relative+'\', \''+digest(source)+'\')' if relative.startswith(APP.replace('/','\\')) else ''
+        lines.append('Source: "'+str(source)+'"; DestDir: "{app}\\'+dest+'"; DestName: "'+name+'"; Flags: '+flags+check)
         manifest[relative]={'sha256':digest(source),'retainOnUninstall':keep,'onlyIfAbsent':only_new}
         # Viewer files inside our own folder are replaced (no copy of the previous set is kept, 24.09);
         # only the version-named .wotmod is hash-checked, and a version is never rebuilt under its number.

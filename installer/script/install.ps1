@@ -2,8 +2,10 @@
 # so no executable of ours runs and application control has nothing of ours to block.
 # The checks mirror the [Code] section of installer\ArmorInspector.iss (CheckGame, GameRunning,
 # IsKnownLegacyMod, BackupLegacyMod, BackupViewerFiles, CheckOwnedFile); what is missing on purpose is
-# the registry entry, the uninstaller and the desktop shortcut.
-# Cmdlets only - no Add-Type, no COM, no static .NET calls - so it also runs in Constrained Language Mode.
+# the registry entry and the uninstaller.
+# Cmdlets only - no Add-Type, no COM, no static .NET calls - so it also runs in Constrained Language Mode. The one
+# exception (19.12.2026, BACKLOG 194/195): the two desktop shortcuts need Windows' own WScript.Shell COM object; they are
+# made last, only in FullLanguage mode, and a failure there leaves the installed files as they are (named in the output).
 param([Parameter(Position = 0)][string] $GameFolder = '')
 
 $ErrorActionPreference = 'Stop'
@@ -22,7 +24,44 @@ function Get-Sha256 {
     return $result.Hash
 }
 
+# The desktop shortcuts Bullba Hits and Bullba Replays at the desktop shell (app\BullbaHits.exe hits | replays): made,
+# or an earlier one of ours (Edge or Chrome in app mode on the page, the page itself, the shell) repointed; anybody else's
+# shortcut of the same name is kept. Returns one line per shortcut. tests/test_installer_shell.py runs it alone.
+function Set-BullbaShortcuts {
+    param([string] $ConfigRoot, [string] $Desktop = '')
+    $exe = Join-Path $ConfigRoot 'app\BullbaHits.exe'
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return @('no shortcuts: app\BullbaHits.exe is missing') }
+    $mode = $ExecutionContext.SessionState.LanguageMode.ToString()
+    if ($mode -ne 'FullLanguage') { return @('no shortcuts: PowerShell runs in ' + $mode + ' mode here; start ' + $exe + ' hits (or replays)') }
+    if (-not $Desktop) { $Desktop = [Environment]::GetFolderPath('Desktop') }
+    $wsh = New-Object -ComObject WScript.Shell
+    $out = @()
+    foreach ($item in @(@('Bullba Hits', 'hits', 'Viewer.html'), @('Bullba Replays', 'replays', 'Replays.html'))) {
+        $path = Join-Path $Desktop ($item[0] + '.lnk')
+        $page = Join-Path $ConfigRoot $item[2]
+        $link = $wsh.CreateShortcut($path)
+        if (Test-Path -LiteralPath $path -PathType Leaf) {
+            $target = [string] $link.TargetPath
+            $arguments = ([string] $link.Arguments).Replace('%20', ' ').Replace('/', '\')
+            $leaf = (Split-Path -Path $target -Leaf).ToLower()
+            $ours = ($target -eq $exe) -or ($target -eq $page) -or
+                ((($leaf -eq 'msedge.exe') -or ($leaf -eq 'chrome.exe')) -and ($arguments -like ('*' + $page + '*')))
+            if (-not $ours) { $out += ('kept   ' + $path + ' (not ours: ' + $target + ')'); continue }
+        }
+        $link.TargetPath = $exe
+        $link.Arguments = $item[1]
+        $link.WorkingDirectory = Split-Path -Path $exe -Parent
+        $link.IconLocation = (Join-Path $ConfigRoot 'web\icon.ico') + ',0'
+        $link.Description = $item[0]
+        $link.Save()
+        $out += ('linked ' + $path + ' -> ' + $exe + ' ' + $item[1])
+    }
+    return $out
+}
+# end Set-BullbaShortcuts
+
 $written = 0
+$same = 0
 $kept = 0
 $moved = 0
 $viewerBackup = ''
@@ -165,6 +204,12 @@ try {
             Note ('kept   ' + $entry.path)
             continue
         }
+        # the same bytes are not written again (19.12.2026: a running BullbaHits.exe window holds its file)
+        if ((Test-Path -LiteralPath $dest -PathType Leaf) -and ((Get-Sha256 $dest) -eq $entry.sha256)) {
+            $same = $same + 1
+            Note ('same   ' + $entry.path)
+            continue
+        }
         $dir = Split-Path -Path $dest -Parent
         if (-not (Test-Path -LiteralPath $dir -PathType Container)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
         $tmp = $dest + '.bullba-tmp'
@@ -214,7 +259,13 @@ try {
     $active = @(Get-ChildItem -LiteralPath $modsFolder -File | Where-Object { $_.Name -like 'local.armor_inspector_*.wotmod' })
     if ($active.Count -ne 1) { throw ('mods\{MODS} must hold exactly one recorder; it holds ' + $active.Count + '.') }
     Note ('active recorder: ' + $active[0].FullName)
-    Note ('written ' + $written + ', kept ' + $kept + ', moved to backups ' + $moved)
+    Note ('written ' + $written + ', already the same ' + $same + ', kept ' + $kept + ', moved to backups ' + $moved)
+
+    # 12. The desktop shortcuts (the files are installed and verified; a failure here changes none of them).
+    $shortcuts = @()
+    try { $shortcuts = @(Set-BullbaShortcuts -ConfigRoot $configRoot) }
+    catch { $shortcuts = @('no shortcuts: ' + $_.Exception.Message) }
+    foreach ($line in $shortcuts) { Note $line }
 
     $logDir = Join-Path $configRoot 'installer'
     if (-not (Test-Path -LiteralPath $logDir -PathType Container)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
@@ -223,11 +274,12 @@ try {
 
     Write-Host ''
     Write-Host ('Bullba Hits ' + $manifest.version + ' is installed in ' + $game)
-    Write-Host ('  written ' + $written + ', kept ' + $kept + ', earlier recorders moved to backups ' + $moved)
+    Write-Host ('  written ' + $written + ', already the same ' + $same + ', kept ' + $kept + ', earlier recorders moved to backups ' + $moved)
     Write-Host ('  records, models and other mods verified unchanged: ' + $guard.Count + ' files')
     if ($viewerBackup) { Write-Host ('  previous viewer files: ' + $viewerBackup) }
     Write-Host ('  log: ' + $logPath)
-    Write-Host ('  the viewer is ' + (Join-Path $configRoot 'Viewer.html') + ' - open it in a browser')
+    foreach ($line in $shortcuts) { Write-Host ('  ' + $line) }
+    Write-Host ('  Bullba Hits and Bullba Replays: the desktop shortcuts, or ' + (Join-Path $configRoot 'app\BullbaHits.exe') + ' hits | replays')
     exit 0
 }
 catch {

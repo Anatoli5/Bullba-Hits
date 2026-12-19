@@ -33,6 +33,11 @@
      BullbaGameFolder.canSave()    -> Promise<bool>: the stored folder is allowed for writing now (no prompt)
      BullbaGameFolder.allowSaving() -> Promise<bool>: the browser asked to allow writing the stored folder (on a click)
      BullbaGameFolder.saveControl(parent) -> the one control that does it (a button; gone when writing is allowed)
+     BullbaGameFolder.source()     -> 'shell' | 'browser' | null: where this visit's folder came from
+   19.12.2026 (BACKLOG 194): in Bullba Hits' own program (the desktop shell, shell/BullbaShell.cs: window.chrome.webview)
+   stored() and open() take the folder from the shell - already allowed, no panel, no chooser, no browser question; the
+   saving choice decides whether the shell's handle allows writing, and allowSaving() asks the shell, not the browser
+   (the reader's handle is replaced in place: reader.rehandle). The shell silent for SHELL_WAIT: the browser's way.
    Classic script: the page, a Web Worker (the reader alone, no DOM touched) and node (the pure parts). */
 (function (root) {
   'use strict';
@@ -155,9 +160,12 @@
       if (!d) throw notFound(path);
       return (await listing(path, d, p)).map(function (e) { return { name: e.name, kind: e.kind }; });
     }
+    // the shell's handle that allows writing replaces a read-only one (allowSaving): what was learnt through the old one goes
+    function rehandle(h) { top = h; dirs.clear(); files.clear(); handles.clear(); listings.clear(); }
     function make(p) {
       return {
-        handle: top,
+        get handle() { return top; },
+        rehandle: rehandle,
         file: function (path) { return file(path, false, p); },
         size: function (path) { return file(path, false, p).then(function (f) { return f.size; }); },
         read: function (path, offset, length) { return bytes(path, offset, length, p); },
@@ -250,10 +258,65 @@
   }
   var HANDLES = null;
   function db() { return HANDLES || (HANDLES = kv(DB, STORE)); }
-  function supported() { return typeof root.showDirectoryPicker === 'function' && typeof indexedDB !== 'undefined'; }
+  function supported() { return !!shellView() || (typeof root.showDirectoryPicker === 'function' && typeof indexedDB !== 'undefined'); }
   var current = null;   // this visit's reader
   async function kept() { try { return await db().get(KEY); } catch (e) { return null; } }
+
+  // ---- the desktop shell (19.12.2026, BACKLOG 194) ---------------------------------------------------------------------
+  /* Outside the game the pages may run in Bullba Hits' own program (shell/BullbaShell.cs, Microsoft Edge WebView2): it
+     knows the game folder from where it is installed and gives the page the folder's handle already allowed - no panel,
+     no chooser, no browser question. The page asks ({bullbaShell: 'folder', id, write}), the shell answers
+     ({bullbaFolder: 1, id, write} with the handle in the message's additionalObjects, or {bullbaFolder: 0, id}). `write`
+     is the user's saving choice (WRITE, ticked by default as in the panel): on, the handle allows writing; off, reading
+     only, until allowSaving() asks the shell again. No answer within SHELL_WAIT, or a refusal: the page goes its own way
+     as in a browser. In the game (CEF) and in a browser there is no chrome.webview and nothing here runs. */
+  var SHELL_WAIT = 5000, shellGone = false, shellAsks = 0, shellWaiting = {}, shellListening = false, viaShell = null;
+  function shellView() {
+    try {
+      var w = root.chrome && root.chrome.webview;
+      return !shellGone && w && typeof w.postMessage === 'function' && typeof w.addEventListener === 'function' && root.top === root ? w : null;
+    } catch (e) { return null; }
+  }
+  // keep: a failed answer does not end the shell's part (allowSaving's second question)
+  function fromShell(write, keep) {
+    var view = shellView();
+    if (!view) return Promise.resolve(null);
+    if (!shellListening) {
+      shellListening = true;
+      view.addEventListener('message', function (e) {
+        var d = e && e.data;
+        if (!d || d.bullbaFolder == null || !shellWaiting[d.id]) return;
+        var h = e.additionalObjects && e.additionalObjects[0], done = shellWaiting[d.id];
+        delete shellWaiting[d.id];
+        done(d.bullbaFolder && h && h.kind === 'directory' ? h : null);
+      });
+    }
+    var id = ++shellAsks;
+    return new Promise(function (ok) {
+      var t = setTimeout(function () { if (shellWaiting[id]) { delete shellWaiting[id]; ok(null); } }, SHELL_WAIT);
+      shellWaiting[id] = function (h) { clearTimeout(t); ok(h); };
+      try { view.postMessage({ bullbaShell: 'folder', id: id, write: !!write }); }
+      catch (e) { clearTimeout(t); delete shellWaiting[id]; ok(null); }
+    }).then(function (h) { if (!h && !keep) shellGone = true; return h; });
+  }
+  function fromShellAgain(write) { return fromShell(write, true); }
+  // the saving choice: what the user last chose in the panel or by allowSaving; never chosen - on (the panel's default)
+  async function wantWrite() { try { var w = await db().get(WRITE); return w === undefined ? true : !!w; } catch (e) { return true; } }
+  function shellReader() {
+    if (!viaShell) viaShell = wantWrite().then(fromShell).then(function (h) {
+      if (!h) return null;
+      if (!current) { current = reader(h); current.shell = true; }
+      db().put(KEY, h).catch(function () { /* this visit only */ });
+      return current;
+    });
+    return viaShell;
+  }
+  /* where this visit's folder came from: 'shell', 'browser' (the stored handle or the panel), null (none yet) */
+  function source() { return current ? (current.shell ? 'shell' : 'browser') : null; }
+
   async function stored() {
+    if (current) return current;
+    if (shellView() || viaShell) { var s = await shellReader(); if (s) return s; }
     if (current) return current;
     if (!supported()) return null;
     var h = await kept();
@@ -381,6 +444,13 @@
   }
   /* the browser asked to let the stored folder be written (call it from a click: the browser's own prompt) */
   async function allowSaving() {
+    if (current && current.shell) {
+      // in the shell: the shell gives a handle that allows writing - no browser prompt; the reader takes it in place
+      var w = await fromShellAgain(true);
+      if (!w) return false;
+      current.rehandle(w); wish(true); db().put(KEY, w).catch(function () { /* this visit only */ });
+      return true;
+    }
     var h = current ? current.handle : await kept();
     if (!h || typeof h.requestPermission !== 'function') return false;
     try { var ok = await h.requestPermission({ mode: 'readwrite' }) === 'granted'; if (ok) wish(true); return ok; } catch (e) { return false; }
@@ -392,7 +462,9 @@
     b.title = 'Allow saving maps\nSaves prepared maps in the mod\'s folder, so the game and other browsers do not build them again.\n- The browser asks once; reading works without it.';
     b.onclick = function () { allowSaving().then(function (ok) { b.hidden = ok; }); };
     if (parent) parent.appendChild(b);
-    if (supported()) canSave().then(function (ok) { return ok ? true : kept().then(function (h) { return !h; }); }).then(function (hide) { b.hidden = hide; });
+    // in the shell: shown while this visit's folder (the shell's) allows reading only
+    if (current && current.shell) canSave().then(function (ok) { b.hidden = ok; });
+    else if (supported()) canSave().then(function (ok) { return ok ? true : kept().then(function (h) { return !h; }); }).then(function (hide) { b.hidden = hide; });
     return b;
   }
 
@@ -441,7 +513,7 @@
   }
 
   var api = { open: open, stored: stored, reader: reader, kv: kv, check: check, likelyPath: likelyPath, pathOf: pathOf, worker: worker,
-    scripts: scripts, supported: supported, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
+    scripts: scripts, supported: supported, source: source, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
     EXE: EXE, PACKAGES: PACKAGES, MOD_DIR: MOD_DIR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaGameFolder = api;
 }(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : globalThis));

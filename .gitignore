@@ -13,6 +13,8 @@
 !/installer/
 !/tools/
 !/tests/
+# The desktop shell (19.12.2026): its source and the built program with Microsoft's WebView2 libraries, shipped as they are.
+!/shell/
 
 __pycache__/
 *.pyc
@@ -39,6 +41,7 @@ __pycache__/
 !/tools/client_code_set.py
 !/tools/client_code_set27.py
 !/tools/build_script_installer.py
+!/tools/build_shell.py
 !/tools/fetch_installer_compiler.py
 !/tools/make_installer_icon.ps1
 !/tools/release_github.py

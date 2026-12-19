@@ -2,6 +2,10 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.63 (2026-12-19)
+
+- Outside the game Bullba Hits and Bullba Replays now open in their own program window and are never asked for the game folder again: the installer puts a small program (`app\BullbaHits.exe`, Microsoft Edge WebView2) into the mod's folder and makes two desktop icons, Bullba Hits and Bullba Replays. The program knows where the game is from where it is installed. Saving prepared maps follows the same "allow saving" choice as before. Without the WebView2 Runtime (it is part of Windows 11) the program offers to open the page in the browser, as before.
+
 ## 1.62 (2026-12-18)
 
 - Bullba Replays: a map no longer fails to open with "plant kind product missing". Since 1.58, once a map had gone into the shared map store, the trees it shares with other maps were removed from the page's own memory, and those other maps could not be shown. The trees are kept now, and a prepared map that lacks anything is built again instead of stopping on an error.

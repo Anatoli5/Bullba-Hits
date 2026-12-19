@@ -3,8 +3,9 @@
 Smart App Control judges every unsigned EXE of ours by a cloud verdict and regularly refuses it
 (error 4551). Windows' own cmd.exe and powershell.exe are Microsoft-signed, so an installer that is
 only a .cmd starting a .ps1 has nothing App Control can block. The payload and the checks are the
-ones tools/build_installer.py and installer/ArmorInspector.iss already produce; missing here are the
-registry entry, the uninstaller and the shortcut.
+ones tools/build_installer.py and installer/ArmorInspector.iss already produce (with the desktop shell in app/ since
+19.12.2026); missing here are the registry entry and the uninstaller. The two desktop shortcuts are made by install.ps1
+(Set-BullbaShortcuts) where PowerShell runs in FullLanguage mode.
 """
 import argparse
 import hashlib
