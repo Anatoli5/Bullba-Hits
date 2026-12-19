@@ -5410,7 +5410,9 @@
   var thisBattle = null;
   function battleSelect(index) {
     if (index !== undefined) INDEX = index;
-    if (INDEX && INDEX.version) topLine.setVersion(INDEX.version);
+    // 18.12 (BACKLOG 199): the page's own version, as Hits shows it (topline.js versionText) - not the version of the mod
+    // that last wrote the records (he saw 1.58 on the installed 1.59: the game had not run since)
+    topLine.setVersion(BullbaTopLine.versionText(document.documentElement.getAttribute('data-version'), INDEX && INDEX.version));
     var sel = $('sel-battle'), list = (INDEX && Array.isArray(INDEX.battles) ? INDEX.battles : []).filter(function (b) { return b && b.id; });
     var files = fileRows(), tied = {};
     files.forEach(function (f) { if (f.battle) tied[f.battle] = true; });
@@ -5809,8 +5811,11 @@
       var take = function (v) { if (v && v !== latest) { latest = v; if (later) later(v); } };
       cat.first.then(take);
       cat.full.then(take, function (e) { console.warn('Bullba Replays: the replays folder could not be read: ' + (e && e.message || e)); });
+      // 18.12 (BACKLOG 199): until the folder is allowed the mod's saved list with what this browser's own store learnt
+      // of the folder (replay-files.js before) - a battle the mod never saw, already opened here, stays listed
       return loadData('data/replay-files.js', 'replayFiles').catch(function () { return null; }).then(function (saved) {
-        return latest || saved || cat.first;
+        if (latest) return latest;
+        return BullbaReplayFiles.before(saved).catch(function () { return saved; }).then(function (known) { return latest || known || cat.first; });
       });
     }
     var now = loadData('data/replay-files.js', 'replayFiles').catch(function () { return null; });

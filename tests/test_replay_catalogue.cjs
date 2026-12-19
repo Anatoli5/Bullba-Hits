@@ -272,5 +272,27 @@ const same = (a, b) => JSON.stringify({ f: a.files, b: a.broken, i: a.items }) =
     ok(defsGot.length === 2 && !infoP.defsFitted, 'another source: every candidate tried again', defsGot.map((d) => d.name));
     delete mod(g).data.playback['defs-11111111.js'];
   }
+  // ---- 18.12.2026 (BACKLOG 199; the user on 1.59: the Himmelsdorf battle of 19:35, played while the mod was not in the
+  // game and opened once in Replays, was not in the list on the next opening): until the folder is allowed in this visit
+  // the list is the mod's saved one - it cannot hold that battle - PLUS what this browser's own store learnt of the folder
+  {
+    const g2 = folder(3), store2 = memStore();
+    mod(g2).replay['files.json'] = F(await modCatalogue(g2));
+    const saved = JSON.parse(JSON.stringify(await RF.scan(GF.reader(dirHandle('g', g2)), { store: null, client: 'c' })));   // data/replay-files.js as the mod left it
+    g2.replays['replay_last_battle.wotreplay'] = F(replay('18.12.2026 19:35:00', { damage: 2353, arena: '3000' }), 1797640647);
+    const seen = await RF.scan(GF.reader(dirHandle('g', g2)), { store: store2, client: 'c' });   // the first opening, the folder allowed
+    ok(seen.files[0].file === 'replay_last_battle.wotreplay' && !saved.files.some((f) => f.file === 'replay_last_battle.wotreplay'), 'his case staged: the battle in the folder, not in the mod\'s saved list');
+    reset();
+    const before = await RF.before(saved, { store: store2 });   // the next opening, the folder not allowed yet
+    ok(C.getFile === 0 && C.replayBytes === 0 && !Object.keys(C.enum).length, 'the list before the folder: nothing of the folder read', C);
+    ok(before.files.length === saved.files.length + 1 && before.files[0].file === 'replay_last_battle.wotreplay', 'the battle this browser saw stays listed, newest first', before.files.map((f) => f.file));
+    ok(JSON.stringify(before.files.map((f) => f.id)) === JSON.stringify(seen.files.map((f) => f.id)), 'the same battles in the same order as with the folder', before.files.map((f) => f.file));
+    ok(before.files[0].results && before.files[0].results.damageDealt === 2353 && before.client === saved.client, 'its tile complete, the list\'s client kept');
+    ok(JSON.stringify(before.files.slice(1)) === JSON.stringify(saved.files), 'the mod\'s rows as they were (their ties to Hits battles kept)');
+    ok((await RF.before(saved, { store: memStore() })) === saved, 'a browser that learnt nothing: the mod\'s list as it is');
+    ok((await RF.before(saved, { store: null })) === saved && (await RF.before(null, { store: memStore() })) === null, 'no store, no saved list: nothing invented');
+    const only = await RF.before(null, { store: store2 });
+    ok(only && only.files.length === 1 && only.files[0].file === 'replay_last_battle.wotreplay', 'no saved list of the mod: what the browser learnt alone', only && only.files.map((f) => f.file));
+  }
   console.log('test_replay_catalogue: ' + checks + ' passed, 0 failed');
 })().catch((e) => { console.error(e); process.exit(1); });

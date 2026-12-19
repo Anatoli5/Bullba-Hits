@@ -211,7 +211,14 @@
       battle: {pick: pick, button: tbtn, title: title, sub: sub, vehicle: veh, menu: menu, open: openMenu},
       setVersion: setVersion, setWindow: setWindow, windowState: function () { return {step: state.step, full: state.full, live: state.live}; }, fit: fit};
   }
-  var api = {build: build, windowStep: windowStep, setWindowStep: setWindowStep, STEPS: STEPS, STEP_WORDS: STEP_WORDS, TITLES: TITLES};
+  // The version the plate shows, one formula for both pages (18.12.2026, BACKLOG 199): the PAGE's own stamped version
+  // (<html data-version>, the build stamps it; 'dev' from the working tree), and the version of the mod that wrote the
+  // records only when it differs or the page has none
+  function versionText(page, records) {
+    page = page && page !== 'dev' ? String(page) : ''; records = records ? String(records) : '';
+    return [page || records, page && records && records !== page ? 'records ' + records : ''].filter(Boolean).join(' \u00b7 ');
+  }
+  var api = {versionText: versionText, build: build, windowStep: windowStep, setWindowStep: setWindowStep, STEPS: STEPS, STEP_WORDS: STEP_WORDS, TITLES: TITLES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.BullbaTopLine = api;
 }(typeof window !== 'undefined' ? window : globalThis));

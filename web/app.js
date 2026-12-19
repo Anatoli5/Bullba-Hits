@@ -8511,7 +8511,7 @@
   function refresh(how){
     if(how)pollHow=how;
     if(polling)return Promise.resolve();polling=true;
-    return ArmorInspectorData.index().then(function(index){var pv=pageVersion();recordsVersion=index.version||'';topLine.setVersion([pv!=='dev'?pv:index.version||'',index.version&&pv!=='dev'&&index.version!==pv?'records '+index.version:''].filter(Boolean).join(' \u00b7 '));if(index.application!=='local.armor_inspector'||!Array.isArray(index.battles))throw new Error('Invalid battle list');verdictStatus();
+    return ArmorInspectorData.index().then(function(index){var pv=pageVersion();recordsVersion=index.version||'';topLine.setVersion(BullbaTopLine.versionText(pv,index.version));if(index.application!=='local.armor_inspector'||!Array.isArray(index.battles))throw new Error('Invalid battle list');verdictStatus();
       var revs=index.battles.some(function(b){return b&&b.rev;});
       var stamp=(revs?'':String(index.updatedAt||''))+':'+index.battles.map(function(b){return b.id+'/'+b.hits+'/'+(b.rev||'')+(b.stale?'/stale':'');}).join(',');if(stamp===indexStamp)return;indexStamp=stamp;
       var battles=index.battles,prior=$('battles').value;$('battles').replaceChildren();

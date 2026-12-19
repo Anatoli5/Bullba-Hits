@@ -143,6 +143,16 @@ ok(differ.length === 0, 'the common parts carry the same markup in both pages', 
 ok(domH.document.title === 'Bullba Hits' && domR.document.title === 'Bullba Replays', 'the frame title names the page before a version is known');
 lineH.setVersion('1.51 · records 1.50'); lineR.setVersion('1.51');
 ok(domH.document.title === 'Bullba Hits 1.51' && domR.document.title === 'Bullba Replays 1.51', 'and the version once known (the game window\'s frame follows document.title)', [domH.document.title, domR.document.title]);
+// 18.12.2026 (BACKLOG 199; the user on the installed 1.59: Replays showed 1.58 - the version of the mod that last wrote
+// the records, the game had not run since): both pages show the PAGE's own stamped version through one formula
+{
+  const VT = domH.window.BullbaTopLine.versionText;
+  ok(VT('1.59', '1.58') === '1.59 \u00b7 records 1.58' && VT('1.59', '1.59') === '1.59' && VT('1.59', '') === '1.59' && VT('1.59') === '1.59', 'the page\'s own version first, the records\' only when it differs', [VT('1.59', '1.58'), VT('1.59', '1.59')]);
+  ok(VT('dev', '1.58') === '1.58' && VT(null, '1.58') === '1.58' && VT('dev', '') === '' && VT() === '', 'the working tree\'s page has none: the records\' version, or nothing');
+  ok(count(APP, /BullbaTopLine\.versionText\(/g) === 1 && count(PB, /BullbaTopLine\.versionText\(document\.documentElement\.getAttribute\('data-version'\)/g) === 1 && !/setVersion\(INDEX\.version\)/.test(PB), 'Hits and Replays both take it from the formula');
+  ok(/<html[^>]* data-version="dev"/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8')) && /<html[^>]* data-version="dev"/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'index.html'), 'utf8')), 'both pages carry the stamp the build fills');
+  ok(/asset\.endswith\('\.html'\)/.test(fs.readFileSync(path.join(__dirname, '..', 'tools', 'build.py'), 'utf8')) && /relative\.endswith\('\.html'\)/.test(fs.readFileSync(path.join(__dirname, '..', 'tools', 'build_installer.py'), 'utf8')), 'the build stamps every page, not Viewer.html alone');
+}
 const lit = (line) => ['bb-go-hits', 'bb-go-replays'].map((id) => line.root.all().filter((e) => e.id === id)[0].getAttribute('aria-pressed'));
 ok(lit(lineH).join() === 'true,false' && lit(lineR).join() === 'false,true', 'the current page\'s entry is lit');
 ok(lineH.root.style.props['--bb-tl-clear'] === '308px' && lineR.root.style.props['--bb-tl-clear'] === '230px', 'each page\'s clearance');

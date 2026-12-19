@@ -386,13 +386,37 @@
         chosen[entry.id] = entry; items[entry.id] = { file: rel, entry: entry, roster: item.roster };
       } else if (entry.battle && !have.battle) have.battle = entry.battle;
     });
-    var listed = Object.keys(chosen).map(function (k) { return chosen[k]; }).sort(function (a, b) {
-      var ka = a.when || '', kb = b.when || '';
-      return ka < kb ? 1 : ka > kb ? -1 : b.mtime - a.mtime;
-    });
+    var listed = Object.keys(chosen).map(function (k) { return chosen[k]; }).sort(newestFirst);
     var value = { format: FORMAT, client: o.client || null, files: listed, broken: broken.sort() };
     Object.defineProperty(value, 'items', { value: items, enumerable: false });
     return value;
+  }
+  function newestFirst(a, b) {
+    var ka = a.when || '', kb = b.when || '';
+    return ka < kb ? 1 : ka > kb ? -1 : b.mtime - a.mtime;
+  }
+  /* 18.12.2026 (BACKLOG 199; the user on 1.59: a battle played while the mod was not in the game, opened once in Replays,
+     was not in the list on the next opening): the list BEFORE the folder is allowed in this visit. `saved` is the mod's
+     published list (data/replay-files.js) - as of the game's last run, so it cannot hold a file the mod never saw; what
+     this browser's own store learnt of the folder beyond the mod's catalogue (scan: 'f:<file>' of the last listing it
+     made) is added to it, in the list's order. Nothing of the folder is read (the store is IndexedDB: no permission);
+     the mod's rows stay as they are; scan replaces the whole list once the folder is allowed. */
+  async function before(saved, o) {
+    o = o || {};
+    var store = o.store === undefined ? (STORE || browserStore()) : o.store, all = null, own = {};
+    if (!store) return saved || null;
+    try { all = await store.all(); } catch (e) { return saved || null; }
+    var last = all && all.list && Array.isArray(all.list.rels) ? new Set(all.list.rels) : null;
+    Object.keys(all || {}).forEach(function (k) {
+      var rel = k.slice(2);
+      if (k.indexOf('f:') === 0 && all[k] && all[k].entry && (!last || last.has(rel))) own[rel] = all[k];
+    });
+    var rows = saved && Array.isArray(saved.files) ? saved.files : [], have = {};
+    rows.forEach(function (f) { if (f && f.id) have[f.id] = true; if (f && f.file) have['file:' + f.file] = true; });
+    var mine = view(own, { tied: {}, kept: {}, arenas: {} }, { client: saved && saved.client }).files
+      .filter(function (f) { return !have[f.id] && !have['file:' + f.file]; });
+    if (!mine.length) return saved || null;
+    return Object.assign({ format: FORMAT, client: null, broken: [] }, saved || {}, { files: rows.concat(mine).sort(newestFirst) });
   }
   // Python's tuple order (kept, mtime, rel): False < True, then numbers, then the name
   function newer(e, h, rel) {
@@ -612,7 +636,7 @@
     return out;
   }
 
-  var api = { scan: scan, shared: shared, naming: naming, forget: forget, view: view, listing: listing, useStore: useStore, browserStore: browserStore, knownCrc: knownCrc, battleInfo: battleInfo, source: source, definitions: definitions, fitted: fitted, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
+  var api = { scan: scan, before: before, shared: shared, naming: naming, forget: forget, view: view, listing: listing, useStore: useStore, browserStore: browserStore, knownCrc: knownCrc, battleInfo: battleInfo, source: source, definitions: definitions, fitted: fitted, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
     ownVehicle: ownVehicle, resultsOf: resultsOf, specialMode: specialMode, entryOf: entryOf, firstBlock: firstBlock, resultsBlock: resultsBlock,
     sha1: sha1, crc32: crc32, clientVersion: clientVersion, vehicleId: vehicleId, dataValue: dataValue, MOD: MOD };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaReplayFiles = api;

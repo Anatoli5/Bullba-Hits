@@ -71,7 +71,7 @@ def build(skip_check=False):
     for asset in ASSETS:
         source=ROOT/'web/index.html' if asset=='Viewer.html' else ROOT/asset
         data=source.read_bytes()
-        if asset=='Viewer.html': data=data.replace(b'data-version="dev"',('data-version="'+VERSION+'"').encode('utf-8'))
+        if asset.endswith('.html'): data=data.replace(b'data-version="dev"',('data-version="'+VERSION+'"').encode('utf-8'))
         files['res/armor_inspector_viewer/'+asset]=data
     dirs=set()
     for file in files:

@@ -2,6 +2,11 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.60 (2026-12-18)
+
+- Bullba Replays shows its own version on the top line, as Bullba Hits does; the version of the mod that wrote the records is added only when it differs.
+- Outside the game, before the game folder is allowed, the replay list also holds the replays this browser has already seen: a battle played while the mod was not in the game stays in the list.
+
 ## 1.59 (2026-12-18)
 
 - A battle built from its replay alone (the mod was not in the game during it): a shot that hit a vehicle is tied to its hit again - the shot's view in Bullba Replays shows the armour map on the target with the vehicle held where the game had it, and the row's link opens that hit in Bullba Hits. Before, such shots were shown as if they had hit nothing.
