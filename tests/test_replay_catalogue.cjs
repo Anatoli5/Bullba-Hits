@@ -294,5 +294,75 @@ const same = (a, b) => JSON.stringify({ f: a.files, b: a.broken, i: a.items }) =
     const only = await RF.before(null, { store: store2 });
     ok(only && only.files.length === 1 && only.files[0].file === 'replay_last_battle.wotreplay', 'no saved list of the mod: what the browser learnt alone', only && only.files.map((f) => f.file));
   }
+  // ---- hits-asks: 18.12.2026, the owner's case on 1.60 - Bullba Hits opened from its desktop icon (Edge, file://), its
+  // last battle (19:35, Himmelsdorf) played while the mod was not in the game, so only its replay holds it; the mod's index
+  // ends on 16.12; the folder's handle stored but not allowed in this visit (Edge does not keep it). Hits asked nothing and
+  // listed nothing new. Now: it asks with the one panel (Bullba Hits' name, a "not now"), once, never in the game; the
+  // mod's battles are there before; once allowed the battle is the newest row; where the page opens next is
+  // shot-route.js newestAfterFolder (app.js runs it - asserted by its source below, app.js does not run in node).
+  {
+    const g3 = folder(2);
+    g3.replays['replay_last_battle.wotreplay'] = F(replay('18.12.2026 19:35:00', { damage: 2353, arena: '3000' }), 1797640647);
+    const top3 = dirHandle('g', g3);
+    RF.forget(); RF.useStore(memStore());
+    const his = (await RF.scan(GF.reader(top3), { store: null, client: 'c' })).files.find((f) => f.file === 'replay_last_battle.wotreplay');
+    const hisId = his.battle || his.id;
+    const modIndex = { application: 'local.armor_inspector', battles: [{ id: '1000-aaaaaaaaaaaa', map: 'Prokhorovka', hits: 3, startedAt: new Date(2026, 11, 16, 21, 46).getTime() / 1000 }] };
+    function hitsPage(o) {
+      let granted = false, grant = null;
+      const prompts = [];
+      const ctx = { Promise, Date, URL, setTimeout, clearTimeout, console, indexedDB: null, location: { href: '' } };
+      ctx.window = ctx;
+      ctx.document = { documentElement: { getAttribute: () => null }, body: {},
+        currentScript: { src: 'file:///C:/G/mods/configs/local.armor_inspector/web/battle/build-page.js' },
+        createElement: () => ({ remove() {} }),
+        head: { appendChild(script) {   // local-data.js reads data/index.js by a script tag: the mod's index
+          setImmediate(() => { if (/data\/index\.js/.test(script.src)) ctx.ArmorInspectorData.receive(['index', JSON.parse(JSON.stringify(modIndex))]); script.onload(); });
+        } } };
+      if (o.game) ctx.BullbaHost = { game: true };
+      ctx.BullbaGameFolder = { supported: () => true, stored: async () => (granted ? GF.reader(top3) : null),
+        open: (opt) => { prompts.push(opt); return new Promise((r) => { grant = (yes) => { granted = !!yes; RF.forget(); r(yes ? GF.reader(top3) : null); }; }); },
+        worker: () => null, scripts: async () => ({}) };
+      ctx.BullbaReplayFiles = RF; ctx.BattleBuild = { FORMAT: 1 }; ctx.BattleNames = { identity: (t) => ({ type: t }) };
+      vm.createContext(ctx);
+      vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'web/local-data.js'), 'utf8'), ctx);
+      vm.runInContext(page, ctx);
+      return { D: ctx.ArmorInspectorData, B: ctx.BullbaBuiltBattle, prompts, grant: (yes) => grant(yes) };
+    }
+    const tick = () => new Promise((r) => setTimeout(r, 20));
+    const P = hitsPage({});
+    let idx = await P.D.index();
+    ok(idx.battles.length === 1 && idx.battles[0].id === '1000-aaaaaaaaaaaa', 'his case: before the folder the mod\'s battles at once, his battle not invented', idx.battles.map((b) => b.id));
+    ok(typeof P.B.ask === 'function', 'Hits has a way to ask for the game folder (BullbaBuiltBattle.ask)');
+    const asking = P.B.ask();
+    await tick();
+    ok(P.prompts.length === 1 && P.prompts[0].what === 'Bullba Hits' && P.prompts[0].later === true, 'the page asks with the one panel, in Hits\' name, dismissable', P.prompts);
+    ok(P.B.ask() === asking && P.prompts.length === 1, 'asked once a visit');
+    idx = await P.D.index();
+    ok(idx.battles.length === 1, 'the panel still open: the list as it was');
+    P.grant(true);
+    ok((await asking) === true, 'allowed: the page is told');
+    idx = await P.D.index();
+    ok(idx.battles[0].id === hisId && idx.battles[0].fromReplay && idx.battles[0].map === 'Prokhorovka' && idx.battles.some((b) => b.id === '1000-aaaaaaaaaaaa'),
+      'allowed: his battle is the newest row, the mod\'s still listed', idx.battles.map((b) => [b.id, b.startedAt, !!b.fromReplay]));
+    const Dm = hitsPage({});
+    const dismissed = Dm.B.ask(); await tick(); Dm.grant(false);
+    ok((await dismissed) === false && (await Dm.D.index()).battles.length === 1, 'dismissed: nothing else changes');
+    const G = hitsPage({ game: true });
+    ok((await G.B.ask()) === false && G.prompts.length === 0, 'in the game: no panel');
+    // where the page goes once allowed (the pure rule) and app.js running it
+    const route = require('../web/shot-route.js');
+    ok(typeof route.newestAfterFolder === 'function', 'the rule exists: shot-route.js newestAfterFolder');
+    ok(route.newestAfterFolder({}, { mode: 'battles', picked: false }) === true, 'opened on a battle by itself: the newest battle opens');
+    ok(route.newestAfterFolder({ battle: '1000-aaaaaaaaaaaa' }, { mode: 'battles', picked: false }) === false, 'a battle named by the address keeps priority');
+    ok(route.newestAfterFolder({}, { mode: 'battles', picked: true }) === false, 'a battle or hit the player chose stays');
+    ok(route.newestAfterFolder({ vehicle: 'ussr-R04_T-34' }, { mode: 'vehicles', picked: false }) === false, 'the Vehicles list stays');
+    const app = fs.readFileSync(path.join(__dirname, '..', 'web/app.js'), 'utf8');
+    ok(/BullbaBuiltBattle\.ask\(\)/.test(app) && /if\(host\.game\|\|/.test(app.slice(app.indexOf('function askFolder'), app.indexOf('function askFolder') + 300)), 'app.js asks outside the game only (askFolder)');
+    ok(/BullbaShotRoute\.newestAfterFolder\(fragment\(\),\{mode:sidebarMode,picked:userPicks>0\}\)/.test(app), 'app.js refresh runs the rule after the folder is allowed');
+    ok(/var id=jump\?battles\[0\]\.id:/.test(app), 'app.js refresh opens the newest row when the rule says so');
+    ok(/if\(Date\.now\(\)<until\|\|folderAsking\)setTimeout\(look,250\)/.test(app), 'a battle named by the address waits while the folder is being asked');
+    ok(/openPage\(\);\s*askFolder\(\);/.test(app), 'the page asks at start, after its first list');
+  }
   console.log('test_replay_catalogue: ' + checks + ' passed, 0 failed');
 })().catch((e) => { console.error(e); process.exit(1); });

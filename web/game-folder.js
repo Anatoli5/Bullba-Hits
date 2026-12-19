@@ -7,7 +7,9 @@
    reading only stays so until the user clicks allowSaving's control (saveControl) - never a prompt of its own.
      BullbaGameFolder.open(o)      -> Promise<reader>: the stored folder when the browser still allows it, else the prompt
                                       (o.parent: where it stands - the place of the page's "cannot read" message; o.what:
-                                      the page's own name for the words) until a right folder is given
+                                      the page's own name for the words; o.reads: what it reads, 'the replays and maps' by
+                                      default; o.later: a "Not now" that closes it, resolving null) until a right folder
+                                      is given
      BullbaGameFolder.stored()     -> Promise<reader | null>: the stored folder only, no prompt (null: not allowed now)
      BullbaGameFolder.reader(h)    -> the reader over a directory handle: {size(path), read(path, offset, length) ->
                                       Promise<Uint8Array>, list(dir) -> names, stat(path) -> {size, mtime, dir} | null,
@@ -293,11 +295,18 @@
   /* the panel; resolves with the reader once a right folder is given (and allowed) */
   function prompt(o) {
     style();
-    var likely = likelyPath(), what = o.what || 'Bullba Replays';
+    var likely = likelyPath(), what = o.what || 'Bullba Replays', reads = o.reads || 'the replays and maps';
     var box = el('div', 'gf-ask'); box.setAttribute('role', 'dialog'); box.setAttribute('aria-label', 'The game folder');
     (o.parent || document.body).appendChild(box);
     return new Promise(function (resolve) {
       function done(h) { box.remove(); db().put(KEY, h).catch(function () { /* kept for this visit only */ }); resolve(current = reader(h)); }
+      // o.later (18.12, Bullba Hits: a page that works without the folder): "Not now" closes the panel, the promise gives null
+      function later(row) {
+        if (!o.later) return;
+        var no = el('button', 'gf-link', 'Not now');
+        no.onclick = function () { box.remove(); resolve(null); };
+        row.append(no);
+      }
       function fill(again) {
         box.replaceChildren();
         var err = el('p', 'gf-err');
@@ -310,7 +319,7 @@
           // a folder allowed for reading only before: the box as the user left it (never ticked for him)
           var sv = saveBox(again.wantWrite);
           box.append(el('h2', null, 'Allow reading the game folder'),
-            el('p', null, what + ' reads the replays and maps from "' + again.name + '", as last time. Your browser asks once a visit.'), sv);
+            el('p', null, what + ' reads ' + reads + ' from "' + again.name + '", as last time. Your browser asks once a visit.'), sv);
           var allow = el('button', 'gf-go', 'Allow'), other = el('button', 'gf-link', 'Choose another folder');
           allow.onclick = async function () {
             try {
@@ -320,7 +329,7 @@
             } catch (e) { err.textContent = 'Not allowed: ' + (e && e.message || e); }
           };
           other.onclick = function () { fill(null); };
-          var ar = el('div', 'gf-row'); ar.append(allow, other);
+          var ar = el('div', 'gf-row'); ar.append(allow, other); later(ar);
           box.append(ar, err);
           return;
         }
@@ -350,7 +359,7 @@
           if (!c.ok) { err.textContent = c.why; return; }
           done(h);
         };
-        var row = el('div', 'gf-row'); row.append(go);
+        var row = el('div', 'gf-row'); row.append(go); later(row);
         box.append(row, err);
       }
       kept().then(async function (h) {

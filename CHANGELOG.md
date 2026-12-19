@@ -2,6 +2,10 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.61 (2026-12-18)
+
+- Bullba Hits outside the game asks for the game folder, as Bullba Replays does (with a "Not now"); the battles recorded by the mod are listed meanwhile. Once the folder is allowed, the battles that exist only as replays join the list and the newest battle opens - unless you already chose a battle or a hit, or a link named one.
+
 ## 1.60 (2026-12-18)
 
 - Bullba Replays shows its own version on the top line, as Bullba Hits does; the version of the mod that wrote the records is added only when it differs.

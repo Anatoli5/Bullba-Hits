@@ -13,6 +13,8 @@
      BullbaBuiltBattle.list(index) -> Promise<[summary]>: outside the game, the game folder's replays the index lacks, as
        battle list rows {id, map, startedAt, vehicle, gameplay, battleType, results, fromReplay: true}; [] without a
        folder. The replay list is the page's one catalogue (replay-files.js shared), shared with Replays.
+     BullbaBuiltBattle.ask() -> Promise<bool>: outside the game, the game folder asked for with the one panel (once a
+       visit); true when it was allowed through it (app.js askFolder then reads the list again).
    The battle is the expanded one Hits reads (BattleAssemble's shape, 'source' 'replay', 'builtBy' {page, defs}). */
 (function () {
   'use strict';
@@ -161,6 +163,20 @@
     else { m = /^(\d{4})-(\d{1,2})-(\d{1,2}) (\d{1,2}):(\d{1,2})(?::(\d{1,2}))?/.exec(String(text || '')); if (!m) return null; y = +m[1]; mo = +m[2]; d = +m[3]; }
     return new Date(y, mo - 1, d, +m[4], +m[5], +(m[6] || 0)).getTime() / 1000;
   }
+  // 18.12 (the owner's case on 1.60: Hits from its desktop icon, the last battle only in a replay, nothing asked): outside
+  // the game Hits asks for the game folder as Replays does - the one panel (game-folder.js open, in Hits' name, with a
+  // "Not now") - once a visit, without holding the page (the mod's battles are listed meanwhile). true: allowed now through
+  // the panel (the caller reads the list again); false: in the game, no such browser, already allowed (the first list had
+  // the replays), dismissed.
+  var asked = null;
+  function ask() {
+    if (asked) return asked;
+    if (game() || !window.BullbaGameFolder || !window.BullbaReplayFiles || !BullbaGameFolder.supported || !BullbaGameFolder.supported()) return (asked = Promise.resolve(false));
+    return (asked = BullbaGameFolder.stored().then(function (rd) {
+      if (rd) return false;
+      return BullbaGameFolder.open({ parent: document.body, what: 'Bullba Hits', reads: 'the replays', later: true }).then(function (r) { return !!r; });
+    }).catch(function () { return false; }));
+  }
   async function list(index) {
     var place = await folder();
     if (!place) return [];
@@ -178,5 +194,5 @@
     });
     return out;
   }
-  window.BullbaBuiltBattle = { obtain: obtain, list: list, epoch: epoch };
+  window.BullbaBuiltBattle = { obtain: obtain, list: list, ask: ask, epoch: epoch };
 }());

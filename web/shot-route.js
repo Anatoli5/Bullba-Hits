@@ -59,6 +59,14 @@
     var type = last && last.vehicle && last.vehicle.type;
     return type && idOf(String(type)) === String(params.vehicle) ? 'battles' : 'vehicle';
   }
+  // AFTER THE GAME FOLDER IS ALLOWED (18.12, the owner's case: Hits outside the game, his last battle only in a replay):
+  // the battles that exist only as replays join the list; the page goes to the newest battle, as at its start (178), only
+  // when it had opened on a battle by itself - no battle named by the address (openShot keeps it), the Hits list shown
+  // (`s.mode`, app.js sidebarMode), nothing the player chose since the start (`s.picked`: a battle, a hit, a shooter).
+  function newestAfterFolder(params, s) {
+    params = params || {}; s = s || {};
+    return !params.battle && s.mode === 'battles' && !s.picked;
+  }
   // WHERE BULLBA HITS OPENS FROM REPLAYS (BACKLOG 171, the user 13.12: the top line's Hits entry): the player's own shot
   // that hit, the last one at or before the moment the replay shows (`now`, the playback clock), else the battle's first;
   // null when he hit nothing (Hits then opens on the battle). `rows`: the shots panel's rows of his vehicle
@@ -73,7 +81,7 @@
     });
     return last || first;
   }
-  var api = {parse:parse,encode:encode,match:match,opening:opening,waitsIndex:waitsIndex,ownShot:ownShot};
+  var api = {parse:parse,encode:encode,match:match,opening:opening,waitsIndex:waitsIndex,ownShot:ownShot,newestAfterFolder:newestAfterFolder};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.BullbaShotRoute = api;
 }());

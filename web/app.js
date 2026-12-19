@@ -144,7 +144,13 @@
   // A vehicle picked and still on its way (its token; 0: none): the game may take seconds to export it. Another PICK takes
   // its place (scenePick) - not a switch of the side panel, which used to end the wait (03.10).
   var vehicleGeneration=0,vehiclePick=0,vehicleCache=Object.create(null),vehicleOrder=[];
-  function scenePick(){++vehicleGeneration;vehiclePick=0;}
+  // userPicks: the scene picks the player made since the start (a battle, a hit, a shooter, a swap) - the game folder's
+  // late battles move the page to the newest only while it is 0 (askFolder, BullbaShotRoute.newestAfterFolder).
+  // folderAsking: the game folder's panel is up (openShot waits for a named battle meanwhile); folderSeq / newestAfter:
+  // the folder's allowing, and the list read after it that may go to the newest battle (refresh).
+  // folderJump: the page is going to that newest battle - its build from the replay says so over the hit still on screen.
+  var userPicks=0,folderAsking=false,folderSeq=0,newestAfter=0,folderJump=false;
+  function scenePick(){++vehicleGeneration;vehiclePick=0;userPicks++;}
   // Nothing on the scene and nothing on its way to it: only then a read nobody asked the scene for may fill it.
   function sceneFree(){return !activeHit&&!vehiclePick;}
   var listIds=null,listMarks=null,listRoles=null,lastFragment=null;
@@ -736,7 +742,7 @@
     // the battle list may still be on its way (the page's first read): its row is waited for
     (function look(){
       if(lastShot!==key)return;
-      if(![].some.call($('battles').options,function(o){return o.value===id;})){if(Date.now()<until)setTimeout(look,250);else message('This battle is not in the Bullba Hits list.');return;}
+      if(![].some.call($('battles').options,function(o){return o.value===id;})){if(Date.now()<until||folderAsking)setTimeout(look,250);else message('This battle is not in the Bullba Hits list.');return;}
       var picker=$('battles');picker.value=id;syncBattlePick();
       (current&&current.id===id?Promise.resolve():loadBattle(id,false,'pick')).then(function(){
         if(lastShot!==key||!current||current.id!==id)return;
@@ -8510,8 +8516,11 @@
   var pollHow=null;
   function refresh(how){
     if(how)pollHow=how;
-    if(polling)return Promise.resolve();polling=true;
+    if(polling)return Promise.resolve();polling=true;var seq=folderSeq;
     return ArmorInspectorData.index().then(function(index){var pv=pageVersion();recordsVersion=index.version||'';topLine.setVersion(BullbaTopLine.versionText(pv,index.version));if(index.application!=='local.armor_inspector'||!Array.isArray(index.battles))throw new Error('Invalid battle list');verdictStatus();
+      // The first list read after the game folder was allowed (askFolder): the newest battle when the page had opened on one
+      // by itself (the rule: shot-route.js); a read begun before the allowing does not count.
+      var jump=false;if(newestAfter&&newestAfter===seq){newestAfter=0;jump=BullbaShotRoute.newestAfterFolder(fragment(),{mode:sidebarMode,picked:userPicks>0});}
       var revs=index.battles.some(function(b){return b&&b.rev;});
       var stamp=(revs?'':String(index.updatedAt||''))+':'+index.battles.map(function(b){return b.id+'/'+b.hits+'/'+(b.rev||'')+(b.stale?'/stale':'');}).join(',');if(stamp===indexStamp)return;indexStamp=stamp;
       var battles=index.battles,prior=$('battles').value;$('battles').replaceChildren();
@@ -8525,7 +8534,7 @@
         // battles' to clear; the read made for the Hits list alone writes nothing on the scene.
         if(activeHit?!activeHit.vehicle:!vehiclePick&&pollHow!=='list'){++generation;sceneCleared();renderHits();message('New hits appear here after a battle.');warnings([]);return;}
         renderHits();return;}
-      battles.forEach(function(b){var option=node('option',new Date(b.startedAt*1000).toLocaleDateString('en-GB')+' \u00b7 '+b.map+(b.hits!=null?' \u00b7 '+b.hits:''));option.value=b.id;$('battles').appendChild(option);});var id=battles.some(function(b){return b.id===prior;})?prior:battles[0].id;$('battles').value=id;
+      battles.forEach(function(b){var option=node('option',new Date(b.startedAt*1000).toLocaleDateString('en-GB')+' \u00b7 '+b.map+(b.hits!=null?' \u00b7 '+b.hits:''));option.value=b.id;$('battles').appendChild(option);});var id=jump?battles[0].id:battles.some(function(b){return b.id===prior;})?prior:battles[0].id;if(jump&&id!==prior)folderJump=true;$('battles').value=id;
       renderBattleList();syncBattlePick();
       // The open battle is as it was (its revision): nothing to read. A vehicle of it shown without its model yet is looked
       // for again - that fallback used to come back only with a read of the battle another publish caused.
@@ -8546,8 +8555,10 @@
   // its words stand on an empty scene while the builder works, and go when it is done.
   var buildWords=false;
   ArmorInspectorData.buildProgress(function(text){
-    if(text&&!activeHit&&!vehiclePick){buildWords=true;message(text,true);}
-    else if(!text&&buildWords){buildWords=false;if(!activeHit)message('');}
+    // 18.12: also over a hit on screen while the page goes to the newest battle after the game folder was allowed
+    // (folderJump) - the build takes seconds and the old hit stood there with no sign of work
+    if(text&&(!activeHit||folderJump)&&!vehiclePick){buildWords=true;message(text,true);}
+    else if(!text&&buildWords){buildWords=false;if(!activeHit||folderJump)message('');folderJump=false;}
   });
   try{viewer=new ArmorViewer($('viewport'));}catch(e){message('WebGL unavailable: '+e.message);}
   if(viewer)viewer.setAutoFrame($('auto-frame').checked); // OFF by default (user, 22.09; it was on since 18.09)
@@ -10591,6 +10602,21 @@
   // The catalogue is read once at start when the fragment names a vehicle, whatever the remembered mode is.
   restoreSidebar();
   openPage();
+  askFolder();
+  // 18.12.2026 (the owner's case on 1.60: Hits from its desktop icon, his last battle played without the mod - only its
+  // replay holds it - and the page asked nothing): outside the game the page asks for the game folder with the panel
+  // Replays shows (build-page.js ask), the mod's battles listed meanwhile. Allowed: the list is read again - the battles
+  // that exist only as replays join it - and refresh goes to the newest when the rule says so. Dismissed: nothing changes.
+  function askFolder(){
+    if(host.game||!window.BullbaBuiltBattle||!BullbaBuiltBattle.ask)return;
+    folderAsking=true;
+    BullbaBuiltBattle.ask().then(function(allowed){
+      folderAsking=false;
+      if(!allowed)return;
+      newestAfter=++folderSeq;indexStamp=null;
+      (function again(){if(polling)return void setTimeout(again,200);refresh();})();
+    },function(){folderAsking=false;});
+  }
   // The first open (BACKLOG 178): the mods list button's 'hangar=1' fragment waits for the battle index - the hangar's
   // vehicle being the newest battle's own opens that battle's hits (the Hits list, as a page opened on no vehicle),
   // any other opens the Vehicles list on it as before (BullbaShotRoute.opening owns the rule). Every other fragment
