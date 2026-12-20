@@ -65,40 +65,38 @@ def digest(path):
     return h.hexdigest()
 
 
-def changelog_section(version, text=None):
-    """The bullet list under '## <version> (date)' in CHANGELOG.md; the release is refused without it."""
-    lines = (text if text is not None else (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')).splitlines()
-    start = next((i for i, l in enumerate(lines) if l.startswith('## ' + version + ' ') or l.strip() == '## ' + version), None)
+def short_notes(version):
+    """The release notes of <version>: the few main changes under '## <version>' in RELEASE_NOTES.md, ending with
+    "Multiple bug fixes." where there were others. Not the CHANGELOG: its every item is too much for a release page
+    (user, 20.12: only the main changes, the rest is "multiple bug fixes")."""
+    path = ROOT / 'RELEASE_NOTES.md'
+    lines = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
+    start = next((i for i, l in enumerate(lines) if l.strip() == '## ' + version), None)
     if start is None:
-        raise RuntimeError('CHANGELOG.md has no section for ' + version + '; write it (rename Unreleased) before releasing')
+        raise RuntimeError('RELEASE_NOTES.md has no "## ' + version + '" section; write the few main changes there first')
     body = []
     for l in lines[start + 1:]:
         if l.startswith('## '):
             break
         body.append(l)
-    text = '\n'.join(body).strip()
-    if not text:
-        raise RuntimeError('CHANGELOG.md section for ' + version + ' is empty')
-    return text
+    items = [l for l in body if l.startswith('- ')]
+    if not items:
+        raise RuntimeError('RELEASE_NOTES.md section ' + version + ' has no items')
+    if len(items) > MAX_ITEMS:
+        raise RuntimeError('RELEASE_NOTES.md section ' + version + ' has ' + str(len(items)) + ' items; keep at most '
+                           + str(MAX_ITEMS) + ' main ones and put the rest as "Multiple bug fixes."')
+    return '\n'.join(body).strip()
 
 
-def with_unreleased(version, text, published):
-    """The notes of <version>: its own section, then - each under its own heading - the sections of the builds after the
-    newest published release that were never released themselves (1.02 after the release of 1.0 carries 1.01's)."""
-    names = [l[3:].split(' ')[0] for l in text.splitlines() if l.startswith('## ')]
-    parts = [changelog_section(version, text)]
-    for name in (names[names.index(version) + 1:] if version in names else []):
-        if name in published: break
-        parts.append('### ' + name + ' (not released on its own)\n\n' + changelog_section(name, text))
-    return '\n\n'.join(parts)
+MAX_ITEMS = 8
 
 
 tag = 'v' + VERSION
 report = json.loads((ROOT / 'dist' / 'build.json').read_text(encoding='utf-8'))
 head = report.get('commit')
+changelog = short_notes(VERSION)
 if '--notes' in sys.argv:
-    # Only the notes of a release already out are rewritten (below): no tag is made, the build is not checked.
-    changelog = changelog_section(VERSION)
+    pass  # Only the notes of a release already out are rewritten (below): no tag is made, the build is not checked.
 else:
     if not head:
         raise RuntimeError('dist/build.json names no commit (a build of before 24.09); build again with tools/build.py')
@@ -106,9 +104,6 @@ else:
         raise RuntimeError('This build skipped tools/check.py (--skip-check); build again with the check, or pass --allow-unchecked')
     if not git('branch', '-r', '--contains', head):
         raise RuntimeError('The build commit ' + head[:10] + ' is not on the remote; push it before releasing')
-    # The notes are the CHANGELOG of the build commit, not of the working copy.
-    published = set(r['tag_name'].lstrip('v') for r in api('/repos/' + OWNER + '/' + NAME + '/releases?per_page=100'))
-    changelog = with_unreleased(VERSION, git('show', head + ':CHANGELOG.md'), published)
 # Two files: the Setup.exe and the script installer's ZIP (tools/build_script_installer.py; it replaced the
 # sources ZIP of tools/package.py from 1.50 on - Smart App Control may refuse our unsigned exe, the script installer
 # runs none). The bare .wotmod and the licences are inside the ZIP's payload; the sources are GitHub's own tag
@@ -123,12 +118,9 @@ if digest(wotmod) != report['sha256']:
     raise RuntimeError('dist/*.wotmod does not match dist/build.json; rebuild first')
 
 repo = '/repos/' + OWNER + '/' + NAME
-notes = ['Bullba Hits ' + VERSION + u' \u2014 WoT PC ' + client_version.REALM + ' ' + client_version.VERSION + '.', '', changelog, '', '### Files', '',
-         '**' + assets[0].name + u'** \u2014 the installer. Works alongside other mod packs: used with Aslain\'s, others are expected to work. Keeps your recorded battles.', '',
-         '**' + assets[1].name + u'** \u2014 the same files without an installer program, for when Windows (Smart App Control) refuses the Setup: close the game, unpack the folder anywhere, double-click `Install.cmd`. It holds the `.wotmod` for a manual install too (`payload\\mods\\' + client_version.VERSION + '\\`), the README and licences. The sources are the source code archives below.', '',
-         'SHA-256:']
-notes += ['- `' + a.name + '`: `' + digest(a) + '`' for a in assets]
-notes += ['- `' + wotmod.name + '` (inside the archive): `' + report['sha256'] + '`']
+notes = ['Bullba Hits ' + VERSION + u' \u2014 WoT PC ' + client_version.REALM + ' ' + client_version.VERSION + '.', '', changelog, '',
+         '**' + assets[0].name + u'** \u2014 the installer.',
+         '**' + assets[1].name + u'** \u2014 if Windows blocks the installer: unpack, close the game, run `Install.cmd`.']
 existing_tag = None if '--notes' in sys.argv else api(repo + '/git/ref/tags/' + tag, missing=True)
 if '--notes' in sys.argv:
     pass
@@ -139,7 +131,7 @@ elif (existing_tag.get('object') or {}).get('sha') != head:
                        + ', the artefacts were built from ' + head[:10] + '; refusing to publish them under it')
 existing = api(repo + '/releases/tags/' + tag, missing=True)
 if '--notes' in sys.argv:
-    # Rewrite the notes of the published release from the current CHANGELOG section; assets and tag stay.
+    # Rewrite the notes of the published release from RELEASE_NOTES.md; assets and tag stay.
     if existing is None:
         raise RuntimeError('Release ' + tag + ' does not exist; nothing to update')
     api(existing['url'], 'PATCH', {'body': '\n'.join(notes)})
