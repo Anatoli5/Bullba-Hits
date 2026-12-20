@@ -1,5 +1,5 @@
 """Publish the built installer as a GitHub release: tag v<VERSION> on the commit the build was made from, attach
-Setup.exe and the sources/manual-install ZIP.
+Setup.exe and the script installer's ZIP.
 
 The tag goes on dist/build.json's commit (tools/build.py builds only from a clean tree and records it), never on
 whatever HEAD is now: the published files and the tagged sources are one and the same (audit QA-03, 24.09 - v0.7.40
@@ -109,11 +109,12 @@ else:
     # The notes are the CHANGELOG of the build commit, not of the working copy.
     published = set(r['tag_name'].lstrip('v') for r in api('/repos/' + OWNER + '/' + NAME + '/releases?per_page=100'))
     changelog = with_unreleased(VERSION, git('show', head + ':CHANGELOG.md'), published)
-# Two files, named so that GitHub's alphabetical asset list shows the installer first ("Setup" < "Sources").
-# The bare .wotmod is inside the ZIP; it is not attached on its own any more (user, 19.09: a pile of files nobody
-# can explain).
+# Two files: the Setup.exe and the script installer's ZIP (tools/build_script_installer.py; it replaced the
+# sources ZIP of tools/package.py from 1.50 on - Smart App Control may refuse our unsigned exe, the script installer
+# runs none). The bare .wotmod and the licences are inside the ZIP's payload; the sources are GitHub's own tag
+# archives. Not more files (user, 19.09: a pile of files nobody can explain).
 named = 'BullbaHits-' + VERSION + '-WoT-' + client_version.VERSION   # the client in the name: WoT-Base W17
-assets = [ROOT / 'dist' / (named + '-Setup.exe'), ROOT / 'dist' / (named + '-Sources-and-manual-install.zip')]
+assets = [ROOT / 'dist' / (named + '-Setup.exe'), ROOT / 'dist' / ('BullbaHits-' + VERSION + '-Install.zip')]
 wotmod = ROOT / 'dist' / ('local.armor_inspector_' + VERSION + '.wotmod')
 for asset in assets + [wotmod]:
     if not asset.is_file():
@@ -124,7 +125,7 @@ if digest(wotmod) != report['sha256']:
 repo = '/repos/' + OWNER + '/' + NAME
 notes = ['Bullba Hits ' + VERSION + u' \u2014 WoT PC ' + client_version.REALM + ' ' + client_version.VERSION + '.', '', changelog, '', '### Files', '',
          '**' + assets[0].name + u'** \u2014 the installer. Works alongside other mod packs: used with Aslain\'s, others are expected to work. Keeps your recorded battles.', '',
-         '**' + assets[1].name + u'** \u2014 the `.wotmod` files for a manual install (copy them into `mods\\' + client_version.VERSION + '\\`), the sources, README and licences.', '',
+         '**' + assets[1].name + u'** \u2014 the same files without an installer program, for when Windows (Smart App Control) refuses the Setup: close the game, unpack the folder anywhere, double-click `Install.cmd`. It holds the `.wotmod` for a manual install too (`payload\\mods\\' + client_version.VERSION + '\\`), the README and licences. The sources are the source code archives below.', '',
          'SHA-256:']
 notes += ['- `' + a.name + '`: `' + digest(a) + '`' for a in assets]
 notes += ['- `' + wotmod.name + '` (inside the archive): `' + report['sha256'] + '`']
