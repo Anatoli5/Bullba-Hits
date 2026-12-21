@@ -242,6 +242,53 @@ $r | ConvertTo-Json -Depth 4
             log = sorted((cfg / 'installer').glob('script-install-*.log'))[-1].read_text(encoding='utf-8-sig')
             self.assertIn('Chosen: program True, shortcut Bullba Hits False, shortcut Bullba Replays False', log)
 
+    def test_the_program_file_held_by_an_open_window(self):
+        """The user's case, 21.12.2026 (BACKLOG 215): the Bullba Hits window was open while 1.66 - the first build in a
+        while with a changed program file - was installed; Windows does not let a running program's file be replaced,
+        and the install stopped half way ('Install failed after files were written'). A running file can be renamed:
+        the installer sets it aside in its backups, puts the new one, finishes, and the open window keeps running."""
+        if subprocess.run(['tasklist', '/FI', 'IMAGENAME eq WorldOfTanks.exe'], capture_output=True, text=True).stdout.count('WorldOfTanks.exe'):
+            self.skipTest('the game runs: install.ps1 refuses by design')
+        ping = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'ping.exe'
+        if not ping.is_file(): self.skipTest('no ping.exe to stand for a running program')
+        import hashlib
+        sha = lambda b: hashlib.sha256(b).hexdigest().upper()
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg, game = Path(tmp) / 'pkg', Path(tmp) / 'game'
+            cfg = game / 'mods' / 'configs' / 'local.armor_inspector'
+            (game / 'res' / 'packages').mkdir(parents=True)
+            (game / 'version.xml').write_text('<version.xml><version>v.9.9.9.9 #1</version><meta><realm>NA</realm></meta></version.xml>')
+            files = {'mods\\{MODS}\\local.armor_inspector_9.99.wotmod': (b'PK mod', ''),
+                     'mods\\configs\\local.armor_inspector\\Viewer.html': (b'<html>viewer', ''),
+                     'mods\\configs\\local.armor_inspector\\app\\BullbaHits.exe': (b'MZ new', 'program')}
+            for rel, (data, _) in files.items():
+                (pkg / 'payload' / rel).parent.mkdir(parents=True, exist_ok=True)
+                (pkg / 'payload' / rel).write_bytes(data)
+            (pkg / 'manifest.json').write_text(json.dumps({
+                'version': '9.99', 'client': 'v.9.9.9.9', 'realm': 'NA', 'mod': 'local.armor_inspector_9.99.wotmod',
+                'defaultGameFolder': str(game),
+                'files': [{'path': rel, 'sha256': sha(data), 'retainOnUninstall': True, 'onlyIfAbsent': False, 'task': task}
+                          for rel, (data, task) in files.items()]}), encoding='utf-8')
+            shutil.copyfile(SCRIPT, pkg / 'install.ps1')
+            exe = cfg / 'app' / 'BullbaHits.exe'
+            exe.parent.mkdir(parents=True)
+            shutil.copyfile(ping, exe)
+            old = exe.read_bytes()
+            running = subprocess.Popen([str(exe), '-n', '120', '127.0.0.1'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, creationflags=0x08000000)  # no window
+            try:
+                done = run_ps(pkg / 'install.ps1', str(game), '-Program', 'yes', '-HitsShortcut', 'no', '-ReplaysShortcut', 'no')
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual(exe.read_bytes(), b'MZ new', 'the new program is in place')
+                self.assertIsNone(running.poll(), 'the open window keeps running')
+                aside = [p for p in (cfg / 'installer' / 'backups').rglob('BullbaHits.exe')]
+                self.assertEqual(len(aside), 1, 'the running file is set aside in the backups, never deleted')
+                self.assertEqual(aside[0].read_bytes(), old)
+                self.assertEqual(list(cfg.rglob('*.bullba-tmp')), [], 'no temporary file left')
+                self.assertIn('reopen', done.stdout, 'the player is told that an open window runs the earlier program until reopened')
+            finally:
+                running.kill(); running.wait(timeout=20)
+
     def test_only_the_hits_shortcut(self):
         script = ps_function('Set-BullbaShortcuts') + r'''
 $ErrorActionPreference = 'Stop'

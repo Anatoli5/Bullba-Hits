@@ -118,6 +118,7 @@ function Set-BullbaShortcuts {
 # end Set-BullbaShortcuts
 
 $written = 0
+$inUse = 0
 $same = 0
 $kept = 0
 $moved = 0
@@ -283,7 +284,20 @@ try {
         $tmp = $dest + '.bullba-tmp'
         Copy-Item -LiteralPath $source -Destination $tmp -Force
         $script:Wrote = $true
-        Move-Item -LiteralPath $tmp -Destination $dest -Force
+        try { Move-Item -LiteralPath $tmp -Destination $dest -Force }
+        catch {
+            # 21.12.2026 (BACKLOG 215): a file a running program holds (an open Bullba Hits window holds
+            # app\BullbaHits.exe) cannot be replaced, but Windows lets it be renamed: it is set aside in the
+            # backups - never deleted - and the new one takes its place; the open window keeps running the earlier one.
+            if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw }
+            $aside = Join-Path (Join-Path $backupRoot ('in-use-' + $stamp)) $entry.path
+            $asideDir = Split-Path -Path $aside -Parent
+            if (-not (Test-Path -LiteralPath $asideDir -PathType Container)) { New-Item -ItemType Directory -Path $asideDir -Force | Out-Null }
+            Move-Item -LiteralPath $dest -Destination $aside
+            Move-Item -LiteralPath $tmp -Destination $dest
+            $inUse = $inUse + 1
+            Note ('in use ' + $entry.path + ' -> ' + $aside)
+        }
         $written = $written + 1
         Note ('wrote  ' + $entry.path)
     }
@@ -348,6 +362,7 @@ try {
     Write-Host ('  written ' + $written + ', already the same ' + $same + ', kept ' + $kept + ', earlier recorders moved to backups ' + $moved + ', not chosen ' + $leftOut)
     Write-Host ('  records, models and other mods verified unchanged: ' + $guard.Count + ' files')
     if ($viewerBackup) { Write-Host ('  previous viewer files: ' + $viewerBackup) }
+    if ($inUse -gt 0) { Write-Host '  The Bullba Hits window was open during the update: close and reopen it to get the new program.' }
     Write-Host ('  log: ' + $logPath)
     foreach ($line in $shortcuts) { Write-Host ('  ' + $line) }
     $shell = Join-Path $configRoot 'app\BullbaHits.exe'
