@@ -5,12 +5,14 @@
 // it in web/game-folder.js. Measured 19.12 on the owner's machine: outputs/webview2-probe-2026-12-19.md.
 //
 //   BullbaHits.exe [hits | replays]       the page: Viewer.html (default) or Replays.html beside the program's folder
+//   BullbaHits.exe [replays] <file.wotreplay>   (21.12.2026, BACKLOG 209: a replay dropped on the icon) Replays opens and
+//                                         plays it; its folder becomes the other folder of replays (ReplayFolders)
 //   dev overrides: --game <folder>  --pages <folder holding Viewer.html>  --profile <folder>
 //                  --selftest <log>  hidden, read-only, a fresh profile; ends by itself within 20 s, exit 0 = passed
 //
 // Where things are: the program in <game>/mods/configs/local.armor_inspector/app/ (CFG/app); the game is four folders
 // up and must hold version.xml; the pages are CFG's own. The browser profile, the window's place and the log are in
-// %LOCALAPPDATA%\Bullba Hits\. The program holds no mod version: a mod build never rebuilds it (tools/build_shell.py),
+// %LOCALAPPDATA%\Bullba Hits\ (21.12: also replays-folder.txt, the replay folders' choice). The program holds no mod version: a mod build never rebuilds it (tools/build_shell.py),
 // because every new unsigned file is a new Smart App Control verdict.
 // Compiled by .NET Framework's own csc (C# 5: no string interpolation, no ?., no expression-bodied members).
 using System;
@@ -39,7 +41,15 @@ class Options
 {
     public string Page = "hits";          // hits | replays
     public string Game, Pages, Profile, SelfTest;
+    public string Open;                   // a replay file to open (its full path): checked to exist, .wotreplay
     public string Error;
+
+    // 21.12.2026 (BACKLOG 209): the only files the program takes from outside - an existing .wotreplay
+    public static bool IsReplay(string p)
+    {
+        try { return p != null && p.EndsWith(".wotreplay", StringComparison.OrdinalIgnoreCase) && File.Exists(p); }
+        catch (Exception) { return false; }
+    }
 
     public static Options Parse(string[] args)
     {
@@ -57,8 +67,18 @@ class Options
                 else if (low == "--profile") o.Profile = v;
                 else o.SelfTest = v;
             }
+            else if (low.EndsWith(".wotreplay"))
+            {
+                // a replay dropped on a shortcut comes as its path; more than one: the first is opened
+                string full = null;
+                try { full = Path.GetFullPath(a); } catch (Exception) { }
+                if (o.Open != null) continue;
+                if (IsReplay(full)) o.Open = full;
+                else o.Error = "Bullba Replays could not find the replay file:\r\n" + a;
+            }
             else o.Error = "Unknown argument: " + a;
         }
+        if (o.Open != null) o.Page = "replays";   // a replay opens in Replays, whichever shortcut it was dropped on
         return o;
     }
     public string PageFile { get { return Page == "replays" ? "Replays.html" : "Viewer.html"; } }
@@ -69,7 +89,7 @@ class Options
 static class Program
 {
     public static Options Opt;
-    public static string Exe, Game, Pages, Home, LogPath;
+    public static string Exe, Game, Pages, Home, LogPath, Pending;
     public static int ExitCode;
 
     [DllImport("shell32.dll")]
@@ -100,6 +120,10 @@ static class Program
         Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Bullba Hits");
         try { Directory.CreateDirectory(Home); } catch (Exception) { }
         LogPath = Opt.SelfTest != null ? Path.GetFullPath(Opt.SelfTest) : Path.Combine(Home, "shell.log");
+        // the self-test keeps its replay folders' choice apart from the player's
+        ReplayFolders.File_ = Opt.SelfTest != null ? Path.Combine(Path.GetTempPath(), "bullba-shell-selftest-replays-" + Process.GetCurrentProcess().Id + ".txt")
+            : Path.Combine(Home, "replays-folder.txt");
+        ReplayFolders.Load();
         Log("---- " + Opt.Name + " shell started: " + string.Join(" ", args) + " (" + Exe + ")");
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -122,8 +146,15 @@ static class Program
             string key = Opt.Page + "." + Hash(Game.ToLowerInvariant());
             bool first;
             Mutex one = new Mutex(true, "Local\\Bullba.Shell." + key, out first);
+            // a replay dropped on the icon while the window is open: its path left for that window, which takes it on the signal
+            Pending = Path.Combine(Home, "open-" + key + ".txt");
             if (!first)
             {
+                if (Opt.Open != null)
+                {
+                    try { File.WriteAllText(Pending, Opt.Open); Log("replay handed to the open window: " + Opt.Open); }
+                    catch (Exception e) { Log("could not hand the replay over: " + e.Message); }
+                }
                 try
                 {
                     EventWaitHandle show = EventWaitHandle.OpenExisting("Local\\Bullba.Shell.Show." + key);
@@ -134,6 +165,7 @@ static class Program
                 catch (Exception e) { Log("already open, could not signal it: " + e.Message); }
                 return 0;
             }
+            try { File.Delete(Pending); } catch (Exception) { }   // a word left by a window that is gone
             EventWaitHandle wake = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\Bullba.Shell.Show." + key);
             int code = Run(wake);
             GC.KeepAlive(one);
@@ -163,6 +195,7 @@ static class Program
         Log("WebView2 runtime " + version);
         ShellForm form = new ShellForm(wake);
         Application.Run(form);
+        if (Opt.SelfTest != null) { try { File.Delete(ReplayFolders.File_); } catch (Exception) { } }
         Log("---- closed, exit " + ExitCode);
         return ExitCode;
     }
@@ -205,7 +238,9 @@ class ShellForm : Form
     readonly Stopwatch clock = Stopwatch.StartNew();
     CoreWebView2Environment env;
     CoreWebView2 core;
-    int folderAsks, permissionPrompts;
+    int folderAsks, permissionPrompts, replayAsks;
+    string pendingOpen;      // a replay to open, until the page asks for the replay folders
+    bool pageAsked;          // the page now shown asked for them: a replay dropped later goes to it at once
     string profile;
     System.Windows.Forms.Timer deadline;
 
@@ -228,6 +263,7 @@ class ShellForm : Form
             Bounds = new Rectangle(-32000, -32000, 1280, 800);
         }
         else Place.Restore(this);
+        if (Program.Opt.Open != null) { ReplayFolders.Adopt(Program.Opt.Open); pendingOpen = Program.Opt.Open; Program.Log("replay from the command line: " + pendingOpen); }
         Load += OnLoad;
         FormClosing += delegate { if (!test) Place.Save(this); };
     }
@@ -304,6 +340,11 @@ class ShellForm : Form
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
         BringToFront();
+        // a replay dropped on the icon meanwhile (Program.Main left its path)
+        string p = null;
+        try { if (Program.Pending != null && File.Exists(Program.Pending)) { p = File.ReadAllText(Program.Pending).Trim(); File.Delete(Program.Pending); } }
+        catch (Exception e) { Program.Log("could not take the handed replay: " + e.Message); }
+        if (p != null) OpenReplay(p, "icon");
     }
 
     // ---- what the page may reach ------------------------------------------------------------------------------------
@@ -325,7 +366,7 @@ class ShellForm : Form
 
     void OnNavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs a)
     {
-        if (Inside(a.Uri) || a.Uri == "about:blank") return;
+        if (Inside(a.Uri) || a.Uri == "about:blank") { pageAsked = false; return; }
         a.Cancel = true;
         Program.Log("navigation kept out of the window: " + a.Uri);
         if (Web(a.Uri) && !test) Program.OpenOutside(a.Uri);
@@ -365,11 +406,115 @@ class ShellForm : Form
                 core.PostWebMessageAsJson("{\"bullbaFolder\":0,\"id\":" + id + "}");
             }
         }
+        else if (json.Contains("\"bullbaShell\":\"replays\""))
+        {
+            Match m = Regex.Match(json, "\"id\":(\\d+)"), d = Regex.Match(json, "\"do\":\"(state|game|other|pick)\"");
+            string id = m.Success ? m.Groups[1].Value : "0", what = d.Success ? d.Groups[1].Value : "state";
+            replayAsks++;
+            if (what == "pick")
+            {
+                // the system's folder window, after this handler (a modal loop inside a WebView2 event is not safe)
+                if (test) PostReplays(id, true, null);
+                else BeginInvoke(new MethodInvoker(delegate { PickFolder(id); }));
+                return;
+            }
+            if (what == "game" || (what == "other" && ReplayFolders.There()))
+            {
+                ReplayFolders.Use = what;
+                ReplayFolders.Save();
+            }
+            string open = null;
+            if (what == "state")
+            {
+                pageAsked = true; open = pendingOpen;
+                if (!test) pendingOpen = null;   // the self-test asks for it itself, beside the page
+            }
+            PostReplays(id, false, open);
+        }
+        else if (json.Contains("\"bullbaShell\":\"drop\""))
+        {
+            // a file dropped on the window: its path from the browser's own File object, never from the page's words
+            string path = null;
+            try
+            {
+                if (a.AdditionalObjects != null)
+                    foreach (object x in a.AdditionalObjects)
+                    {
+                        CoreWebView2File f = x as CoreWebView2File;
+                        if (f != null) { path = f.Path; break; }
+                    }
+            }
+            catch (Exception ex) { Program.Log("drop: no file path: " + ex.Message); }
+            if (!Options.IsReplay(path)) { Program.Log("drop refused: " + (path ?? "no file")); return; }
+            OpenReplay(path, "window");
+        }
         else if (test && json.Contains("\"bullbaSelfTest\""))
         {
             Program.Log("page: " + json);
-            if (json.Contains("\"bullbaSelfTest\":\"done\"")) End(SelfTest.Judge(json, folderAsks, permissionPrompts) ? 0 : 1);
+            if (json.Contains("\"bullbaSelfTest\":\"done\"")) End(SelfTest.Judge(json, folderAsks, permissionPrompts, replayAsks) ? 0 : 1);
         }
+    }
+
+    // ---- the replays of another folder (21.12.2026, BACKLOG 209) ----------------------------------------------------------
+    // {"bullbaShell":"replays","id":n,"do":"state"|"game"|"other"|"pick"} -> {"bullbaReplays":1,"id":n,"use":"game"|"other",
+    // "path","name","missing","cancelled","open"} with the other folder's handle, READ ONLY, when it is there. A replay
+    // dropped on the icon or the window makes its folder the other one and comes as "open" (its name): with the page's
+    // next "state", or at once (id 0) when the page already asked. The page reaches no other path: a folder is only the
+    // one picked in the system's window or the folder of an existing .wotreplay the system or a drop gave the program.
+    void PostReplays(string id, bool cancelled, string open)
+    {
+        string other = ReplayFolders.Other;
+        bool there = ReplayFolders.There();
+        string json = "{\"bullbaReplays\":1,\"id\":" + id + ",\"use\":\"" + (ReplayFolders.Use == "other" && there ? "other" : "game") + "\"";
+        if (other != null) json += ",\"path\":" + Json(other) + ",\"name\":" + Json(ReplayFolders.Name()) + (there ? "" : ",\"missing\":true");
+        if (cancelled) json += ",\"cancelled\":true";
+        if (open != null) json += ",\"open\":" + Json(Path.GetFileName(open));
+        json += "}";
+        try
+        {
+            if (there)
+            {
+                CoreWebView2FileSystemHandle h = env.CreateWebFileSystemDirectoryHandle(other, CoreWebView2FileSystemHandlePermission.ReadOnly);
+                core.PostWebMessageAsJson(json, new List<object> { h });
+            }
+            else core.PostWebMessageAsJson(json);
+            Program.Log("replay folders told: " + json);
+        }
+        catch (Exception ex) { Program.Log("ERROR replay folder handle: " + ex.Message); }
+    }
+
+    // a replay file from the command line, the icon or the window: its folder becomes the other one, the page opens it
+    void OpenReplay(string path, string how)
+    {
+        if (!Options.IsReplay(path)) { Program.Log("not a replay file, ignored (" + how + "): " + path); return; }
+        string full = Path.GetFullPath(path);
+        ReplayFolders.Adopt(full);
+        Program.Log("replay dropped on the " + how + ": " + full);
+        if (core != null && pageAsked) PostReplays("0", false, full);
+        else pendingOpen = full;
+    }
+
+    void PickFolder(string id)
+    {
+        string chosen = null;
+        try { chosen = FolderPicker.Choose(this, ReplayFolders.There() ? ReplayFolders.Other : FolderPicker.Downloads()); }
+        catch (Exception ex) { Program.Log("ERROR the folder window: " + ex.Message); }
+        if (chosen == null || !Directory.Exists(chosen)) { PostReplays(id, true, null); return; }
+        ReplayFolders.Other = chosen; ReplayFolders.Use = "other"; ReplayFolders.Save();
+        Program.Log("replay folder chosen: " + chosen);
+        PostReplays(id, false, null);
+    }
+
+    static string Json(string s)
+    {
+        StringBuilder b = new StringBuilder("\"");
+        foreach (char c in s)
+        {
+            if (c == '"' || c == '\\') b.Append('\\').Append(c);
+            else if (c < ' ') b.Append("\\u").Append(((int)c).ToString("x4"));
+            else b.Append(c);
+        }
+        return b.Append('"').ToString();
     }
 
     void End(int code)
@@ -414,19 +559,43 @@ static class SelfTest
           r.versionXmlBytes = (await rd.read('version.xml')).length;
         }
       } catch (e) { r.error = String(e && e.message || e); }
+      // 21.12 (BACKLOG 209): the replay folders' question, asked here itself (any page version): an answer, and with a
+      // replay given on the command line its name and its folder's handle - read only - that reads the file
+      try {
+        var rp = await new Promise(function (ok) {
+          var id = 900001, t = setTimeout(function () { ok(null); }, 4000);
+          chrome.webview.addEventListener('message', function (e) { var d = e.data; if (d && d.bullbaReplays != null && d.id === id) { clearTimeout(t); ok({ d: d, h: e.additionalObjects && e.additionalObjects[0] }); } });
+          say({ bullbaShell: 'replays', id: id, do: 'state' });
+        });
+        r.replaysAnswer = !!rp;
+        if (rp) {
+          r.replaysUse = rp.d.use; r.replaysOpen = rp.d.open || null; r.replaysHandle = !!(rp.h && rp.h.kind === 'directory');
+          if (rp.h && rp.d.open) {
+            r.replaysRead = await rp.h.queryPermission({ mode: 'read' });
+            r.replaysWrite = await rp.h.queryPermission({ mode: 'readwrite' });
+            r.replaysFileBytes = (await (await rp.h.getFileHandle(rp.d.open)).getFile()).size;
+          }
+        }
+      } catch (e) { r.replaysError = String(e && e.message || e); }
       setTimeout(function () { r.counts = n; r.panelsNow = document.querySelectorAll('.gf-ask').length; r.title = document.title; say({ bullbaSelfTest: 'done', result: r }); }, 3000);
     }, 500);
   });
 })();";
 
-    public static bool Judge(string json, int folderAsks, int prompts)
+    public static bool Judge(string json, int folderAsks, int prompts, int replayAsks)
     {
         bool ok = json.Contains("\"read\":\"granted\"") && json.Contains("\"source\":\"shell\"")
             && json.Contains("\"picker\":0") && json.Contains("\"requestPermission\":0") && json.Contains("\"panel\":0")
             && json.Contains("\"panelsNow\":0") && prompts == 0 && folderAsks > 0;
-        Program.Log("SELFTEST " + (ok ? "PASSED" : "FAILED") + ": folder asks of the page to the shell " + folderAsks +
-            ", browser permission requests " + prompts);
-        return ok;
+        // the replay folders: answered; a replay given: its name, its folder readable and NOT writable, the file read
+        bool replays = json.Contains("\"replaysAnswer\":true") && replayAsks > 0 && !json.Contains("\"replaysError\"");
+        if (Program.Opt.Open != null)
+            replays = replays && json.Contains("\"replaysOpen\":\"" + Path.GetFileName(Program.Opt.Open).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"")
+                && json.Contains("\"replaysUse\":\"other\"") && json.Contains("\"replaysRead\":\"granted\"")
+                && !json.Contains("\"replaysWrite\":\"granted\"") && Regex.IsMatch(json, "\"replaysFileBytes\":[1-9]");
+        Program.Log("SELFTEST " + (ok && replays ? "PASSED" : "FAILED") + ": folder asks of the page to the shell " + folderAsks +
+            ", browser permission requests " + prompts + ", replay folder questions " + replayAsks + (replays ? "" : " (replay folders FAILED)"));
+        return ok && replays;
     }
 }
 
@@ -465,6 +634,145 @@ static class NoRuntime
         f.AcceptButton = open; f.CancelButton = close;
         f.Controls.AddRange(new Control[] { text, link, open, close });
         f.ShowDialog();
+    }
+}
+
+// The replay folders of Bullba Replays (21.12.2026, BACKLOG 209), kept in %LOCALAPPDATA%\Bullba Hits\replays-folder.txt:
+// "use=game|other" (which folder the list shows) and "other=<path>" (the one other folder: picked in the system's window
+// or the folder of a replay dropped on the program). A later part in the game may read the same file.
+static class ReplayFolders
+{
+    public static string File_;
+    public static string Use = "game", Other;
+
+    public static void Load()
+    {
+        try
+        {
+            foreach (string line in File.ReadAllLines(File_))
+            {
+                int i = line.IndexOf('=');
+                if (i < 0) continue;
+                string k = line.Substring(0, i).Trim(), v = line.Substring(i + 1).Trim();
+                if (k == "use") Use = v == "other" ? "other" : "game";
+                else if (k == "other" && v.Length > 0) Other = v;
+            }
+        }
+        catch (Exception) { }
+    }
+
+    public static void Save()
+    {
+        try { File.WriteAllText(File_, "use=" + Use + "\r\nother=" + (Other ?? "") + "\r\n"); }
+        catch (Exception e) { Program.Log("could not keep the replay folders: " + e.Message); }
+    }
+
+    public static bool There()
+    {
+        try { return Other != null && Directory.Exists(Other); } catch (Exception) { return false; }
+    }
+
+    // the folder's own name ('Downloads'); a drive's root: its path
+    public static string Name()
+    {
+        string n = Path.GetFileName(Other.TrimEnd('\\', '/'));
+        return string.IsNullOrEmpty(n) ? Other : n;
+    }
+
+    // a replay file's folder becomes the other one, and the list shows it
+    public static void Adopt(string replay)
+    {
+        Other = Path.GetDirectoryName(Path.GetFullPath(replay));
+        Use = "other";
+        Save();
+    }
+}
+
+// The system's folder window (the Vista-style one, IFileOpenDialog with FOS_PICKFOLDERS) for the other folder of replays.
+static class FolderPicker
+{
+    [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]
+    class FileOpenDialogCom { }
+
+    [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IFileDialog
+    {
+        [PreserveSig] int Show(IntPtr parent);
+        void SetFileTypes(uint count, IntPtr specs);
+        void SetFileTypeIndex(uint index);
+        void GetFileTypeIndex(out uint index);
+        void Advise(IntPtr events, out uint cookie);
+        void Unadvise(uint cookie);
+        void SetOptions(uint options);
+        void GetOptions(out uint options);
+        void SetDefaultFolder(IShellItem item);
+        void SetFolder(IShellItem item);
+        void GetFolder(out IShellItem item);
+        void GetCurrentSelection(out IShellItem item);
+        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string name);
+        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
+        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string label);
+        void GetResult(out IShellItem item);
+        void AddPlace(IShellItem item, int where);
+        void SetDefaultExtension([MarshalAs(UnmanagedType.LPWStr)] string ext);
+        void Close(int hr);
+        void SetClientGuid(ref Guid guid);
+        void ClearClientData();
+        void SetFilter(IntPtr filter);
+    }
+
+    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem
+    {
+        void BindToHandler(IntPtr bindContext, ref Guid handler, ref Guid iid, out IntPtr result);
+        void GetParent(out IShellItem parent);
+        void GetDisplayName(uint form, [MarshalAs(UnmanagedType.LPWStr)] out string name);
+        void GetAttributes(uint mask, out uint attributes);
+        void Compare(IShellItem other, uint hint, out int order);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern int SHCreateItemFromParsingName([MarshalAs(UnmanagedType.LPWStr)] string path, IntPtr bindContext,
+        [MarshalAs(UnmanagedType.LPStruct)] Guid iid, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
+    [DllImport("shell32.dll")]
+    static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
+
+    const uint PICK_FOLDERS = 0x20, FORCE_FILE_SYSTEM = 0x40, PATH_MUST_EXIST = 0x800, FILE_SYSTEM_PATH = 0x80058000;
+    const int CANCELLED = unchecked((int)0x800704C7);
+
+    // the folder picked, or null (closed without a choice)
+    public static string Choose(IWin32Window owner, string start)
+    {
+        IFileDialog d = (IFileDialog)new FileOpenDialogCom();
+        try
+        {
+            uint o;
+            d.GetOptions(out o);
+            d.SetOptions(o | PICK_FOLDERS | FORCE_FILE_SYSTEM | PATH_MUST_EXIST);
+            d.SetTitle("Choose a folder of replays");
+            d.SetOkButtonLabel("Choose folder");
+            IShellItem at;
+            if (start != null && Directory.Exists(start) && SHCreateItemFromParsingName(start, IntPtr.Zero, typeof(IShellItem).GUID, out at) == 0) d.SetFolder(at);
+            int hr = d.Show(owner != null ? owner.Handle : IntPtr.Zero);
+            if (hr == CANCELLED) return null;
+            if (hr != 0) throw new COMException("the folder window failed", hr);
+            IShellItem item;
+            d.GetResult(out item);
+            string path;
+            item.GetDisplayName(FILE_SYSTEM_PATH, out path);
+            return path;
+        }
+        finally { Marshal.ReleaseComObject(d); }
+    }
+
+    // the player's Downloads folder (where a replay from elsewhere usually lies), or null
+    public static string Downloads()
+    {
+        IntPtr p;
+        if (SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero, out p) != 0) return null;
+        try { return Marshal.PtrToStringUni(p); } finally { Marshal.FreeCoTaskMem(p); }
     }
 }
 

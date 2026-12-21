@@ -2,7 +2,7 @@
  *
  *   node tests/page/shot_view.cjs
  *
- * 1. The mod's code makes the viewer's inputs, as tests/page/playback_page.cjs does (tests/py27/playback_job.py --stage under
+ * 1. The mod's code makes the viewer's inputs (tests/py27/playback_job.py --stage under
  *    the client's python27.dll, tests/fixtures-local/playback-2026-11-18); beside them the battle Bullba Hits published from
  *    this replay (tests/fixtures-local/shot-view-2026-11-19: data/battles/<id>.js with every hit's replayScene, the shared
  *    definitions it names, the models beyond the first fixture's - copies of the game folder's files) and data/index.js
@@ -40,7 +40,7 @@ function copyDir(from, to) {
   }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// the game's channel (web/host.js window.jsHostQuery) answering as the mod, as tests/page/playback_page.cjs does
+// the game's channel (web/host.js window.jsHostQuery) answering as the mod
 const HOST = `(function () {
   // the test seam of tests/page/gpu_bounce.cjs: WEBGL_debug_renderer_info hidden, so Hits' software-WebGL guard (a performance
   // gate, not a correctness one) lets SwiftShader run Hits' composition; nothing in web/ is changed for the test
@@ -226,7 +226,7 @@ async function until(page, expr, ms) {
       ' s, the hit at ' + (stopped ? stopped.hitT.toFixed(3) : '-') + ' s; the eye ' + gap.toFixed(2) + ' m from the tracer’s start, zoom x' + first.lens.zoom.toFixed(2) + '; shell ' + JSON.stringify(heat.shell) + '; aim ' + heat.aim +
       ' (headless software WebGL)');
     // A REPLAY FILE WITH NO HITS BATTLE (the owner, 19.11: the shot view for any replay the viewer opens): the same battle as
-    // a file of the viewer's list ('f-' id, its playback file copied under it, as playback_page.cjs copies one), no Hits battle
+    // a file of the viewer's list ('f-' id, its playback file copied under it), no Hits battle
     // of it in the index. The row's click asks the mod 'prepareBattle' with the file's id; the mod's route (Exporter.
     // request_battle -> request_replay_battle -> the 'replay' job: tests/py27/replay_file_battle.py) makes the battle from the
     // replay; here the stand-in mod answers that request with what that route writes - the battle file Bullba Hits made from

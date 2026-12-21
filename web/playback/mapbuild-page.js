@@ -464,7 +464,9 @@
       // older builder's map (1.24: the scenario buildings were not drawn, the map of 1.23 came from here)
       if (rec && rec.client === o.client && rec.builder === MapBuild.VERSION) {
         var g = await getAll(db, [rec.keys.arena, rec.keys.map]);
-        if (g[rec.keys.arena] && g[rec.keys.map] && fitsRenderer(g[rec.keys.map], o.maxTexture)) {
+        // 21.12: a non-square map built before glob.pz (Paris' black ground) is built again under its new keys
+        if (MapBuild.arenaStale(g[rec.keys.arena])) T.staleGlob = true;
+        else if (g[rec.keys.arena] && g[rec.keys.map] && fitsRenderer(g[rec.keys.map], o.maxTexture)) {
           var kinds0 = MapBuild.kindRecordKeys(g[rec.keys.map].trees.kinds), at0 = atlasOf(g[rec.keys.map]);
           var n = await hydrated(db, g[rec.keys.map]);
           if (n === null) { await drop(db, rec.keys.map); T.kindsMissing = true; }   // built again below
@@ -487,12 +489,13 @@
         if (sv.entry) {
           progress('Reading the stored map...');
           var sr = await build(o, null, null, false, null, look, sv.entry);
-          if (!sr.error) {
+          if (!sr.error && MapBuild.arenaStale(sr.arena)) { T.staleGlob = true; S.miss = 'stored map built before 21.12 on a non-square map'; }   // built again below
+          else if (!sr.error) {
             S.hit = true; S.how = sv.how; S.by = sv.entry.by; S.products = sr.store.products; S.packs = sr.store.packs; S.readMs = Math.round(sr.store.ms);
             T.storeRead = performance.now() - t; T.total = performance.now() - t0;
             return done({ arena: sr.arena, map: sr.map, info: { source: 'store', keys: sv.entry.keys, builtAt: sv.entry.at, times: T, worker: sr.times } }, null);
           }
-          S.miss = 'stored map unreadable: ' + String(sr.error).split('\n')[0];
+          else S.miss = 'stored map unreadable: ' + String(sr.error).split('\n')[0];
         } else S.miss = sv.why;
       }
       var storeHeld = storeKeysHeld(look);

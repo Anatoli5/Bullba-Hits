@@ -29,6 +29,7 @@ BACKTICKED = re.compile(r'`([^`\n]+)`')
 def documents():
     """The documents whose backticked paths must exist: the entry rules, the map top, the rules, the map parts."""
     docs = [ROOT / 'AGENTS.md', MAP, ROOT / 'docs' / 'RULES.md'] + sorted(PARTS_DIR.glob('*.md'))
+    docs += sorted((ROOT / '.claude' / 'rules').glob('*.md'))  # the rules of one part of the project (20.12.2026)
     return [d for d in docs if d.is_file()]
 
 

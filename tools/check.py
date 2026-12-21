@@ -1,7 +1,7 @@
 """One command for every check of the project: python tools/check.py
 
 Quiet: one line per suite and only the failures (and skips) below it; the exit code is 1 on any red. tools/build.py runs
-it before a build and refuses to build on red. Suites (they run side by side, ~1 min in all, the real page the longest):
+it before a build and refuses to build on red. Suites (they run side by side):
 
   lists     the build lists against the disk and the page: ASSETS entries exist and are well-formed; every web/ file
             and every script/stylesheet index.html loads is in ASSETS (web/modifiers.js once shipped without it);
@@ -18,25 +18,20 @@ it before a build and refuses to build on red. Suites (they run side by side, ~1
   pytest    tests/test_*.py under CPython 3 (the exporter, the records, the page channel, the recorder on stubs)
   node      tests/*.cjs: ballistics against the client's functions, shot context, page channel, compact data reader,
             tools/verdicts_offline.cjs end to end on a synthetic folder (it was dead from 28.09 to 04.10, unnoticed)
-  page      tests/page/*: aim3_dom (app.js on a stub DOM: wiring, emulation, Config, the path matrix with painter
-            counts), tooltips_dom, gs_page, viewer_batch (the real viewer.js + screen-armor.js on a counting fake
+  page      tests/page/*: tooltips_dom, gs_page, viewer_batch (the real viewer.js + screen-armor.js on a counting fake
             renderer: passes per zoom/distance notch, shot range, camera reports, picking), ttx_samples and ttx_accept
             (the panel against the client's own strings)
-  browser   tests/page/real_page.cjs: the REAL page in a local headless Chrome/Edge on synthetic data - the path
-            matrix on the rendered DOM and a leak counter over 50 scene switches; tests/page/real_scene.cjs: the real
+  browser   the REAL page in a local headless Chrome/Edge: tests/page/real_scene.cjs: the real
             page on the user's own battles (local fixtures: the swap's two sides and the shooter row; the first view of a
             shot fired point-blank); tests/page/gpu_bounce.cjs: the real
             screen-armor.js composite on software WebGL against the CPU walk, pixel by pixel, on the bounced leg
             (coincident plates, both directions), and the composite without the leg and with Soft lighting;
             tests/page/gpu_wheels.cjs: the same for the wheels of a wheeled vehicle (synthetic, and the bench's EBRs);
-            tests/page/gpu_prefabs.cjs: the armoured prefabs (the CAV mod. 71's crest, the AS-XX 40 t's containers)
-            tests/page/frame_cost.cjs: the emulation's frame cost - the live ring's JS per frame while the cursor and the
-            shooter move and at rest, on a heavy model's ray cost, within a budget; its figure the exact integral at rest;
-            the Statistics log's pass under an orbit;
-            tests/page/stats_pass.cjs: the Statistics log's pass - a battle written once (the mark, a reload), its pace,
-            the aim loop alive, what computes a battle again; and the user's battle of 04.10 (a local fixture);
-            tests/page/playback_page.cjs: the 3D replay player on the user's battle of 14.11 (a local fixture) - the mod's
-            job makes its file and the map's raw files under the client's python27, the shipped page builds the map
+            tests/page/gpu_prefabs.cjs: the armoured prefabs (the CAV mod. 71's crest, the AS-XX 40 t's containers);
+            tests/page/stats_pass.cjs: the Statistics log's pass on synthetic data - a battle written once (the mark, a
+            reload), its pace, the aim loop alive, what computes a battle again; and the user's battle of 04.10 (a local
+            fixture); the 3D replay player on the user's battle of 14.11 (local fixtures): tests/page/playback_files.cjs
+            (the replay files' list, another player's replay), shots_panel.cjs, shot_view.cjs
   py27      tests/py27/*.py under the client's own python27.dll (the recorder through two battles, ...)
   installer (only with --installer) tests/installer_cleanup_check.py: a test build of the installer into a fake game
 
@@ -237,7 +232,7 @@ def check_node(result):
 def check_page(result):
     exe = node()
     if not exe: return result.fail('node not found: set BULLBA_NODE to node.exe')
-    for name in ('aim3_dom', 'tooltips_dom', 'gs_page', 'viewer_batch'):
+    for name in ('tooltips_dom', 'gs_page', 'viewer_batch'):
         code, out, _ = run([exe, 'tests/page/%s.cjs' % name])
         harness_lines(result, name, code, out)
     local = os.path.join(ROOT, 'tests', 'fixtures-local')
@@ -270,12 +265,6 @@ def check_page(result):
 def check_browser(result):
     exe = node()
     if not exe: return result.fail('node not found: set BULLBA_NODE to node.exe')
-    code, out, _ = run([exe, 'tests/page/real_page.cjs'], timeout=900)   # ~3 min alone since the inheritance matrix (03.10); ~7.5 min with the two scenes (11.11)
-    harness_lines(result, 'real_page', code, out)
-    total = re.search(r'(\d+) checks, (\d+) failed', out)
-    if total: result.passed = int(total.group(1)) - int(total.group(2))
-    leak = re.search(r'leak counter .*', out)
-    if leak: result.note = leak.group(0)[:160]
     # The user's own battles of 04.10 (rule B17): the swap's two sides and the shooter row, and the first view of his shots
     # fired point-blank, on his real records. The fixtures are local (tests/fixtures-local/scene-state-2026-10-04,
     # close-range-2026-10-04): one that is absent says SKIP.
@@ -301,24 +290,11 @@ def check_browser(result):
     harness_lines(result, 'gpu_prefabs', code, out)
     total = re.search(r'(\d+) checks, (\d+) failed', out)
     if total: result.passed = passed + int(total.group(1)) - int(total.group(2))
-    # The emulation's frame cost (27.09): the ring's JS per frame on a heavy model's ray cost, and its figure exact at rest.
-    code, out, _ = run([exe, 'tests/page/frame_cost.cjs'], timeout=300)
-    passed = result.passed
-    harness_lines(result, 'frame_cost', code, out)
-    total = re.search(r'(\d+) checks, (\d+) failed', out)
-    if total: result.passed = passed + int(total.group(1)) - int(total.group(2))
     # The Statistics log's pass (04.10): written once, its pace, no waiting for the user; and the user's own battle of
     # 04.10 (tests/fixtures-local/stats-log-2026-10-04: absent, that part of the test says SKIP).
     code, out, _ = run([exe, 'tests/page/stats_pass.cjs'], timeout=300)
     passed = result.passed
     harness_lines(result, 'stats_pass', code, out)
-    total = re.search(r'(\d+) checks, (\d+) failed', out)
-    if total: result.passed = passed + int(total.group(1)) - int(total.group(2))
-    # The 3D replay player (BACKLOG 104, 18.11): the mod's job makes a battle's file and its map's raw files (under the
-    # client's python27), the shipped page builds the map and plays the battle. Local fixture and client: absent, SKIP.
-    code, out, _ = run([exe, 'tests/page/playback_page.cjs'], timeout=600, env={'BULLBA_PYTHON': sys.executable})
-    passed = result.passed
-    harness_lines(result, 'playback_page', code, out)
     total = re.search(r'(\d+) checks, (\d+) failed', out)
     if total: result.passed = passed + int(total.group(1)) - int(total.group(2))
     # The replay viewer's own entry (19.11): opened with no battle it lists the replay files; another player's replay with

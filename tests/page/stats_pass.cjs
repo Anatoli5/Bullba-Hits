@@ -20,7 +20,6 @@
  * tests/fixtures-local/stats-log-2026-10-04 (local, never committed; its make.py copies them from the installed mod's
  * data). With ⌖ on, the cursor on the scene and W held, his battle of 104 hits is opened: its 125 points are written
  * within 4 s, and after a reload none again. No fixture on this machine: that part says SKIP.
- * The pass while the scene is orbited, and the frames meanwhile: tests/page/frame_cost.cjs.
  *
  *   node tests/page/stats_pass.cjs [--verbose]      exit 0 pass, 1 fail, 77 skip (no browser installed)
  */
@@ -89,7 +88,8 @@ async function main() {
       while (Date.now() - t0 < (limit || 15000)) { const n = await ev('window.__lines.length'), s = await status();
         if (n !== last) { last = n; since = Date.now(); } else if (!/checking/.test(s) && Date.now() - since >= (quiet || 700)) return true; await sleep(50); } return false; };
     const reload = async () => { await page.send('Page.reload'); await sleep(150); await listed(); };
-    const openBattle = (id) => ev(`(() => { if (document.getElementById('battle-list').hidden) document.getElementById('battle-pick').click(); document.querySelector('#battle-list [data-id="${id}"]').click(); return true; })()`);
+    // The battle tile and its list are the top line's since 1.52 (web/topline.js: #bb-tl-battle, #bb-tl-menu).
+    const openBattle = (id) => ev(`(() => { if (document.getElementById('bb-tl-menu').hidden) document.getElementById('bb-tl-battle').click(); document.querySelector('#bb-tl-menu [data-id="${id}"]').click(); return true; })()`);
     const key = (type, code, k, vk) => page.send('Input.dispatchKeyEvent', {type: type, code: code, key: k, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk});
     // ⌖ on, the cursor on the middle of the scene, W held: the aim loop runs every frame without a pointer event.
     const aimAlive = async () => {

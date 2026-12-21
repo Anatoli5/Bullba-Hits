@@ -5,7 +5,9 @@ Smart App Control judges every unsigned EXE of ours by a cloud verdict and regul
 only a .cmd starting a .ps1 has nothing App Control can block. The payload and the checks are the
 ones tools/build_installer.py and installer/ArmorInspector.iss already produce (with the desktop shell in app/ since
 19.12.2026); missing here are the registry entry and the uninstaller. The two desktop shortcuts are made by install.ps1
-(Set-BullbaShortcuts) where PowerShell runs in FullLanguage mode.
+(Set-BullbaShortcuts) where PowerShell runs in FullLanguage mode. The program and each shortcut are the player's choice
+(20.12.2026, BACKLOG 205): install.ps1 asks with the window installer's task texts (fill, build_installer.CHOICES) and
+skips a file whose [Files] line carries Tasks: program (manifest 'task') when the program is not chosen.
 """
 import argparse
 import hashlib
@@ -49,7 +51,10 @@ def read_entries(files_iss,manifest):
         if digest(source)!=record['sha256']: raise ValueError('A payload source changed since the manifest was written: '+relative)
         if ('onlyifdoesntexist' in flags)!=bool(record['onlyIfAbsent']): raise ValueError('onlyIfAbsent disagrees with the flags: '+relative)
         if ('uninsneveruninstall' in flags)!=bool(record['retainOnUninstall']): raise ValueError('retainOnUninstall disagrees with the flags: '+relative)
-        entries.append((source,relative,record))
+        # the task the .iss installs it with (the program's files: Tasks: program); install.ps1 skips such a file
+        # when that choice is answered no
+        task=re.search(r'; Tasks: (\S+)',flags)
+        entries.append((source,relative,dict(record,task=task.group(1) if task else '')))
     if len(entries)!=len(manifest): raise ValueError('The manifest has entries files.iss does not list')
     return entries
 
@@ -61,6 +66,19 @@ def client_facts():
     folder=re.search(r'(?m)^DefaultDirName=(.+)$',text)
     if not folder: raise ValueError('Could not read the default folder from the .iss')
     return 'v.'+client_version.VERSION,client_version.REALM,folder.group(1).strip()
+
+
+def fill(data):
+    """A template of installer/script with the build's facts and the optional parts' texts (build_installer.CHOICES,
+    the wizard's [Tasks] wording) in place of {VERSION}, {CLIENT}, {MODS}, {PREVIOUS} and {CHOICE_<parameter>}."""
+    import build_installer
+    data=(data.replace(b'{VERSION}',VERSION.encode('ascii')).replace(b'{CLIENT}',client_version.LABEL[len('World of Tanks PC '):].encode('ascii'))
+          .replace(b'{MODS}',client_version.VERSION.encode('ascii'))
+          .replace(b'{PREVIOUS}',("', '".join(client_version.PREVIOUS)).encode('ascii')))
+    for _,parameter,text in build_installer.CHOICES:
+        if "'" in text: raise ValueError('A choice text would break install.ps1 quoting: '+text)
+        data=data.replace(('{CHOICE_'+parameter+'}').encode('ascii'),text.encode('ascii'))
+    return data
 
 
 def build():
@@ -87,13 +105,10 @@ def build():
               'note':'files[] is installer/generated/payload-manifest.json as a list; path is both the '
                      'destination under the game folder and the path inside payload\\.',
               'files':[{'path':relative,'sha256':record['sha256'],'retainOnUninstall':record['retainOnUninstall'],
-                        'onlyIfAbsent':record['onlyIfAbsent']} for _,relative,record in entries]}
+                        'onlyIfAbsent':record['onlyIfAbsent'],'task':record['task']} for _,relative,record in entries]}
     (out/'manifest.json').write_text(json.dumps(document,indent=2),encoding='utf-8')
     for name in TEMPLATES:
-        data=(ROOT/'installer/script'/name).read_bytes()
-        (out/name).write_bytes(data.replace(b'{VERSION}',VERSION.encode('ascii')).replace(b'{CLIENT}',client_version.LABEL[len('World of Tanks PC '):].encode('ascii'))
-                               .replace(b'{MODS}',client_version.VERSION.encode('ascii'))
-                               .replace(b'{PREVIOUS}',("', '".join(client_version.PREVIOUS)).encode('ascii')))
+        (out/name).write_bytes(fill((ROOT/'installer/script'/name).read_bytes()))
     # Every staged file takes the .wotmod's own time, so one build of the mod gives one archive
     # however often it is packed (same reason as in tools/build_installer.py).
     stamp=mod.stat().st_mtime

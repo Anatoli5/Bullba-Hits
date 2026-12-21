@@ -229,9 +229,10 @@
   // date column). Each row is a grid of its own and the in-game browser (CEF 109 = Chromium 109) has no subgrid (Chromium
   // 117), so the columns that must line up across rows take one width the list's owner sets once per render, as CSS
   // variables on the list (viewer.css .battle-option-vehicle, .battle-option-formats): --vt-name, the longest vehicle
-  // name of the list, and --fmt-w, the widest format mark (Replays). measure(el) -> its text's width in px (default:
-  // the canvas's measureText in the element's computed font - no layout needed, the list may be hidden). Nothing
-  // measured: the variable is removed and the CSS default stands. -> {name, format} px set (0 = removed)
+  // name of the list, --fmt-w, the widest players-per-team mark, and --tag-w, the widest mode tag (Replays). measure(el)
+  // -> its text's width in px (default: the canvas's measureText in the element's computed font - no layout needed, the
+  // list may be hidden). Nothing measured: the variable is removed and the CSS default stands. -> {name, format, tag} px
+  // set (0 = removed)
   var measureCtx=null;
   function textWidth(el){
     var text=el&&el.textContent||'';
@@ -245,7 +246,7 @@
   function fitColumns(list,measure){
     if(!list||!list.querySelectorAll||!list.style)return null;
     var m=measure||textWidth,out={};
-    [['name','--vt-name','.battle-option-vehicle .vt-name'],['format','--fmt-w','.battle-option-format']].forEach(function(k){
+    [['name','--vt-name','.battle-option-vehicle .vt-name'],['format','--fmt-w','.battle-option-format:not(.tag)'],['tag','--tag-w','.battle-option-format.tag']].forEach(function(k){
       var w=0;[].forEach.call(list.querySelectorAll(k[2]),function(e){w=Math.max(w,m(e)||0);});
       w=w>0?Math.ceil(w)+1:0;out[k[0]]=w;
       if(w)list.style.setProperty(k[1],w+'px');else list.style.removeProperty(k[1]);

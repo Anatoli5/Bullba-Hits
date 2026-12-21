@@ -55,7 +55,7 @@
 .shots-panel .filters button[aria-pressed=true]{background:var(--ctl-press);border-color:var(--ctl-frame-press)}
 .sp-list{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;padding:6px 0 0}
 /* the rows: Hits' tile colour at the one strength (Hits' own page keeps rows.css .hit opaque); pressed and hover as before */
-.shots-panel .hit:not([aria-pressed=true]){background-color:var(--ctl-fill)}
+.shots-panel .hit:not([aria-pressed=true]){background-color:var(--ctl-fill-solo)}
 /* 29.11 after 1.42 (the user): a row holds no vehicle tile (shots-panel.js rowEl, hit-rows.js o.tile false) - the outcome
    takes the row: the arrow at its left, the figure at its right, the time under the figure */
 .shots-panel .hit[data-tile=none] .hit-outcome{flex:1 1 auto;margin-left:0}
@@ -95,7 +95,7 @@
    at the row's height, or over the chip (playback.js pointShot, placeShotHits) - while Bullba Hits has that shot; one
    click on it opens the shot there (playback.js hitsLink). Over the list and the chips, so the way to it crosses nothing */
 .shot-hits{position:fixed;z-index:7;display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:22px;height:22px;padding:0;
-  background:var(--ctl-fill);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);box-shadow:0 1px 3px rgba(0,0,0,.6)}
+  background:var(--ctl-fill-solo);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);box-shadow:0 1px 3px rgba(0,0,0,.6)}
 .shot-hits[hidden]{display:none}
 .shot-hits:hover{background:var(--ctl-fill-hover);border-color:var(--ctl-frame-hover)}
 .shot-hits .sp-open{cursor:pointer}
@@ -103,13 +103,13 @@
 /* the team lists in Hits' dark tone: the compact tile for the vehicle, the nickname beside it, the small 'shots' button */
 /* Z12 (23.11): panel backgrounds scale with Settings > panel opacity (playback.html --panel-a, 1 = this look) */
 /* Z17 (23.11): Hits' tile colour (style.css .vehicle-row, rows.css .hit: #172330) at the panel opacity */
-.tlist .veh-tile{background-color:var(--ctl-fill)}
+.tlist .veh-tile{background-color:var(--ctl-fill-solo)}
 /* Z16 (23.11): the button is a small crosshair (the client's sight, drawn here), no word; its words are its tooltip */
 /* 29.11 after 1.42 (the user): the WHOLE button glows at the vehicle's shot and cools down over the shot chips' fade
    (--heat 1..0, shots-panel.js light/heat, from the replay's clock): a gold fill under the icon (an inset shadow paints
    over the background, under the icon) and a gold frame, each at --heat; the .25 s transition only smooths between the
    page's refreshes (4 a second) - the value itself is the replay clock's, so a pause holds it */
-.sp-btn{position:relative;flex:0 0 18px;width:18px;min-height:0;padding:0;font-size:0;line-height:0;background:rgba(23,35,48,.85);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);color:var(--muted);cursor:pointer;
+.sp-btn{position:relative;flex:0 0 18px;width:18px;min-height:0;padding:0;font-size:0;line-height:0;background:var(--ctl-fill-solo);border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);color:var(--muted);cursor:pointer;
   box-shadow:inset 0 0 0 9px rgba(234,195,110,calc(.55 * var(--heat, 0)));transition:box-shadow .25s linear}
 .sp-btn::before{content:"";position:absolute;left:50%;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;background:currentColor;
   -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Ccircle cx='6' cy='6' r='4' fill='none' stroke='%23000' stroke-width='1.4'/%3E%3Cpath d='M6 0v3.2M6 8.8V12M0 6h3.2M8.8 6H12' stroke='%23000' stroke-width='1.4'/%3E%3C/svg%3E") center/contain no-repeat;

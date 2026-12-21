@@ -19,6 +19,25 @@ import client_version
 import build_shell
 
 APP='mods/configs/local.armor_inspector/app/'
+# What the player may leave out (20.12.2026, BACKLOG 205): the desktop program and, only with it, each desktop shortcut.
+# The one owner of their wording for both installers: the wizard's [Tasks] (tasks_iss -> generated/tasks.iss) and
+# install.ps1's console questions and parameters (tools/build_script_installer.py fills {CHOICE_<param>} in). Every
+# choice is ticked / answered yes by default, and leaving one out removes nothing already installed.
+# (Inno task name - a child is parent\child -, install.ps1 parameter, the text shown.)
+PROGRAM_TASK='program'
+CHOICES=((PROGRAM_TASK,'Program','Install the Bullba Hits program that opens Bullba Hits and Bullba Replays outside the game'),
+         (PROGRAM_TASK+'\\hitsicon','HitsShortcut','Create a desktop shortcut for Bullba Hits'),
+         (PROGRAM_TASK+'\\replaysicon','ReplaysShortcut','Create a desktop shortcut for Bullba Replays'))
+
+
+def tasks_iss():
+    """[Tasks] lines: the program, ticked, can stay ticked with both shortcuts unticked (checkablealone); the two
+    shortcuts are its children, so Inno unticks them with it and never selects one without it."""
+    lines=[]
+    for task,_,text in CHOICES:
+        flags='; Flags: checkablealone' if task==PROGRAM_TASK else ''
+        lines.append('Name: "'+task+'"; Description: "'+text+'"; GroupDescription: "Outside the game:"'+flags)
+    return '\n'.join(lines)+'\n'
 
 
 def shell_payload(root=ROOT):
@@ -31,6 +50,16 @@ def shell_payload(root=ROOT):
 
 
 def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def files_line(source,relative,flags,sha256):
+    """One generated [Files] line (relative with '\\'). The shell's files (app\\) are installed only with the program
+    task and only when the game folder lacks these bytes (NotSame in the .iss): a running window holds its exe, and the
+    same bytes need no copy."""
+    extra=''
+    if relative.startswith(APP.replace('/','\\')):
+        extra='; Check: NotSame(\''+relative+'\', \''+sha256+'\'); Tasks: '+PROGRAM_TASK
+    return 'Source: "'+str(source)+'"; DestDir: "{app}\\'+relative.rpartition('\\')[0]+'"; DestName: "'+relative.rpartition('\\')[2]+'"; Flags: '+flags+extra
 
 
 # Files an earlier build of ours put into mods/configs/local.armor_inspector and the current build no longer ships.
@@ -126,12 +155,8 @@ def build(test=False,sign_command=None,require_signature=False,only=None):
     manifest={}
     for source,relative,keep,only_new in files:
         relative=relative.replace('/','\\')
-        dest,_,name=relative.rpartition('\\')
         flags='ignoreversion'+(' uninsneveruninstall' if keep else '')+(' onlyifdoesntexist' if only_new else '')
-        # the shell's files are written only when they differ (NotSame in the .iss): a running window holds its exe, and
-        # the same bytes need no copy
-        check='; Check: NotSame(\''+relative+'\', \''+digest(source)+'\')' if relative.startswith(APP.replace('/','\\')) else ''
-        lines.append('Source: "'+str(source)+'"; DestDir: "{app}\\'+dest+'"; DestName: "'+name+'"; Flags: '+flags+check)
+        lines.append(files_line(source,relative,flags,digest(source)))
         manifest[relative]={'sha256':digest(source),'retainOnUninstall':keep,'onlyIfAbsent':only_new}
         # Viewer files inside our own folder are replaced (no copy of the previous set is kept, 24.09);
         # only the version-named .wotmod is hash-checked, and a version is never rebuilt under its number.
@@ -140,6 +165,7 @@ def build(test=False,sign_command=None,require_signature=False,only=None):
     checks.append('end;')
     (generated/'files.iss').write_text('\n'.join(lines),encoding='utf-8-sig')
     (generated/'checks.iss').write_text('\n'.join(checks),encoding='utf-8-sig')
+    (generated/'tasks.iss').write_text(tasks_iss(),encoding='utf-8-sig')
     prefix='mods/configs/local.armor_inspector/'
     shipped=set(relative[len(prefix):] for _,relative,_,_ in files if relative.startswith(prefix))
     (generated/'retired.iss').write_text('\n'.join(retired_lines(shipped))+'\n',encoding='utf-8-sig')

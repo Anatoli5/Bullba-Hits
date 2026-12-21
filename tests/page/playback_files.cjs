@@ -151,8 +151,9 @@ const HOST = (files) => `(function () {
         asked[0].vehicles.length === 1 && asked[0].vehicles[0].type === MISSING.replace('-', ':') && typeof asked[0].vehicles[0].descr === 'string', JSON.stringify(asked));
       const sel = await page.evaluate("(() => { const s = document.getElementById('sel-battle'); return {value: s.value, groups: [].map.call(s.querySelectorAll('optgroup'), (g) => g.label)}; })()");
       check('the selector stands on the replay, files first', sel.value === other.id && sel.groups[0] === 'Replay files', JSON.stringify(sel));
-      // R5 in the game: the full-screen button asks the mod for the frameless view with the page's state
-      const fs = await page.evaluate("(() => { window.__host.length = 0; document.getElementById('fullscreen').click(); return new Promise((r) => setTimeout(() => r({host: window.__host.slice(), cam: MapBench.camera(), st: MapBench.state(), close: document.getElementById('close-view').hidden}), 100)); })()");
+      // R5 in the game: the full-screen button asks the mod for the frameless view with the page's state (the buttons are the
+      // top line's since 1.52: web/topline.js #bb-tl-full, #bb-tl-close)
+      const fs = await page.evaluate("(() => { window.__host.length = 0; document.getElementById('bb-tl-full').click(); return new Promise((r) => setTimeout(() => r({host: window.__host.slice(), cam: MapBench.camera(), st: MapBench.state(), close: document.getElementById('bb-tl-close').hidden}), 100)); })()");
       const cmd = (fs.host || []).filter((c) => c.action === 'fullscreen')[0] || {};
       const kv = {}; String(cmd.state || '').split('&').forEach((p) => { const i = p.indexOf('='); if (i > 0) kv[p.slice(0, i)] = p.slice(i + 1); });
       const camNums = String(kv.cam || '').split(',').map(Number);
@@ -170,7 +171,7 @@ const HOST = (files) => `(function () {
         Math.abs(back.cam.dist - 123) < 0.01 && Math.abs(back.cam.yaw - 0.5) < 1e-6 && back.st.speed === 2 && back.st.playing === false && back.warn === false, JSON.stringify(ready2 && ready2.error ? ready2 : back));
       // (headless Chrome enters the page's full screen but never finishes leaving it - no window to restore - so the way
       // out is checked as the call the button makes: document.exitFullscreen)
-      const inPage = await page2.evaluate("(async () => { const b = document.getElementById('fullscreen'), out = {};" +
+      const inPage = await page2.evaluate("(async () => { const b = document.getElementById('bb-tl-full'), out = {};" +
         " b.click(); await new Promise((r) => setTimeout(r, 1000)); out.on = document.fullscreenElement === document.documentElement; out.pressed = b.getAttribute('aria-pressed');" +
         " const exit = document.exitFullscreen.bind(document); out.exits = 0; document.exitFullscreen = function () { out.exits++; return exit(); };" +
         " b.click(); await new Promise((r) => setTimeout(r, 300)); return out; })()");

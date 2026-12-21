@@ -2,7 +2,7 @@
  *
  *   node tests/page/shots_panel.cjs
  *
- * 1. The mod's code makes the viewer's inputs, as tests/page/playback_page.cjs does: tests/py27/playback_job.py --stage
+ * 1. The mod's code makes the viewer's inputs: tests/py27/playback_job.py --stage
  *    <folder> under the client's own python27.dll (tests/fixtures-local/playback-2026-11-18): the battle file, its source
  *    (the kept stream.z), the client's definitions file.
  * 2. The page's own battle builder (web/playback/battle.js) under node builds the battle from them, as the viewer's worker

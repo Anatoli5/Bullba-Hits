@@ -311,10 +311,16 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   // the top line (BACKLOG 171, web/topline.css): the page's --panel-s through its own --panel
   ok(/\.bb-tl\{--bb-tl-s:var\(--panel-s/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8')), '#bb-tl: the panels\' strength');
   // 29.11 after 1.43: through the four states' normal fill (rows.css --ctl-fill = var(--tile))
-  for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])']) ok(bg(sel) === 'var(--ctl-fill)', sel + ': the tiles\' background', bg(sel));
+  // 21.12 (the user: the team tiles more see-through than the menus, the buttons beside them nearly solid): a thing that
+  // stands ALONE over the scene - a team tile, a shot chip, the shots button, a shot row, the Bullba Hits icon - is as dense
+  // as a tile inside a menu (a tile over the menu's panel = two layers of --panel-s): rows.css --solo-s, --ctl-fill-solo
+  const rowsCss = fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8');
+  ok(/--solo-s:calc\(var\(--panel-s\)\*\(2 - var\(--panel-s\)\)\)/.test(rowsCss) && /--ctl-fill-solo:rgba\(\d+,\d+,\d+,var\(--solo-s\)\)/.test(rowsCss), 'rows.css: the alone-over-the-scene strength from the one strength');
+  for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])', '.sp-btn', '.shot-hits', '.veh-chip']) ok(bg(sel) === 'var(--ctl-fill-solo)', sel + ': alone over the scene, a menu tile\'s density', bg(sel));
+  ok(!/background(?:-color)?:\s*rgba\(\d+,\d+,\d+,\.\d+\)/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')), 'shots-panel.css: no background with a fixed transparency');
   ok(/--ctl-fill:var\(--tile[,)]/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8')), 'rows.css --ctl-fill is the tiles\' --tile');
   ok(bg('.shots-panel') === 'transparent', 'the shots panel box itself: none (its rows are the layer)', bg('.shots-panel'));
-  ok(/--panel-s/.test(bg('.veh.out .veh-tile')) && /--panel-s/.test(bg('.veh.dead .veh-tile')), 'out of sight and dead tiles relative to the one strength');
+  ok(/--solo-s/.test(bg('.veh.out .veh-tile')) && /--solo-s/.test(bg('.veh.dead .veh-tile')), 'out of sight and dead tiles relative to the alone-over-the-scene strength');
 }
 // 29.11: a stored layer "off" (1.40 and before) and the marker opacity are dropped on read, at any version - no layer stays
 // hidden with no control to show it; the rest of the box is kept

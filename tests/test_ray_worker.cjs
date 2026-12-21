@@ -1,7 +1,7 @@
 /* The page's ray worker (28.09, steady-60): the engine and the models as flat arrays and back, and the worker's side
  * (ArmorBallistics.serve) over a scope whose messages go through structuredClone as a real postMessage would. Everything
  * the worker answers must equal the main thread's own result, every field: rays of a full and of a flat engine, a circle
- * integral in one piece and in slices, the Statistics log's verdicts. The real blob worker in Chrome: tests/page/frame_cost.cjs.
+ * integral in one piece and in slices, the Statistics log's verdicts.
  * 28.09 (steady-60-fix): the engine carries its kd-tree - the worker puts back the very nodes the page built instead of
  * building them again; a model stays flat arrays in the worker; jobs queue and a cancelled one is never answered.
  * The page's side of the worker's life (terms, failures, lanes, memory): tests/test_worker_life.cjs. */

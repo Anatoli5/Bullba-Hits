@@ -6,7 +6,14 @@
 # Cmdlets only - no Add-Type, no COM, no static .NET calls - so it also runs in Constrained Language Mode. The one
 # exception (19.12.2026, BACKLOG 194/195): the two desktop shortcuts need Windows' own WScript.Shell COM object; they are
 # made last, only in FullLanguage mode, and a failure there leaves the installed files as they are (named in the output).
-param([Parameter(Position = 0)][string] $GameFolder = '')
+# Optional parts (20.12.2026, BACKLOG 205): the program in app\ and each desktop shortcut - asked in the console, or
+# given as -Program / -HitsShortcut / -ReplaysShortcut yes|no (Get-BullbaChoices).
+param(
+    [Parameter(Position = 0)][string] $GameFolder = '',
+    [string] $Program = '',
+    [string] $HitsShortcut = '',
+    [string] $ReplaysShortcut = ''
+)
 
 $ErrorActionPreference = 'Stop'
 
@@ -24,11 +31,58 @@ function Get-Sha256 {
     return $result.Hash
 }
 
+# Whether somebody can answer a console question: not with input redirected, -NonInteractive or Constrained Language
+# (where the .NET calls below are refused). Any doubt is "no", so a run nobody watches never waits on a question.
+function Test-BullbaConsole {
+    if ($ExecutionContext.SessionState.LanguageMode.ToString() -ne 'FullLanguage') { return $false }
+    try {
+        if (-not [Environment]::UserInteractive) { return $false }
+        if ([Console]::IsInputRedirected) { return $false }
+        foreach ($arg in [Environment]::GetCommandLineArgs()) { if ($arg -like '-noni*') { return $false } }
+        return $true
+    }
+    catch { return $false }
+}
+# end Test-BullbaConsole
+
+# The optional parts: the program in app\ (Program) and, only with it, the desktop shortcuts (HitsShortcut,
+# ReplaysShortcut). The texts come from tools/build_installer.py CHOICES - the window installer's tasks - filled in by
+# tools/build_script_installer.py. $Given holds the parameters (yes / no; empty = not given). When any is given, or
+# $CanAsk is false, nothing is asked and what was not given counts as yes; otherwise each is a console question where
+# Enter means yes, the shortcuts only after a yes to the program. No program means no shortcut, as in the window
+# installer. Leaving a part out removes nothing already installed. tests/test_installer_shell.py runs it alone.
+function Get-BullbaChoices {
+    param([hashtable] $Given = @{}, [bool] $CanAsk = $false, [scriptblock] $Ask = { param($q) Read-Host $q })
+    $items = @(@('Program', '{CHOICE_Program}'), @('HitsShortcut', '{CHOICE_HitsShortcut}'),
+        @('ReplaysShortcut', '{CHOICE_ReplaysShortcut}'))
+    $result = @{}
+    foreach ($item in $items) {
+        $value = ([string] $Given[$item[0]]).Trim().ToLower()
+        if (-not $value) { continue }
+        if (@('yes', 'y', 'true', '1') -contains $value) { $result[$item[0]] = $true }
+        elseif (@('no', 'n', 'false', '0') -contains $value) { $result[$item[0]] = $false }
+        else { throw ('-' + $item[0] + ' takes yes or no, not: ' + $Given[$item[0]]) }
+    }
+    $asking = $CanAsk -and ($result.Count -eq 0)
+    foreach ($item in $items) {
+        if ($result.ContainsKey($item[0])) { continue }
+        if (($item[0] -ne 'Program') -and -not $result['Program']) { $result[$item[0]] = $false; continue }
+        if (-not $asking) { $result[$item[0]] = $true; continue }
+        $answer = ''
+        try { $answer = [string] (& $Ask ($item[1] + '? [Y/n]')) } catch { $answer = '' }
+        $result[$item[0]] = -not $answer.Trim().ToLower().StartsWith('n')
+    }
+    if (-not $result['Program']) { $result['HitsShortcut'] = $false; $result['ReplaysShortcut'] = $false }
+    return $result
+}
+# end Get-BullbaChoices
+
 # The desktop shortcuts Bullba Hits and Bullba Replays at the desktop shell (app\BullbaHits.exe hits | replays): made,
 # or an earlier one of ours (Edge or Chrome in app mode on the page, the page itself, the shell) repointed; anybody else's
-# shortcut of the same name is kept. Returns one line per shortcut. tests/test_installer_shell.py runs it alone.
+# shortcut of the same name is kept. -Hits / -Replays: which of the two (the choices). Returns one line per shortcut.
+# tests/test_installer_shell.py runs it alone.
 function Set-BullbaShortcuts {
-    param([string] $ConfigRoot, [string] $Desktop = '')
+    param([string] $ConfigRoot, [string] $Desktop = '', [bool] $Hits = $true, [bool] $Replays = $true)
     $exe = Join-Path $ConfigRoot 'app\BullbaHits.exe'
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { return @('no shortcuts: app\BullbaHits.exe is missing') }
     $mode = $ExecutionContext.SessionState.LanguageMode.ToString()
@@ -36,7 +90,10 @@ function Set-BullbaShortcuts {
     if (-not $Desktop) { $Desktop = [Environment]::GetFolderPath('Desktop') }
     $wsh = New-Object -ComObject WScript.Shell
     $out = @()
-    foreach ($item in @(@('Bullba Hits', 'hits', 'Viewer.html'), @('Bullba Replays', 'replays', 'Replays.html'))) {
+    $wanted = @()
+    if ($Hits) { $wanted += ,@('Bullba Hits', 'hits', 'Viewer.html') }
+    if ($Replays) { $wanted += ,@('Bullba Replays', 'replays', 'Replays.html') }
+    foreach ($item in $wanted) {
         $path = Join-Path $Desktop ($item[0] + '.lnk')
         $page = Join-Path $ConfigRoot $item[2]
         $link = $wsh.CreateShortcut($path)
@@ -64,6 +121,7 @@ $written = 0
 $same = 0
 $kept = 0
 $moved = 0
+$leftOut = 0
 $viewerBackup = ''
 $logPath = ''
 
@@ -167,6 +225,9 @@ try {
         }
     }
 
+    # 7b. The optional parts: given on the command line, asked in the console, or yes when nobody can answer.
+    $choices = Get-BullbaChoices -Given @{ Program = $Program; HitsShortcut = $HitsShortcut; ReplaysShortcut = $ReplaysShortcut } -CanAsk (Test-BullbaConsole)
+
     # Every check has passed; writing starts here.
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $backupRoot = Join-Path $configRoot 'installer\backups'
@@ -174,6 +235,7 @@ try {
     Note ('Game folder: ' + $game)
     Note ('Client: ' + $clientRealm + ' ' + $clientVersion)
     Note ('Files kept and verified afterwards: ' + $guard.Count)
+    Note ('Chosen: program ' + $choices.Program + ', shortcut Bullba Hits ' + $choices.HitsShortcut + ', shortcut Bullba Replays ' + $choices.ReplaysShortcut)
 
     # 8. The viewer files of the previous build go to a time-stamped backup (BackupViewerFiles).
     $viewer = Join-Path $configRoot 'Viewer.html'
@@ -199,6 +261,12 @@ try {
     foreach ($entry in $files) {
         $source = Join-Path $payloadRoot $entry.path
         $dest = Join-Path $game $entry.path
+        # the program's files (task 'program' on their [Files] line) only when it was chosen; one already there stays
+        if (($entry.task -eq 'program') -and -not $choices.Program) {
+            $leftOut = $leftOut + 1
+            Note ('left   ' + $entry.path + ' (the program was not chosen)')
+            continue
+        }
         if ($entry.onlyIfAbsent -and (Test-Path -LiteralPath $dest)) {
             $kept = $kept + 1
             Note ('kept   ' + $entry.path)
@@ -221,6 +289,7 @@ try {
     }
     foreach ($entry in $files) {
         if ($entry.onlyIfAbsent) { continue }
+        if (($entry.task -eq 'program') -and -not $choices.Program) { continue }
         if ((Get-Sha256 (Join-Path $game $entry.path)) -ne $entry.sha256) {
             throw ('The installed file differs from the package: ' + $entry.path)
         }
@@ -259,12 +328,14 @@ try {
     $active = @(Get-ChildItem -LiteralPath $modsFolder -File | Where-Object { $_.Name -like 'local.armor_inspector_*.wotmod' })
     if ($active.Count -ne 1) { throw ('mods\{MODS} must hold exactly one recorder; it holds ' + $active.Count + '.') }
     Note ('active recorder: ' + $active[0].FullName)
-    Note ('written ' + $written + ', already the same ' + $same + ', kept ' + $kept + ', moved to backups ' + $moved)
+    Note ('written ' + $written + ', already the same ' + $same + ', kept ' + $kept + ', moved to backups ' + $moved + ', not chosen ' + $leftOut)
 
-    # 12. The desktop shortcuts (the files are installed and verified; a failure here changes none of them).
+    # 12. The chosen desktop shortcuts (the files are installed and verified; a failure here changes none of them).
     $shortcuts = @()
-    try { $shortcuts = @(Set-BullbaShortcuts -ConfigRoot $configRoot) }
-    catch { $shortcuts = @('no shortcuts: ' + $_.Exception.Message) }
+    if ($choices.HitsShortcut -or $choices.ReplaysShortcut) {
+        try { $shortcuts = @(Set-BullbaShortcuts -ConfigRoot $configRoot -Hits $choices.HitsShortcut -Replays $choices.ReplaysShortcut) }
+        catch { $shortcuts = @('no shortcuts: ' + $_.Exception.Message) }
+    }
     foreach ($line in $shortcuts) { Note $line }
 
     $logDir = Join-Path $configRoot 'installer'
@@ -274,12 +345,18 @@ try {
 
     Write-Host ''
     Write-Host ('Bullba Hits ' + $manifest.version + ' is installed in ' + $game)
-    Write-Host ('  written ' + $written + ', already the same ' + $same + ', kept ' + $kept + ', earlier recorders moved to backups ' + $moved)
+    Write-Host ('  written ' + $written + ', already the same ' + $same + ', kept ' + $kept + ', earlier recorders moved to backups ' + $moved + ', not chosen ' + $leftOut)
     Write-Host ('  records, models and other mods verified unchanged: ' + $guard.Count + ' files')
     if ($viewerBackup) { Write-Host ('  previous viewer files: ' + $viewerBackup) }
     Write-Host ('  log: ' + $logPath)
     foreach ($line in $shortcuts) { Write-Host ('  ' + $line) }
-    Write-Host ('  Bullba Hits and Bullba Replays: the desktop shortcuts, or ' + (Join-Path $configRoot 'app\BullbaHits.exe') + ' hits | replays')
+    $shell = Join-Path $configRoot 'app\BullbaHits.exe'
+    if (Test-Path -LiteralPath $shell -PathType Leaf) {
+        Write-Host ('  Bullba Hits and Bullba Replays: ' + $shell + ' hits | replays')
+    }
+    else {
+        Write-Host ('  Bullba Hits and Bullba Replays: ' + (Join-Path $configRoot 'Viewer.html') + ' and ' + (Join-Path $configRoot 'Replays.html'))
+    }
     exit 0
 }
 catch {

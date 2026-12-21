@@ -20,6 +20,12 @@
    opacity, 1 by default = its solid menus; Bullba Replays: panel opacity, .55), --panel-k the page's own full strength
    (Replays' panels were .86 solid, Hits' menus 1), --panel-s the strength each page's --panel (and Replays' --tile) wears */
 :root{--panel-s:calc(var(--panel-k,1)*var(--panel-a,1))}
+/* 21.12 (the user: the team tiles are more see-through than the menus, the buttons beside them nearly solid): a thing that
+   stands ALONE over the scene (Replays: a team tile, a shot chip, the shots button, a shot row, the Bullba Hits icon) wears
+   the density of a tile INSIDE a menu - there a tile lies over the menu's panel, two layers of --panel-s, 1-(1-s)^2 =
+   s*(2-s); the colour is the two layers' mix at the default strength (--tile over --panel; Chromium 109 has no color-mix).
+   Nothing alone over the scene takes a transparency of its own. Test: tests/test_playback_settings.cjs */
+:root{--solo-s:calc(var(--panel-s)*(2 - var(--panel-s)));--ctl-fill-solo:rgba(22,31,41,var(--solo-s))}
 .hit{display:flex;align-items:center;gap:5px;width:100%;text-align:left;margin-bottom:6px;border:1px solid #293849;border-left:3px solid #3a4a5c;padding:4px 6px 4px 5px;background:#172330;min-height:0}
 .hit[data-direction=outgoing]{border-left-color:var(--mint)}
 .hit[data-direction=incoming]{border-left-color:var(--red)}

@@ -46,15 +46,24 @@ assert.strictEqual(new Set(abbrs).size, abbrs.length, 'abbreviations are unique'
 const solo = (n) => Object.fromEntries(Array.from({length: n}, (_, i) => [String(i + 1), 1]));
 // two teams: players per team, winner against the player's team; names from the table
 const random = R.summary({battleType: 1, gameplay: 'ctf', results: {winnerTeam: 2, team: 2, guiType: 1, damageDealt: 7339, kills: 2, teams: {'1': 15, '2': 15}}}, MODES);
-assert.deepStrictEqual([random.name, random.format, random.tag, random.result, random.damage, random.kills], ['Random Battle', '15×15', null, 'victory', 7339, 2]);
+assert.deepStrictEqual([random.name, random.format, random.tag, random.result, random.damage, random.kills], ['Random Battle', '15×15', 'RB', 'victory', 7339, 2]);
+// 21.12 (the user: a Random battle and an Onslaught one looked the same): a two-team battle shows its mode's tag beside its sizes
+assert.deepStrictEqual([random.tagName, random.tagWords], ['Random Battle', 'The battle\'s mode, by the battle type its replay records.']);
 assert.strictEqual(R.resultWords(random), 'Victory');
 // Onslaught tournament: the header lists 3 of the 6 vehicles; the results' players give 3x3; its name the GUI type's
 const onslaught = R.summary({battleType: 47, gameplay: 'comp7', vehicles: 3, results: {winnerTeam: 1, team: 2, guiType: 33, teams: {'2': 3, '1': 3}}}, MODES);
 assert.deepStrictEqual([onslaught.name, onslaught.format, onslaught.result], ['Onslaught', '3×3', 'defeat']);
+// its tag names the bonus type: tournament Onslaught (the policy's name; the client has none for it), not the GUI type's
+assert.deepStrictEqual([onslaught.tag, onslaught.tagName], ['ONT', 'Onslaught tournament']);
+const comp7 = R.summary({battleType: 43, gameplay: 'comp7', results: {teams: {'1': 7, '2': 7}}}, MODES);
+assert.deepStrictEqual([comp7.tag, comp7.tagName, comp7.format], ['ON', 'Onslaught', '7×7']);
+// no bonus type recorded: the sizes alone, no tag
+assert.deepStrictEqual([R.summary({results: {teams: {'1': 15, '2': 15}}}, MODES).tag, R.summary({results: {teams: {'1': 15, '2': 15}}}, MODES).format], [null, '15×15']);
 assert.strictEqual(R.summary({battleType: 1, results: {teams: {'2': 15, '1': 14}}}, MODES).format, '14×15'); // uneven, team order
 assert.strictEqual(R.summary({battleType: 1, results: {winnerTeam: 0, team: 1, teams: {'1': 15, '2': 15}}}, MODES).result, 'draw');
-// any mode with two teams shows its format, not its tag
-assert.strictEqual(R.summary({battleType: 110, gameplay: 'ctf', results: {teams: {'1': 1, '2': 14}}}, MODES).format, '1×14');
+// any mode with two teams shows its format, and its tag beside it
+const wt2 = R.summary({battleType: 110, gameplay: 'ctf', results: {teams: {'1': 1, '2': 14}}}, MODES);
+assert.deepStrictEqual([wt2.format, wt2.tag], ['1×14', 'WT']);
 // no results (a one-block file): no stripe, no format, no tag
 const cut = R.summary({battleType: 29, gameplay: 'ctf'}, MODES);
 assert.deepStrictEqual([cut.result, cut.format, cut.tag, cut.name], [null, null, null, 'Steel Hunter']);

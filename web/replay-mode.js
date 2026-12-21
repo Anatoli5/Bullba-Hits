@@ -113,13 +113,14 @@
   // 23.11: a battle tile's figures from a replay file's entry (the mod's replay_files: header fields and `results`, the
   // results block's raw outcome) and the table of the client's battle modes (web/battle-modes.js, BULLBA_BATTLE_MODES:
   // tools/build_battle_modes.py - each bonus type's and GUI type's client name, a bonus type's abbr). Nothing is guessed:
-  // a field the entry lacks is null. Format or tag follow the data: a battle of two teams shows its players per team; any
-  // other (one team, every player on their own, squads, a place-based result) shows its mode's tag.
+  // a field the entry lacks is null. Format and tag follow the data: a battle of two teams shows its players per team and,
+  // when its bonus type is recorded, its mode's tag; any other (one team, every player on their own, squads, a place-based
+  // result) shows its mode's tag alone.
   //   name    the client's name of the bonus type, of the GUI type (the loading screen's), this policy's, 'Battle type N'.
   //           The bonus type's first: the client's loading-screen text of Grand Battle's GUI type is 'Random Battle'.
   //   format  '15×15' / '14×15' - players per team in team order, as recorded; null when not two teams or no results
   //   tag     the table's abbr of the bonus type; 'FM' for a mode the table lacks (a client newer than the table);
-  //           tagName and tagWords its tooltip
+  //           tagName (the bonus type's name) and tagWords its tooltip; null with no results
   //   result  'victory' / 'defeat' / 'draw' / null: the winning team against the player's, a place-based result's 1st
   //           place a victory; place, places the player's place and the number of places (teams)
   function own(object, key) { return object && key != null && Object.prototype.hasOwnProperty.call(object, String(key)) ? object[String(key)] : null; }
@@ -139,12 +140,18 @@
     if (!results) return out;
     var teams = results.teams && typeof results.teams === 'object' ? Object.keys(results.teams).map(Number).filter(Number.isInteger).sort(function (a, b) { return a - b; }) : [];
     var sizes = teams.map(function (t) { return results.teams[String(t)]; });
-    var placed = Number.isInteger(results.place) && results.place > 0;
-    if (teams.length === 2 && !placed) out.format = sizes.join('×');
-    else if (teams.length || placed) {
-      out.tag = typeof row.abbr === 'string' && row.abbr ? row.abbr : 'FM'; out.tagName = out.name || 'Fun mode';
+    var placed = Number.isInteger(results.place) && results.place > 0, two = teams.length === 2 && !placed;
+    if (two) out.format = sizes.join('×');
+    // 21.12 (the user: a Random battle and an Onslaught one looked the same): a two-team battle whose bonus type is
+    // recorded shows its tag too, beside its format. The tag names the bonus type, so its tooltip takes the bonus type's
+    // name first (the table's, this policy's), before the GUI type's: tournament Onslaught (47) has no client name of
+    // its own, and its GUI type's name is plain 'Onslaught'.
+    if (two ? bonus != null : teams.length || placed) {
+      out.tag = typeof row.abbr === 'string' && row.abbr ? row.abbr : 'FM';
+      out.tagName = row.name || own(POLICY.specialNames, bonus) || own(POLICY.standardBonus, bonus) || out.name || 'Fun mode';
       var solo = sizes.every(function (n) { return n === 1; }), even = sizes.every(function (n) { return n === sizes[0]; });
-      out.tagWords = !teams.length ? 'A battle of places.' : teams.length === 1 ? 'One team of ' + sizes[0] + '.' :
+      out.tagWords = two ? 'The battle\'s mode, by the battle type its replay records.' :
+        !teams.length ? 'A battle of places.' : teams.length === 1 ? 'One team of ' + sizes[0] + '.' :
         solo ? teams.length + ' players, each on their own.' : even ? teams.length + ' squads of ' + sizes[0] + '.' :
         teams.length + ' teams: ' + sizes.join(', ') + ' players.';
     }

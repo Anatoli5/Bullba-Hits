@@ -155,9 +155,9 @@
   .veh-state[data-state=dead] { color:var(--red); }
   .veh-state::after { content:""; position:absolute; left:-3px; top:-3px; width:18px; height:18px; }
   .veh-state:not([data-state]), .veh-state[data-state=world] { cursor:inherit; pointer-events:none; }
-  .veh.out .veh-tile { background-color:rgba(12,14,16,calc(.417*var(--panel-s))); }
+  .veh.out .veh-tile { background-color:rgba(12,14,16,calc(.417*var(--solo-s))); }
   .veh.out .nm, .veh.out .vt-player { color:var(--dim); }
-  .veh.dead .veh-tile { background-color:rgba(12,14,16,calc(.347*var(--panel-s))); }
+  .veh.dead .veh-tile { background-color:rgba(12,14,16,calc(.347*var(--solo-s))); }
   .veh.dead .nm, .veh.dead .vt-player { color:var(--dim); }
   .veh.follow.out .veh-tile, .veh.follow.dead .veh-tile { background-color:var(--ctl-press); }
   .veh:not(.follow) .veh-tile:hover, .veh.linked:not(.follow) .veh-tile { background-color:var(--ctl-fill-hover); }
@@ -176,7 +176,7 @@
   .chip-row { position:absolute; left:0; right:0; display:flex; align-items:center; gap:2px; }
   .tchips.enemy .chip-row { flex-direction:row-reverse; }
   .veh-chip { pointer-events:auto; display:flex; align-items:baseline; gap:2px; min-height:0; height:18px; padding:0 4px; font:inherit; font-size:11px; line-height:16px;
-    font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--text); background:var(--ctl-fill); border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius);
+    font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--text); background:var(--ctl-fill-solo); border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius);
     text-shadow:0 1px 1px #000; cursor:pointer; opacity:var(--fade, 1); transition:opacity .25s linear; }
   /* .hot (29.11 after 1.44, the user): the chip of the shot under the pointer beside both its vehicles' tiles - the full
      hover look, as if the pointer were on each (playback.js pointShot, shots-panel.js chips' focus) */

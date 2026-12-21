@@ -34,6 +34,8 @@
      BullbaGameFolder.allowSaving() -> Promise<bool>: the browser asked to allow writing the stored folder (on a click)
      BullbaGameFolder.saveControl(parent) -> the one control that does it (a button; gone when writing is allowed)
      BullbaGameFolder.source()     -> 'shell' | 'browser' | null: where this visit's folder came from
+     BullbaGameFolder.replays(what), onReplays(fn), dropFile(file), withReplays(rd, handle): the replays of another folder
+                                      in the desktop program (21.12.2026, BACKLOG 209; below, "the replays of another folder")
    19.12.2026 (BACKLOG 194): in Bullba Hits' own program (the desktop shell, shell/BullbaShell.cs: window.chrome.webview)
    stored() and open() take the folder from the shell - already allowed, no panel, no chooser, no browser question; the
    saving choice decides whether the shell's handle allows writing, and allowSaving() asks the shell, not the browser
@@ -277,20 +279,32 @@
       return !shellGone && w && typeof w.postMessage === 'function' && typeof w.addEventListener === 'function' && root.top === root ? w : null;
     } catch (e) { return null; }
   }
+  // the one listener of the shell's answers: the folder's ({bullbaFolder}) and the replay folders' ({bullbaReplays}, an
+  // answer to replays() or, with no question waiting, the shell's own word: a replay file dropped on the icon or the window)
+  function listen(view) {
+    if (shellListening) return;
+    shellListening = true;
+    view.addEventListener('message', function (e) {
+      var d = e && e.data;
+      if (!d) return;
+      var h = e.additionalObjects && e.additionalObjects[0];
+      if (d.bullbaReplays != null) {
+        var s = replayState(d, h), wait = d.id && replayWaiting[d.id];
+        if (wait) { delete replayWaiting[d.id]; wait(s); }
+        else replayHandlers.forEach(function (f) { try { f(s); } catch (x) { /* the page's own */ } });
+        return;
+      }
+      if (d.bullbaFolder == null || !shellWaiting[d.id]) return;
+      var done = shellWaiting[d.id];
+      delete shellWaiting[d.id];
+      done(d.bullbaFolder && h && h.kind === 'directory' ? h : null);
+    });
+  }
   // keep: a failed answer does not end the shell's part (allowSaving's second question)
   function fromShell(write, keep) {
     var view = shellView();
     if (!view) return Promise.resolve(null);
-    if (!shellListening) {
-      shellListening = true;
-      view.addEventListener('message', function (e) {
-        var d = e && e.data;
-        if (!d || d.bullbaFolder == null || !shellWaiting[d.id]) return;
-        var h = e.additionalObjects && e.additionalObjects[0], done = shellWaiting[d.id];
-        delete shellWaiting[d.id];
-        done(d.bullbaFolder && h && h.kind === 'directory' ? h : null);
-      });
-    }
+    listen(view);
     var id = ++shellAsks;
     return new Promise(function (ok) {
       var t = setTimeout(function () { if (shellWaiting[id]) { delete shellWaiting[id]; ok(null); } }, SHELL_WAIT);
@@ -313,6 +327,69 @@
   }
   /* where this visit's folder came from: 'shell', 'browser' (the stored handle or the panel), null (none yet) */
   function source() { return current ? (current.shell ? 'shell' : 'browser') : null; }
+
+  // ---- the replays of another folder (21.12.2026, BACKLOG 209) ---------------------------------------------------------
+  /* Bullba Replays lists the game's replays folder; in the desktop program it may list ONE other folder instead (the
+     player's Downloads, say). The program owns the choice and keeps it between its starts (shell/BullbaShell.cs, its
+     settings file): which folder is listed ('game' | 'other') and the other folder's path. The page asks
+     ({bullbaShell: 'replays', id, do}: 'state' - what is chosen; 'game' / 'other' - list that one; 'pick' - the system's
+     folder window) and the program answers {bullbaReplays: 1, id, use, path, name, missing, cancelled, open} with the
+     other folder's handle - READ ONLY - in the message's additionalObjects. A replay file dropped on the program's icon
+     or window makes its folder the other folder and comes as `open` (its name): with the first 'state' answer when the
+     page was not there yet, else as the program's own word (id 0, onReplays). Nothing else of the disk is reachable:
+     the program takes only a folder picked in its window and a .wotreplay file the system or a drop gave it.
+       replays(what)    -> Promise<state | null>: {use, path, name, handle, missing, cancelled, open}; null: no program
+       onReplays(fn)    fn(state) on the program's own word (a dropped file)
+       dropFile(file)   hands a File dropped on the page to the program (it takes the file's path from the browser,
+                        never from the page) -> bool: sent
+       withReplays(rd, handle) -> the reader `rd` with its 'replays/' folder read from `handle` instead (the other
+                        folder; everything else - the mod's files, the maps, the definitions - still the game's) */
+  var replayWaiting = {}, replayHandlers = [], PICK_WAIT = 30 * 60000;
+  function replayState(d, h) {
+    if (!d || !d.bullbaReplays) return null;
+    return { use: d.use === 'other' ? 'other' : 'game', path: d.path || null, name: d.name || null,
+      handle: h && h.kind === 'directory' ? h : null, missing: !!d.missing, cancelled: !!d.cancelled, open: d.open || null };
+  }
+  function replays(what) {
+    var view = shellView();
+    if (!view) return Promise.resolve(null);
+    listen(view);
+    var id = ++shellAsks;
+    return new Promise(function (ok) {
+      var t = setTimeout(function () { if (replayWaiting[id]) { delete replayWaiting[id]; ok(null); } }, what === 'pick' ? PICK_WAIT : SHELL_WAIT);
+      replayWaiting[id] = function (s) { clearTimeout(t); ok(s); };
+      try { view.postMessage({ bullbaShell: 'replays', id: id, do: what || 'state' }); }
+      catch (e) { clearTimeout(t); delete replayWaiting[id]; ok(null); }
+    });
+  }
+  function onReplays(fn) { if (typeof fn === 'function') replayHandlers.push(fn); var view = shellView(); if (view) listen(view); }
+  function dropFile(file) {
+    var view = shellView();
+    if (!view || !file || typeof view.postMessageWithAdditionalObjects !== 'function') return false;
+    listen(view);
+    try { view.postMessageWithAdditionalObjects({ bullbaShell: 'drop' }, [file]); return true; } catch (e) { return false; }
+  }
+  function withReplays(game, handle) {
+    var aside = reader(handle), DIR = 'replays';
+    function make(g, a) {
+      function route(path) {
+        var p = norm(path), low = p.toLowerCase();
+        if (low === DIR) return [a, ''];
+        if (low.indexOf(DIR + '/') === 0) return [a, p.slice(DIR.length + 1)];
+        return [g, p];
+      }
+      function call(fn) {
+        return function (path) { var r = route(path), args = [].slice.call(arguments); args[0] = r[1]; return r[0][fn].apply(r[0], args); };
+      }
+      var out = { aside: true, file: call('file'), size: call('size'), read: call('read'), text: call('text'), list: call('list'),
+        entries: call('entries'), stat: call('stat'),
+        tagged: function (q) { return make(g.tagged ? g.tagged(q) : g, a.tagged(q)); },
+        counts: function () { return Object.assign({}, g.counts ? g.counts() : {}, { aside: a.counts() }); } };
+      Object.defineProperty(out, 'handle', { get: function () { return g.handle; } });
+      return out;
+    }
+    return make(game, aside);
+  }
 
   async function stored() {
     if (current) return current;
@@ -513,7 +590,7 @@
   }
 
   var api = { open: open, stored: stored, reader: reader, kv: kv, check: check, likelyPath: likelyPath, pathOf: pathOf, worker: worker,
-    scripts: scripts, supported: supported, source: source, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
+    scripts: scripts, supported: supported, source: source, replays: replays, onReplays: onReplays, dropFile: dropFile, withReplays: withReplays, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
     EXE: EXE, PACKAGES: PACKAGES, MOD_DIR: MOD_DIR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaGameFolder = api;
 }(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : globalThis));

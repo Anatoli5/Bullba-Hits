@@ -1,17 +1,17 @@
 {
   "note": "tools/build_shell.py: the shell binary and what it was built from; tools/check.py (lists) compares",
-  "sourceSha256": "ea423120fd05e0ce581195061b5bf025bcf441c0d40625e6680b6f2d1364fe74",
+  "sourceSha256": "771baa252ba876a003e338649de69cbfc587aeabccba64d789b31970614530f3",
   "sources": [
     "shell/BullbaShell.cs",
     "shell/app.manifest",
     "installer/armor-inspector.ico"
   ],
-  "stamp": "20261219022548",
-  "built": "2026-12-19 02:25:48",
+  "stamp": "20261221133935",
+  "built": "2026-12-21 13:39:35",
   "compiler": "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe",
   "webview2Package": "Microsoft.Web.WebView2 1.0.4402.50 (nuget.org)",
   "files": {
-    "BullbaHits.exe": "12fc0afad7860c1a0bce8b4b394066bce1c2348825d2b581e0590bc77f26b1c1",
+    "BullbaHits.exe": "be73e028b0e29783b5e9c0b7223d6bf58225cc000a6599785ad3675bc8cc4a75",
     "Microsoft.Web.WebView2.Core.dll": "e0d7ce1a7cd11f5ba3ca15986eef8fee405b40b72aa69d0fa98030baa910b9e7",
     "Microsoft.Web.WebView2.WinForms.dll": "8427511721a4cb7ada8d0e4466a46ef34106a20f9dfdf51f3ff0b12d969ec494",
     "WebView2Loader.dll": "aab9cedc175f7c4173a864e4d8b5708ccde7a2bd5fd07ea7365e85944e6aaff3",

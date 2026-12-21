@@ -5,8 +5,9 @@ from it), under the client's own Python 2.7.
     python tests/py27/run27.py tests/py27/playback_job.py --stage DIR     the same, the staged folder kept in DIR (an empty
                                                                           or new folder), plus a second battle REPLAY whose
                                                                           source is a .wotreplay (the fixture's stream
-                                                                          encrypted, renamed by the replay limit):
-                                                                          tests/page/playback_page.cjs opens both
+                                                                          encrypted, renamed by the replay limit), for the
+                                                                          page harnesses (tests/page/playback_files.cjs,
+                                                                          shots_panel.cjs, shot_view.cjs)
 
 The user's battle of 14.11 on Malinovka, 217 s of replay: 49 shots, 44 hit points, 196 destroyed items (counted
 18.11) (tests/fixtures-local/playback-2026-11-18: its record, its kept replay stream and

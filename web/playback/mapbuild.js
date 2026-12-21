@@ -43,10 +43,26 @@
   // keys: the manifest's source zip CRCs (free from the package directory), never the bytes themselves
   function fnv(s, h) { h = h == null ? 0x811c9dc5 : h; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; }
   MB.fnv = fnv;
+  // 21.12 (the user on 1.64, Paris' ground black in the south): global_am's pixel size along z of its own (glob.pz). Only
+  // a map whose chunk area is not square was built wrong before (Paris, 10 x 12 chunks; a square one is the same with
+  // px = pz), so only its keys change - the products under them are built again, the square maps' stay - instead of
+  // raising MB.VERSION, which builds every map again. A stored product made under the old keys (an IndexedDB record or
+  // a store entry named by the arena alone) is told apart by MB.arenaStale.
+  function globAxes(names) {
+    var xs = [], zs = [];
+    names.forEach(function (n) { var m = /^chunk\/([0-9a-f]{4})([0-9a-f]{4})\/heights$/.exec(n); if (m) { xs.push(s16(m[1])); zs.push(s16(m[2])); } });
+    if (!xs.length) return '';
+    return Math.max.apply(null, xs) - Math.min.apply(null, xs) !== Math.max.apply(null, zs) - Math.min.apply(null, zs) ? '|glob-axes' : '';
+  }
+  // an arena product built before glob.pz on a map whose chunk area is not square: its ground colour is wrong
+  MB.arenaStale = function (A) {
+    var g = A && A.glob, e = g && g.extent;
+    return !!(e && g.pz == null && Math.abs((e[2] - e[0]) - (e[3] - e[1])) > 1e-6);
+  };
   MB.inputKey = function (manifest) {
     var parts = manifest.files.map(function (e) { return e.name + ':' + e.path + ':' + e.crc + ':' + (e.memberCrc || '') + ':' + (e.section || '') + ':' + (e.firstLevel || ''); })
       .concat((manifest.res || []).map(function (e) { return 'res:' + e.path + ':' + e.crc; })).sort();
-    var h1 = fnv(MB.VERSION + '|' + parts.join('|')), h2 = fnv(parts.join('#'), 0x1234567);
+    var h1 = fnv(MB.VERSION + globAxes(manifest.files.map(function (e) { return e.name; })) + '|' + parts.join('|')), h2 = fnv(parts.join('#'), 0x1234567);
     return ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
   };
   // 29.11 (BACKLOG 148): `extent` 'chunks' (the map built to the terrain chunks' end) is a map of its own - its keys
@@ -322,6 +338,7 @@
     var q = p + 128 - 16;
     return [dv.getFloat32(q, true), dv.getFloat32(q + 4, true), dv.getFloat32(q + 8, true), dv.getFloat32(q + 12, true)];
   }
+  MB.bwt2 = bwt2;
   var CELL = 2.0, MARGIN = 60.0;
   MB.MARGIN = MARGIN;
   // 29.11 (BACKLOG 148): the box of the terrain chunks the raw set holds (chunkExtent from the names alone, nothing
@@ -365,19 +382,23 @@
   function globalMap(raw, man, ext, box, arena) {
     var data = raw.get('global_am.dds'); once('dds', 'global_am.dds');
     var src = man.files.filter(function (e) { return e.name === 'global_am.dds'; })[0];
-    var L = ddsLevels(data), n = L[0].w, px = (ext[2] - ext[0]) / n, ez1 = ext[3], ex0 = ext[0];
+    // 21.12 (the user on 1.64, Paris): the picture is stretched over the whole chunk extent on each axis on its own - on
+    // Paris (10 x 12 chunks, the one battle map not square) a pixel is 0.244 m along x and 0.293 m along z; one size
+    // from the width for both ran the rows past the picture's end (black ground south of z -300). px along x, pz along z
+    var L = ddsLevels(data), n = L[0].w, nh = L[0].h, px = (ext[2] - ext[0]) / n, pz = (ext[3] - ext[1]) / nh, ez1 = ext[3], ex0 = ext[0];
     // the Python crop (ground5.global_map), then widened to 16-px boundaries so that 3 levels stay whole blocks
-    var c0 = Math.floor((box[0] - ex0) / px), c1 = Math.ceil((box[2] - ex0) / px), r0 = Math.floor((ez1 - box[3]) / px), r1 = Math.ceil((ez1 - box[1]) / px);
+    var c0 = Math.floor((box[0] - ex0) / px), c1 = Math.ceil((box[2] - ex0) / px), r0 = Math.floor((ez1 - box[3]) / pz), r1 = Math.ceil((ez1 - box[1]) / pz);
     var A = 16, ca = Math.floor(c0 / A) * A, ra = Math.floor(r0 / A) * A, W = Math.ceil((c1 - ca) / A) * A, H = Math.ceil((r1 - ra) / A) * A;
     var levels = [];
     for (var l = 0; l < Math.min(3, L.length); l++) {
       var s = 4 << l;
       levels.push({ w: W >> l, h: H >> l, bc1: passThrough(data, L[l], ca / s, ra / s, W / s, H / s) });
     }
-    return { glob: { x0: ex0 + ca * px, z0: ez1 - (ra + H) * px, px: px, w: W, h: H, bc1: levels, source: 'spaces/' + arena + '/global_am.dds', sourceSize: src ? src.sourceSize : null,
+    return { glob: { x0: ex0 + ca * px, z0: ez1 - (ra + H) * pz, px: px, pz: pz, w: W, h: H, bc1: levels, source: 'spaces/' + arena + '/global_am.dds', sourceSize: src ? src.sourceSize : null,
       level: n, extent: ext.slice(), method: 'pass-through of the DDS colour blocks (no re-encode)', fit: null },
-      py: { c0: c0, c1: c1, r0: r0, r1: r1, n: n, px: px }, L: L, data: data };
+      py: { c0: c0, c1: c1, r0: r0, r1: r1, n: n, nh: nh, px: px, pz: pz }, L: L, data: data };
   }
+  MB.globalMap = globalMap;
   // ground5.fit_to_minimap: per-channel gain that brings the mean colour of the global map to the minimap's
   // round 9: only the blocks of the crop are decoded (round 8 decoded the whole 2048 level for it)
   function decodeRegion(u8, L, bx0, by0, bx1, by1) {
@@ -392,10 +413,10 @@
     var mmd = raw.get('mmap.dds'); once('dds', 'mmap.dds');
     var ML = ddsLevels(mmd)[0], mm = decodeColour(mmd, ML), n = ML.h;
     var P = G.py, Wc = Math.floor((P.c1 - P.c0 + 15) / 16) * 16, Hc = Math.floor((P.r1 - P.r0 + 15) / 16) * 16;
-    var c1 = Math.min(P.n, P.c0 + Wc), r1 = Math.min(P.n, P.r0 + Hc), ch = r1 - P.r0, cw = c1 - P.c0;
+    var c1 = Math.min(P.n, P.c0 + Wc), r1 = Math.min(P.nh || P.n, P.r0 + Hc), ch = r1 - P.r0, cw = c1 - P.c0;
     var bx0 = P.c0 >> 2, by0 = P.r0 >> 2, D0 = decodeRegion(G.data, G.L[0], bx0, by0, (c1 + 3) >> 2, (r1 + 3) >> 2), D = { rgba: D0.rgba, W: D0.W };
     var ox = bx0 * 4, oy = by0 * 4;
-    var gx0 = G.glob.extent[0] + P.c0 * P.px, gz0 = G.glob.extent[3] - (P.r0 + Hc) * P.px, gpx = P.px;
+    var gx0 = G.glob.extent[0] + P.c0 * P.px, gz0 = G.glob.extent[3] - (P.r0 + Hc) * P.pz, gpx = P.px, gpz = P.pz;   // 21.12: z by its own pixel size
     var IW = Wc + 1, I = [new Float64Array((Hc + 1) * IW), new Float64Array((Hc + 1) * IW), new Float64Array((Hc + 1) * IW)];
     for (var c = 0; c < 3; c++) {  // integral image of the padded crop / 255 (float32 values, float64 sums: g.cumsum(0).cumsum(1))
       var Ic = I[c], col = new Float64Array(Wc);
@@ -412,7 +433,7 @@
     var ax0 = arena[0], az1 = arena[3], mpx = (arena[2] - arena[0]) / n, rim = Math.trunc(0.05 * n), cells = [], idx = [];
     function sum(Ic, ra, rb, ca, cb) { return Ic[rb * IW + cb] - Ic[ra * IW + cb] - Ic[rb * IW + ca] + Ic[ra * IW + ca]; }
     for (var j = rim; j < n - rim; j++) {
-      var zhi = az1 - j * mpx, zlo = zhi - mpx, ra = rhe((zlo - gz0) / gpx), rb = rhe((zhi - gz0) / gpx);
+      var zhi = az1 - j * mpx, zlo = zhi - mpx, ra = rhe((zlo - gz0) / gpz), rb = rhe((zhi - gz0) / gpz);
       for (var i = rim; i < n - rim; i++) {
         var ca = rhe((ax0 + i * mpx - gx0) / gpx), cb = rhe((ax0 + (i + 1) * mpx - gx0) / gpx), den = Math.max(1, (rb - ra) * (cb - ca));
         var o = (j * mm.W + i) * 4, Y0 = f(mm.rgba[o] / 255), Y1 = f(mm.rgba[o + 1] / 255), Y2 = f(mm.rgba[o + 2] / 255);
@@ -707,10 +728,10 @@
       return terrain.hmin + m / 100;
     }
     // the map's ground colour near the rim: the smallest kept level of the global colour map (rows south first), decoded once
-    var GL = glob.bc1[glob.bc1.length - 1], gpx = glob.px * glob.w / GL.w, gimg = decodeColour(u8of(GL.bc1), { bw: GL.w >> 2, bh: GL.h >> 2, bs: 8, off: 0 });
+    var GL = glob.bc1[glob.bc1.length - 1], gpx = glob.px * glob.w / GL.w, gpz = (glob.pz || glob.px) * glob.h / GL.h, gimg = decodeColour(u8of(GL.bc1), { bw: GL.w >> 2, bh: GL.h >> 2, bs: 8, off: 0 });
     function groundColour(x, z, r) {
       var i0 = Math.max(0, Math.floor((x - r - glob.x0) / gpx)), i1 = Math.min(GL.w - 1, Math.floor((x + r - glob.x0) / gpx));
-      var j0 = Math.max(0, Math.floor((z - r - glob.z0) / gpx)), j1 = Math.min(GL.h - 1, Math.floor((z + r - glob.z0) / gpx)), s = [0, 0, 0], n = 0;
+      var j0 = Math.max(0, Math.floor((z - r - glob.z0) / gpz)), j1 = Math.min(GL.h - 1, Math.floor((z + r - glob.z0) / gpz)), s = [0, 0, 0], n = 0;
       for (var jj = j0; jj <= j1; jj++) for (var ii = i0; ii <= i1; ii++) {
         var o = (jj * gimg.W + ii) * 4, R = gimg.rgba[o], Gc = gimg.rgba[o + 1], B = gimg.rgba[o + 2];
         if (R + Gc + B === 0) continue;   // a block outside the global map (left zero)

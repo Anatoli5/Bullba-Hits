@@ -84,11 +84,16 @@ WelcomeLabel1=Bullba Hits Setup
 WelcomeLabel2=The mod records hits; the saved history opens in an ordinary browser.%n%nSupports World of Tanks PC {#ClientRealm} {#ClientVersion}.%nClose the game before installing.
 SelectDirLabel3=Select the World of Tanks folder that contains version.xml and the res directory.
 SelectDirBrowseLabel=Game folder:
-FinishedLabelNoIcons=Installation complete. The mod starts recording hits once the game runs.%n%nThe viewer is Viewer.html in mods\configs\local.armor_inspector. New battles appear in the viewer on their own; it can stay open.
-FinishedLabel=Installation complete. The mod starts recording hits once the game runs.%n%nOpen the Bullba Hits shortcut to view them, Bullba Replays to watch the replays. New battles appear in the viewer on their own; it can stay open.
+; The finish text is FinishedText (CurPageChanged): it names only what the chosen tasks installed.
+FinishedLabelNoIcons=Installation complete. The mod starts recording hits once the game runs.
+FinishedLabel=Installation complete. The mod starts recording hits once the game runs.
 
 [Tasks]
-Name: desktopicon; Description: "Create the desktop shortcuts Bullba Hits and Bullba Replays"; GroupDescription: "Shortcuts:"
+; 20.12.2026 (BACKLOG 205): the program (app\BullbaHits.exe, Tasks: program on its generated [Files] lines) and, as its
+; child tasks, one desktop shortcut each - generated\tasks.iss from tools/build_installer.py CHOICES, the wording the
+; script installer asks with too. A child task cannot be selected without its parent (Inno [Tasks] help). Not choosing
+; one only leaves it out this time: a program or shortcut already there stays.
+#include "generated\tasks.iss"
 
 [InstallDelete]
 ; No backup copies any more (user's decision 24.09): nobody rolls back, the builds are in git and the releases. What
@@ -109,11 +114,11 @@ Type: files; Name: "{app}\mods\{#PreviousClient2}\local.armor_inspector_*.wotmod
 ; 19.12.2026 (BACKLOG 194, 195): both shortcuts start the desktop shell (app\BullbaHits.exe, shell/BullbaShell.cs), which gives
 ; the pages the game folder with no question; an earlier shortcut of ours with the same name (Edge or Chrome in app mode,
 ; the page itself, the shell) is replaced (IsOurShortcut).
-Name: "{code:GetDesktopDir}\Bullba Hits"; Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "hits"; WorkingDir: "{app}\mods\configs\local.armor_inspector\app"; IconFilename: "{app}\mods\configs\local.armor_inspector\web\icon.ico"; Comment: "Bullba Hits — local hits"; AppUserModelID: "Bullba.Hits"; Tasks: desktopicon
-Name: "{code:GetDesktopDir}\Bullba Replays"; Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "replays"; WorkingDir: "{app}\mods\configs\local.armor_inspector\app"; IconFilename: "{app}\mods\configs\local.armor_inspector\web\icon.ico"; Comment: "Bullba Replays — the replays in 3D"; AppUserModelID: "Bullba.Replays"; Tasks: desktopicon
+Name: "{code:GetDesktopDir}\Bullba Hits"; Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "hits"; WorkingDir: "{app}\mods\configs\local.armor_inspector\app"; IconFilename: "{app}\mods\configs\local.armor_inspector\web\icon.ico"; Comment: "Bullba Hits — local hits"; AppUserModelID: "Bullba.Hits"; Tasks: program\hitsicon
+Name: "{code:GetDesktopDir}\Bullba Replays"; Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "replays"; WorkingDir: "{app}\mods\configs\local.armor_inspector\app"; IconFilename: "{app}\mods\configs\local.armor_inspector\web\icon.ico"; Comment: "Bullba Replays — the replays in 3D"; AppUserModelID: "Bullba.Replays"; Tasks: program\replaysicon
 
 [Run]
-Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "hits"; Description: "Open Bullba Hits"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\mods\configs\local.armor_inspector\app\BullbaHits.exe"; Parameters: "hits"; Description: "Open Bullba Hits"; Flags: nowait postinstall skipifsilent unchecked; Tasks: program
 
 [Code]
 type
@@ -219,7 +224,7 @@ end;
 procedure MigrateDesktopShortcut;
 var Shell, Link: Variant; Path: String;
 begin
-  if not WizardIsTaskSelected('desktopicon') then Exit;
+  if not WizardIsTaskSelected('program\hitsicon') then Exit;
   Path := GetDesktopDir('') + '\Armor Inspector — попадания.lnk';
   if not FileExists(Path) then Exit;
   try
@@ -368,10 +373,10 @@ begin
     end;
     Result := CheckOwnedFiles(Folder);
     if Result <> '' then Exit;
-    if CheckShortcut and WizardIsTaskSelected('desktopicon') then begin
+    if CheckShortcut and WizardIsTaskSelected('program\hitsicon') then
       Result := ShortcutProblem(Folder, 'Bullba Hits.lnk', 'Viewer.html');
-      if Result = '' then Result := ShortcutProblem(Folder, 'Bullba Replays.lnk', 'Replays.html');
-    end;
+    if (Result = '') and CheckShortcut and WizardIsTaskSelected('program\replaysicon') then
+      Result := ShortcutProblem(Folder, 'Bullba Replays.lnk', 'Replays.html');
   except
     Result := 'Installation check did not finish: ' + GetExceptionMessage;
   end;
@@ -396,9 +401,36 @@ end;
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
-  Result := 'Game folder:' + NewLine + Space + WizardDirValue + NewLine + NewLine +
-    'Bullba Hits and Bullba Replays:' + NewLine + Space + AddBackslash(WizardDirValue) +
-    'mods\configs\local.armor_inspector\app\BullbaHits.exe' + NewLine + NewLine + MemoTasksInfo;
+  Result := 'Game folder:' + NewLine + Space + WizardDirValue + NewLine + NewLine;
+  if WizardIsTaskSelected('program') then
+    Result := Result + 'Bullba Hits and Bullba Replays:' + NewLine + Space + AddBackslash(WizardDirValue) +
+      'mods\configs\local.armor_inspector\app\BullbaHits.exe' + NewLine + NewLine;
+  Result := Result + MemoTasksInfo;
+end;
+
+// The finish page names only what the chosen tasks put in place (BACKLOG 205).
+function FinishedText: String;
+var Links: String;
+begin
+  Result := 'Installation complete. The mod starts recording hits once the game runs.' + #13#10#13#10;
+  if WizardIsTaskSelected('program\hitsicon') and WizardIsTaskSelected('program\replaysicon') then
+    Links := 'Open the Bullba Hits shortcut to view them, Bullba Replays to watch the replays.'
+  else if WizardIsTaskSelected('program\hitsicon') then
+    Links := 'Open the Bullba Hits shortcut to view them; Bullba Replays is mods\configs\local.armor_inspector\app\BullbaHits.exe replays.'
+  else if WizardIsTaskSelected('program\replaysicon') then
+    Links := 'Open the Bullba Replays shortcut to watch the replays; Bullba Hits is mods\configs\local.armor_inspector\app\BullbaHits.exe hits.'
+  else if WizardIsTaskSelected('program') then
+    Links := 'Bullba Hits and Bullba Replays open with mods\configs\local.armor_inspector\app\BullbaHits.exe (hits or replays).'
+  else
+    Links := 'The viewer is Viewer.html in mods\configs\local.armor_inspector, the replays Replays.html.';
+  Result := Result + Links + ' New battles appear in the viewer on their own; it can stay open.';
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID <> wpFinished then Exit;
+  WizardForm.FinishedLabel.Caption := FinishedText;
+  WizardForm.FinishedLabel.AdjustHeight;
 end;
 
 // A previous build of our recorder goes once the new one is in place and verified: no copy is kept (24.09).

@@ -8,8 +8,7 @@
 //                                               the pass counts per wheel notch and the picking cost, for any copy
 //                                               of web/ (the "before" figures were taken on a copy of HEAD 400b2db)
 //
-// tools/check.py runs it in its page suite; the page's side of the same changes (the Distance field and slider on the
-// shot range) is checked in aim3_dom.cjs. The model is synthetic - boxes - and no battle data is read.
+// tools/check.py runs it in its page suite. The model is synthetic - boxes - and no battle data is read.
 'use strict';
 const fs = require('fs'), vm = require('vm');
 const DEFAULT_WEB = process.env.BULLBA_WEB || require('path').join(__dirname, '..', '..', 'web').split('\\').join('/') + '/';

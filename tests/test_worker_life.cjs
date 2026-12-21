@@ -7,7 +7,7 @@
  *     models sent to the new one afresh);
  *   - lanes: a newer circle job of a lane cancels the one before (a cancel posted, the old job failed as cancelled);
  *   - memory: at most 2 engines and 16 models in the worker (never one of the scene being sent), release() frees them.
- * The worker's own side (the tree, the queue, the answers): tests/test_ray_worker.cjs; the real blob worker: frame_cost.cjs. */
+ * The worker's own side (the tree, the queue, the answers): tests/test_ray_worker.cjs. */
 'use strict';
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm');
 

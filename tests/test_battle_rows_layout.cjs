@@ -95,25 +95,32 @@ ok(home && home.background === 'var(--panel)', 'Replays\' no-battle tiles: the s
 // C2: the in-game browser is Chromium 109 (subgrid came in 117): the columns that must line up across rows take one
 // width the list's owner measures once per render - the longest vehicle name and the widest format mark
 ok(typeof R.fitColumns === 'function', 'hit-rows.js fitColumns: the one owner of the list\'s shared column widths');
-function stubList(names, formats) {
+function stubList(names, formats, tags) {
   const props = {};
   const mk = (t) => ({ textContent: t });
+  const by = { '.battle-option-vehicle .vt-name': names, '.battle-option-format:not(.tag)': formats, '.battle-option-format.tag': tags || [] };
   return { props, style: { setProperty(k, v) { props[k] = v; }, removeProperty(k) { delete props[k]; } },
-    querySelectorAll(sel) { return sel === '.battle-option-vehicle .vt-name' ? names.map(mk) : sel === '.battle-option-format' ? formats.map(mk) : []; } };
+    querySelectorAll(sel) { return (by[sel] || []).map(mk); } };
 }
 const widthOf = (e) => e.textContent.length * 7.3;   // a stub measure: 7.3 px a character
-const L = stubList(['T-34', 'Object 268 Version 4', 'IS-7'], ['15x15', '7x7']), got = R.fitColumns(L, widthOf);
-ok(L.props['--vt-name'] === Math.ceil(20 * 7.3) + 1 + 'px' && L.props['--fmt-w'] === Math.ceil(5 * 7.3) + 1 + 'px', 'the longest name and the widest format, rounded up', L.props);
-ok(got && got.name === Math.ceil(20 * 7.3) + 1 && got.format === Math.ceil(5 * 7.3) + 1, 'and returns them', got);
-const L0 = stubList(['T-34'], []); L0.props['--fmt-w'] = '9px'; R.fitColumns(L0, () => 0);
-ok(!('--vt-name' in L0.props) && !('--fmt-w' in L0.props), 'nothing measured (no canvas): the CSS defaults stand', L0.props);
+const L = stubList(['T-34', 'Object 268 Version 4', 'IS-7'], ['15x15', '7x7'], ['RB', 'ONT']), got = R.fitColumns(L, widthOf);
+ok(L.props['--vt-name'] === Math.ceil(20 * 7.3) + 1 + 'px' && L.props['--fmt-w'] === Math.ceil(5 * 7.3) + 1 + 'px' && L.props['--tag-w'] === Math.ceil(3 * 7.3) + 1 + 'px',
+  'the longest name, the widest format and the widest mode tag, rounded up', L.props);
+ok(got && got.name === Math.ceil(20 * 7.3) + 1 && got.format === Math.ceil(5 * 7.3) + 1 && got.tag === Math.ceil(3 * 7.3) + 1, 'and returns them', got);
+const L0 = stubList(['T-34'], []); L0.props['--fmt-w'] = '9px'; L0.props['--tag-w'] = '9px'; R.fitColumns(L0, () => 0);
+ok(!('--vt-name' in L0.props) && !('--fmt-w' in L0.props) && !('--tag-w' in L0.props), 'nothing measured (no canvas): the CSS defaults stand', L0.props);
 ok(/Rows\.fitColumns\(list\)/.test(hitsRows), 'Hits\' renderBattleList sets them once per render');
 ok(/BullbaRows\.fitColumns\(menu\)/.test(cut(PB, 'renderReplayMenu')) && /BullbaRows\.fitColumns\(home\)/.test(cut(PB, 'noBattle')), 'Replays\' menu and no-battle tiles too');
 const vcell = rule(VIEWER, '.battle-option-vehicle'), vtile = rule(VIEWER, '.battle-option-vehicle .vehicle-tile');
 ok(vcell && /var\(--vt-name,128px\)/.test(vcell.width) && /\+ 40px\)$/.test(vcell.width), 'the vehicle column: the longest name (floor, cap) plus the flag\'s 40 px - not a fixed width', vcell && vcell.width);
 ok(vtile && vtile.width === '100%' && vtile['box-sizing'] === 'border-box' && vtile['padding-right'] === '40px', 'its tile fills the column, the name ends where the flag begins (both pages: box-sizing set here)', vtile);
 const fmtRule = rule(VIEWER, '.battle-option-formats');
-ok(fmtRule && fmtRule.width === 'var(--fmt-w,3.4em)' && fmtRule['text-align'] === 'left', 'the format: one column right after the map, left - beside the map, not pressed to the vehicle', fmtRule);
+ok(fmtRule && fmtRule.display === 'grid' && cols(fmtRule['grid-template-columns']).join(' ') === 'var(--tag-w,auto) var(--fmt-w,auto)' && fmtRule['justify-items'] === 'start',
+  'the format column right after the map: the mode tag\'s sub-column, then the sizes\', each as wide as the list\'s widest - beside the map, not pressed to the vehicle', fmtRule);
+const tagRule = rule(VIEWER, '.battle-option-format.tag'), sizeRule = rule(VIEWER, '.battle-option-format');
+ok(tagRule && tagRule['grid-column'] === '1' && sizeRule && sizeRule['grid-column'] === '2', '21.12: the tag in the first sub-column, the sizes in the second - the sizes stay in one line down the list whether a row has a tag or not', [tagRule, sizeRule]);
+const marks = cut(PB, 'formatMarks');
+ok(marks && marks.indexOf('s.tag') < marks.indexOf('s.format') && !/else|return t;/.test(marks), '21.12: a battle row carries its mode tag and its sizes, both, the tag first');
 const rowSrc = cut(PB, 'battleRow');
 ok(rowSrc.indexOf("'battle-option-map'") < rowSrc.indexOf("'battle-option-formats'") && rowSrc.indexOf("'battle-option-formats'") < rowSrc.indexOf("'battle-option-vehicle'"), 'Replays\' row: map, format, vehicle');
 ok(when['min-width'] === '5ch', 'the day/time column keeps one width with no start time (the flags stay in line)', when['min-width']);
@@ -124,7 +131,7 @@ ok(tileFloor && Number(tileFloor[1]) >= 68 && tileCap, 'the floor holds the tile
 const gap = px(opt.gap), pad = opt.padding.split(/\s+/).map(px);
 const rowPad = 2 * (pad[1] || pad[0]) + 3 + 1;                                     // padding, the 3 px result stripe, the right border
 const listPad = 2 * px(list.padding), scrollbar = 17;                              // a classic vertical scrollbar (estimate)
-const star = 1.2 * 17, dayTime = 5 * 12 * 0.55, format = 5 * 12 * 0.55;           // the star; "28.11" (5ch); "15x15"
+const star = 1.2 * 17, dayTime = 5 * 12 * 0.55, format = 5 * 12 * 0.55 + 5 + 2 * 12 * 0.65;   // the star; "28.11" (5ch); "RB 15x15"
 const vtOf = (name) => Math.min(Math.max(name, Number(tileFloor[1])), Number(tileCap[1])) + 40;
 const mapAt = (name) => Number(listCap[1]) - (format + vtOf(name) + dayTime + star + 4 * gap + rowPad + listPad + scrollbar);
 const mapCol = mapAt(128), mapLong = mapAt(1e9);
@@ -147,7 +154,7 @@ function boxOf(pageCss, selector) {
 }
 const rowBorder = 1 + 1, rowStripe = 3 + 1, rowPadX = 2 * (pad[1] || pad[0]);
 const NAME_CAP = Number(tileCap[1]) + 40;                                          // the vehicle column at the longest name
-const FORMAT_WIDEST = 7 * 12 * 0.6;                                                // "100x100" at 12 px (estimate, 0.6 em a character)
+const FORMAT_WIDEST = 7 * 12 * 0.6 + 5 + 3 * 12 * 0.7;                             // "100x100" at 12 px (estimate, 0.6 em a character), the gap, a bold 3-letter tag ("ONT", 0.7 em)
 const WHEN_MIN = 5 * 12 * 0.6;                                                     // min-width 5ch at 12 px (estimate)
 const pages = [
   { name: 'Hits', css: STYLE, fixed: NAME_CAP + WHEN_MIN + 2 * gap, border: rowBorder },

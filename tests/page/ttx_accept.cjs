@@ -2,13 +2,10 @@
 // against the client's own (tools/ttx_reference.py: the garage's VehicleParams and formatParameterValue run on a
 // real VehicleDescr of the client, stock and the two builds of spec 4.2).
 //
-// Two sources of the page's strings, one comparison:
-//   - the DOM harness (aim3_dom.cjs) drives the page itself - the panel, ⚙, the Config builds - and hands what the
-//     panel prints to compare() below;
-//   - this file run on its own takes web/ttx.js with the page's own crew law (aimCrewOf and crewFactors cut out of
-//     web/app.js) for the stock only:
+// This file takes web/ttx.js with the page's own crew law (aimCrewOf and crewFactors cut out of web/app.js) for the
+// stock only:
 //       node ttx_accept.cjs <reference json> <folder of data/ttx files> [--page <strings json>] [--md out.md] [--json out.json]
-//     --page compares the strings the harness wrote (BULLBA_TTX_PAGE_OUT) instead.
+//     --page compares strings written elsewhere (the page's own, as {"<vehicle>|<turret>|<gun>|<mode>": ...}) instead.
 'use strict';
 const HERE = require('node:path').resolve(__dirname).replace(/\\/g, '/') + '/';   // tests/page/: the repository's web/ and mod/ are ../../, the local fixtures ../fixtures-local/
 const fs = require('fs');

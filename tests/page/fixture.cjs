@@ -2,8 +2,7 @@
  * exporter publishes and web/local-data.js reads (classic scripts: ArmorInspectorData.receive([key, value]);).
  * No record, model or name of any player is used: the vehicles are "Papa", "Quebec"..., the models are boxes.
  *
- * The cast is the path matrix of tests/page/aim3_dom.cjs (the stub DOM), so both matrices ask the same questions of
- * the same case - the user's own of 24.09: an Onslaught battle where the enemy's roster row names neither his vehicle
+ * The cast is the case - the user's own of 24.09: an Onslaught battle where the enemy's roster row names neither his vehicle
  * nor its health, and ⇅ on an incoming hit puts that enemy on screen (his figure then comes from his characteristics
  * file). Battles: pm (two incoming hits), pm2 (one), pm3 (one outgoing on a target whose only figure is in his file).
  * The outgoing hit of pm3 is the player's own shot with its tracer and aim snapshot (BACKLOG 28 step 2, 24.09): the two
@@ -16,7 +15,7 @@
  *
  *   require('./fixture.cjs').write(folder)   // writes folder/data/**
  *
- * For the Statistics log's pass (04.10; tests/page/stats_pass.cjs, frame_cost.cjs, tests/test_verdicts_offline.cjs), asked
+ * For the Statistics log's pass (04.10; tests/page/stats_pass.cjs, tests/test_verdicts_offline.cjs), asked
  * for by options - the plain call writes what it always wrote:
  *   write(folder, {revs: true})    every battle of the index carries a revision ('rev', as the mod's index does)
  *   write(folder, {bulk: N})       one more battle, pmx, last in the list: N incoming hits on Papa

@@ -227,5 +227,42 @@ function loadPage(idb, extra) {
     assert.deepStrictEqual(Array.from(idb.data.get(TX).rgba), [9, 9, 9, 9]);
   });
 
+  // ---- 21.12 (the user on 1.64, Paris' ground black in the south; tests/test_map_global_aspect.cjs): a map whose chunk
+  // area is not square, stored before glob.pz, is built again under new keys; a square map's stored map stays as it is
+  const chunkNames = (nx, nz) => { const o = []; for (let x = -5; x < nx - 5; x++) for (let z = -5; z < nz - 5; z++) o.push('chunk/' + (x & 0xffff).toString(16).padStart(4, '0') + (z & 0xffff).toString(16).padStart(4, '0') + '/heights'); return o; };
+  const manOf = (arena, nx, nz) => ({ arena, version: 7, res: [], parts: [], files: [{ name: 'space.bin', path: 'spaces/' + arena + '/space.bin', crc: 11 }]
+    .concat(chunkNames(nx, nz).map((n) => ({ name: n, path: 'spaces/' + arena + '/' + n.slice(6, 14) + 'o.cdata_processed', crc: 7, memberCrc: 8 }))) });
+  function keys164(page, man, gameplay) {   // MB.inputKey as builds up to 1.64 made it (no '|glob-axes')
+    const parts = man.files.map((e) => e.name + ':' + e.path + ':' + e.crc + ':' + (e.memberCrc || '') + ':' + (e.section || '') + ':' + (e.firstLevel || '')).sort();
+    const h1 = page.MapBuild.fnv(page.MapBuild.VERSION + '|' + parts.join('|')), h2 = page.MapBuild.fnv(parts.join('#'), 0x1234567), k = ('00000000' + h1.toString(16)).slice(-8) + ('00000000' + h2.toString(16)).slice(-8);
+    return { arena: 'arena|' + man.arena + '|' + k, relief: 'relief|' + man.arena + '|' + k, fit: 'fit|' + man.arena + '|' + k, map: 'map|' + man.arena + '|' + gameplay + '|' + k };
+  }
+  function storedBefore(arena, nx, nz) {   // a map built by 1.64 and kept in IndexedDB under this client
+    const disk = new Map(), idb = fakeIdb(), sent = [], page = gamePage(idb, disk), man = manOf(arena, nx, nz), old = keys164(page, man, 'ctf');
+    const glob = { x0: -500, z0: -500, px: 1000 / 4096, w: 16, h: 16, extent: [-500, -500, 500, -500 + nz * 100] };
+    [[old.arena, { arena, glob }], [old.map, { trees: { kinds: [] } }], ['built|' + arena + '|ctf', { keys: old, client: 'v2', builder: page.MapBuild.VERSION }]].forEach((p) => idb.data.set(p[0], p[1]));
+    disk.set(CFG + 'mapraw/' + arena + '/manifest.js', 'MapRaw.manifest(' + JSON.stringify(man) + ');');
+    page.BullbaGameFolder.worker = () => {
+      const w = { stop() {}, postMessage(m) { sent.push(m); setTimeout(() => w.onmessage({ data: { arena: { arena, glob: Object.assign({}, glob, { pz: 1200 / 4096 }) }, map: { built: true, trees: { kinds: [] } }, keys: m.keys, times: {}, store: { products: 0, packs: 0 }, made: { kinds: [], res: [] } } }), 0); } };
+      return w;
+    };
+    const o = { arena, gameplay: 'ctf', client: 'v2', rawRoot: '../mapraw/', builderBase: 'playback/', ask: async () => {} };
+    return { page, man, old, sent, o };
+  }
+  await test('Paris stored by 1.64 (10 x 12 chunks, no glob.pz): built again, under keys of its own', async () => {
+    const P = storedBefore('p', 10, 12), r = await P.page.MapBuildPage.obtain(P.o);
+    assert.strictEqual(r.info.source, 'built');
+    assert.strictEqual(P.sent.length, 1);
+    assert.notStrictEqual(P.sent[0].keys.arena, P.old.arena, 'the old arena product is not taken by its key');
+    assert.notStrictEqual(P.sent[0].keys.map, P.old.map);
+    assert.strictEqual(r.info.times.staleGlob, true);
+  });
+  await test('a square map stored by 1.64 (14 x 14 chunks, no glob.pz): opened as stored, its keys unchanged', async () => {
+    const P = storedBefore('q', 14, 14), r = await P.page.MapBuildPage.obtain(P.o);
+    assert.strictEqual(r.info.source, 'IndexedDB');
+    assert.strictEqual(P.sent.length, 0, 'nothing built');
+    assert.deepStrictEqual(Object.assign({}, P.page.MapBuild.keys(P.man, 'ctf')), P.old);
+  });
+
   console.log(passed + ' passed');
 }()).catch((e) => { console.error(e); process.exit(1); });

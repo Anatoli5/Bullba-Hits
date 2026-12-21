@@ -2,6 +2,15 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.65 (2026-12-21)
+
+- Bullba Replays in the Bullba Hits program (outside the game): it can list replays from another folder, for example Downloads - the battle menu now starts with Game replays / your other folder to switch the list, and Choose folder... to pick that folder. A replay file dropped on the Bullba Replays icon or on its open window plays at once, and its folder becomes the other folder. Replays from another folder are only read: never renamed, moved, kept or removed by the replay limit.
+- Bullba Replays: the team tiles, the shot marks and the small buttons beside them now have the same density as the tiles inside the menus and follow Settings > Panel opacity; before, the tiles were more see-through than the menus and the buttons were nearly solid.
+- Bullba Replays: on Paris the ground is no longer black over the south part of the map, and its colours sit where they belong on the rest of it. Paris' prepared map is built again once, the first time you open a battle on it; other maps are not affected.
+- Bullba Replays: every battle in the battle list now shows its mode's short tag beside the team sizes - for example RB 15×15 for a Random Battle, ON 7×7 for Onslaught; hover the tag for the mode's name.
+- Bullba Replays: in Onslaught the enemy vehicles that appear during the battle now show their player's nickname in the team lists and over the vehicle; before, only your own team was named.
+- The installer now asks before putting in what is optional: the Bullba Hits program (opens Bullba Hits and Bullba Replays outside the game) and, only with it, a desktop shortcut for each - all ticked by default. The script installer asks the same in its window (Enter means yes) or takes `-Program`, `-HitsShortcut`, `-ReplaysShortcut` yes/no. Unticking something removes nothing already installed; the pages themselves are always installed.
+
 ## 1.64 (2026-12-19)
 
 - Bullba Replays: turning Surroundings on now shows a ready look - the game's sky, haze toward the horizon and the far relief - instead of a black sky. Settings > Surroundings > fog look offers "default" (this look) and "custom" (your own sliders, as before). The Surroundings switch itself stays off until you turn it on.

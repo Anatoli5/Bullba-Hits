@@ -19,6 +19,8 @@
                                                  takes the one that leaves the fewest events undecoded
                                                  (PlaybackBattle.fittingDefs); a battle that cannot be played: {error}
      BullbaReplayFiles.source(reader, info)   -> Promise<Uint8Array>: the source's bytes (info.source.size / crc filled)
+     BullbaReplayFiles.asideStore(), fileEntry(reader, name), scan / shared with o.aside: the replays of another folder in
+                                                 the desktop program (21.12.2026, BACKLOG 209; scan's comment)
      BullbaReplayFiles.fileId(block, size), whenOf, rosterOf, ownVehicle, resultsOf, specialMode, sha1, crc32: the pure parts
    Classic script, no DOM: the page and node. */
 (function (root) {
@@ -197,7 +199,8 @@
   // 18.12.2026 (BACKLOG 189): the folder listed ONCE - replays/ enumerated, its old keep folder only when it is there -,
   // each file's size and time from the handle the listing gave (no lookup, no folder probe). replays/ that cannot be
   // listed throws: not an empty folder (scan keeps the last list).
-  async function listing(rd) {
+  // aside (21.12, BACKLOG 209: another folder in the desktop program): its own files only - no keep folder inside it
+  async function listing(rd, aside) {
     var out = [], kept = false, top;
     top = rd.entries ? await rd.entries(REPLAYS) : (await rd.list(REPLAYS)).map(function (n) { return { name: n, kind: null }; });
     for (var sub of ['', KEPT]) {
@@ -209,7 +212,7 @@
       }
       for (var e of names) {
         var name = e.name;
-        if (!sub && e.kind !== 'file' && name.toLowerCase() === KEPT) { kept = true; continue; }
+        if (!sub && !aside && e.kind !== 'file' && name.toLowerCase() === KEPT) { kept = true; continue; }
         if (e.kind === 'directory' || name.toLowerCase().slice(-EXT.length) !== EXT || (!sub && SKIP.indexOf(name.toLowerCase()) >= 0)) continue;
         var st = await rd.stat(folder + '/' + name).catch(function () { return null; });
         if (!st || st.dir) continue;
@@ -235,6 +238,16 @@
     var GF = root.BullbaGameFolder;
     return GF && GF.kv && typeof indexedDB !== 'undefined' ? useStore(GF.kv('bullba-replay-files', 'items')) : null;
   }
+  /* 21.12 (BACKLOG 209): the store of another folder's replays (IndexedDB 'bullba-replay-files-other'): the same keys as
+     the game's store, never mixed with it - a file of the same name in both folders keeps two items, two CRCs */
+  var ASIDE = null;
+  function asideStore() {
+    if (ASIDE) return ASIDE;
+    var GF = root.BullbaGameFolder;
+    return GF && GF.kv && typeof indexedDB !== 'undefined' ? (ASIDE = GF.kv('bullba-replay-files-other', 'items')) : null;
+  }
+  // the store a battle's file names (battleInfo o.store, kept on the info unseen by a worker's copy), else the page's
+  function storeOf(info) { return info && info.store !== undefined ? info.store : STORE; }
   function same(item, size, mtime) { return !!item && item.size === size && item.mtime === mtime; }
   async function dataJson(rd, path) {   // a JSON file of the mod's folder, or null
     try { return JSON.parse(await rd.text(MOD + '/' + path)); } catch (e) { return null; }
@@ -264,7 +277,11 @@
      game next runs). A file that cannot be read now is not kept (read again next time); a broken one is kept with its
      size and time (read again once it changes). replays/ that cannot be listed is not an empty folder: the last
      catalogue is the list (value.stale). o.early(value): the list of the known files at once, before the fresh reads.
-     o.stats: filled with the counts and stage times (the opening's record). */
+     o.stats: filled with the counts and stage times (the opening's record).
+     21.12 (BACKLOG 209): o.aside - the replays of ANOTHER folder (the desktop program; `rd` is the game folder's reader
+     with its replays/ read from that folder, game-folder.js withReplays): the mod's catalogue and the replay limit's ties
+     are the game folder's and are not taken; its entries are never kept, marked or tied to a Hits battle (value.aside,
+     entry.aside); its store is its own (o.store: asideStore), so a file of the same name in both folders never meets. */
   async function scan(rd, o) {
     o = o || {};
     var store = o.store === undefined ? STORE : o.store, now = function () { return typeof performance !== 'undefined' ? performance.now() : Date.now(); };
@@ -273,12 +290,12 @@
     var R = function (p) { return rd.tagged ? rd.tagged(p) : rd; };
     var S = o.stats || {}, t0 = now();
     S.catalogue = 0; S.listed = 0; S.reused = 0; S.renamed = 0; S.fresh = 0; S.unreadable = 0; S.stale = false;
-    var mod = await modCatalogue(R('catalogue')).catch(function () { return {}; }), own = {};
+    var mod = o.aside ? {} : await modCatalogue(R('catalogue')).catch(function () { return {}; }), own = {};
     var all = null;
     if (store) { try { all = await store.all(); Object.keys(all || {}).forEach(function (k) { if (k.indexOf('f:') === 0) own[k.slice(2)] = all[k]; }); } catch (e) { own = {}; } }
     S.catalogue = Object.keys(mod).length; S.own = Object.keys(own).length; S.catalogueMs = now() - t0;
     var t1 = now(), list = null;
-    try { list = await listing(R('listing')); } catch (e) { S.stale = true; S.why = String(e && e.message || e); }
+    try { list = await listing(R('listing'), !!o.aside); } catch (e) { S.stale = true; S.why = String(e && e.message || e); }
     S.enumerateMs = now() - t1; S.listed = list ? list.length : 0;
     var files = {}, fresh = [];
     if (!list) {
@@ -305,7 +322,7 @@
         fresh.push(l);
       });
     }
-    var tie = await ties(R('catalogue')), t2 = now();
+    var tie = o.aside ? { tied: {}, kept: {}, arenas: {} } : await ties(R('catalogue')), t2 = now();
     S.tilesKnownMs = t2 - t0;
     if (fresh.length && typeof o.early === 'function') { try { o.early(view(files, tie, o)); } catch (e) { /* the page's own */ } }
     for (var i = 0; i < fresh.length; i++) {
@@ -334,19 +351,22 @@
     return value;
   }
   /* the page's ONE catalogue (Replays and Hits' battle builder on one page share it): {first, full} - `first` the list
-     of the files already known (at once), `full` with the added and changed files read; one reconciliation a page. */
-  var SHARED = null;
+     of the files already known (at once), `full` with the added and changed files read; one reconciliation a page.
+     21.12 (BACKLOG 209): one more for another folder (o.aside: its own store by default, asideStore) */
+  var SHARED = {};
   function shared(rd, o) {
-    if (SHARED) return SHARED;
+    var key = o && o.aside ? 'aside' : 'game';
+    if (SHARED[key]) return SHARED[key];
     o = Object.assign({}, o || {});
     var first, early = o.early, cat = { first: new Promise(function (ok) { first = ok; }) };
     o.early = function (v) { first(v); if (early) early(v); };
-    if (o.store === undefined) o.store = browserStore();
+    if (o.store === undefined) o.store = o.aside ? asideStore() : browserStore();
     cat.stats = o.stats = o.stats || {};
-    cat.full = scan(rd, o).then(function (v) { first(v); return v; }, function (e) { first(null); if (SHARED === cat) SHARED = null; throw e; });
-    return (SHARED = cat);
+    cat.full = scan(rd, o).then(function (v) { first(v); return v; }, function (e) { first(null); if (SHARED[key] === cat) delete SHARED[key]; throw e; });
+    return (SHARED[key] = cat);
   }
-  function forget() { SHARED = null; }   // a new page's catalogue (the page itself never forgets: one a page)
+  // a new page's catalogue (the page itself never forgets the game's: one a page); 'aside': another folder was chosen
+  function forget(which) { if (which) delete SHARED[which]; else SHARED = {}; }
   /* the catalogue that names `id` (a file's 'f-' id or a Hits battle a file is tied to): the known files' list when it
      names it, else the full one - an opening does not wait for the reading of unrelated new files */
   function naming(cat, id) {
@@ -374,8 +394,9 @@
       var item = files[rel], e0 = item.entry;
       if (!e0) return;
       var base = rel.split('/').pop().toLowerCase();
-      var entry = Object.assign({}, e0, { kept: rel.split('/')[0] === KEPT || !!kept[base], file: rel, mark: marked(rel) });
+      var entry = Object.assign({}, e0, { kept: !o.aside && (rel.split('/')[0] === KEPT || !!kept[base]), file: rel, mark: !o.aside && marked(rel) });
       delete entry.arena;
+      if (o.aside) entry.aside = true; else delete entry.aside;
       if (!(base in tied) && e0.arena in arenas) tied[base] = arenas[e0.arena];
       var special = specialMode(entry.battleType, entry.gameplay);
       if (special) entry.special = special; else delete entry.special;
@@ -388,6 +409,7 @@
     });
     var listed = Object.keys(chosen).map(function (k) { return chosen[k]; }).sort(newestFirst);
     var value = { format: FORMAT, client: o.client || null, files: listed, broken: broken.sort() };
+    if (o.aside) value.aside = true;
     Object.defineProperty(value, 'items', { value: items, enumerable: false });
     return value;
   }
@@ -568,9 +590,13 @@
       // the source's size and CRC (the built battle's key) known already when this browser read the same file - its size
       // and time unchanged - before (source() keeps them): a stored battle is then found without reading the file
       var known = await knownCrc(rd, path, o.store === undefined ? STORE : o.store);
-      return { format: PLAYBACK_FORMAT, id: id, defs: null, defsList: defs, defsVersion: want, sight: null,
+      var info = { format: PLAYBACK_FORMAT, id: id, defs: null, defsList: defs, defsVersion: want, sight: null,
         source: { file: id + SOURCE_EXT, kind: kind, path: path, size: known ? known.size : null, crc: known ? known.crc : null, known: !!known },
         record: meta, roster: vehicles, boxes: boxes, vehicleFiles: await vehicleFiles(rd), made: { page: true } };
+      // 21.12 (BACKLOG 209): another folder's battle keeps its own store for source / definitions / fitted (not enumerable:
+      // the info goes to the builder's worker as a copy)
+      if (o.store !== undefined) Object.defineProperty(info, 'store', { value: o.store, enumerable: false });
+      return info;
     } catch (err) {
       if (err && err.unplayable) return { format: PLAYBACK_FORMAT, error: err.message, id: id };
       throw err;
@@ -578,7 +604,7 @@
   }
   /* the source's bytes; info.source.size / crc (the built battle's IndexedDB key, battle-page.js) filled */
   async function source(rd, info, store) {
-    store = store === undefined ? STORE : store;
+    store = store === undefined ? storeOf(info) : store;
     var st = store ? await rd.stat(info.source.path).catch(function () { return null; }) : null;
     var b = await rd.read(info.source.path);
     info.source.size = b.length; info.source.crc = crc32(b);
@@ -617,13 +643,13 @@
     } catch (e) { return null; }
   }
   async function fitted(info, name, store) {
-    store = store === undefined ? STORE : store;
+    store = store === undefined ? storeOf(info) : store;
     var key = fitKey(info);
     if (!store || !store.put || !key || !name) return;
     try { await store.put(key, Object.assign(fitOf(info), { name: name })); } catch (e) { /* tried again next time */ }
   }
   async function definitions(rd, info, store) {
-    var out = [], fit = await remembered(info, store === undefined ? STORE : store);
+    var out = [], fit = await remembered(info, store === undefined ? storeOf(info) : store);
     info.defsFitted = !!fit;
     for (var d of info.defsList || []) {
       if (fit && d.name !== fit) continue;
@@ -636,7 +662,18 @@
     return out;
   }
 
-  var api = { scan: scan, before: before, shared: shared, naming: naming, forget: forget, view: view, listing: listing, useStore: useStore, browserStore: browserStore, knownCrc: knownCrc, battleInfo: battleInfo, source: source, definitions: definitions, fitted: fitted, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
+  /* 21.12 (BACKLOG 209): one file of the replays folder (a replay dropped on the program) -> {id, entry} or {why} (not a
+     replay this page can read: words for the player) or {why, unreadable} (could not be read now) */
+  async function fileEntry(rd, name) {
+    var path = REPLAYS + '/' + name, st = await rd.stat(path).catch(function () { return null; });
+    if (!st || st.dir) return { why: 'The replay file "' + name + '" is no longer there.', unreadable: true };
+    var got = await entryOf(rd, path, name, st.size, st.mtime);
+    if (got[2]) return { why: 'The replay file "' + name + '" could not be read (' + String(got[1]).replace(/^unreadable: /, '') + ').', unreadable: true };
+    if (!got[0]) return { why: '"' + name + '" cannot be opened: it is not a World of Tanks replay, or the file is damaged.' };
+    return { id: got[0].id, entry: got[0] };
+  }
+
+  var api = { scan: scan, fileEntry: fileEntry, asideStore: asideStore, before: before, shared: shared, naming: naming, forget: forget, view: view, listing: listing, useStore: useStore, browserStore: browserStore, knownCrc: knownCrc, battleInfo: battleInfo, source: source, definitions: definitions, fitted: fitted, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
     ownVehicle: ownVehicle, resultsOf: resultsOf, specialMode: specialMode, entryOf: entryOf, firstBlock: firstBlock, resultsBlock: resultsBlock,
     sha1: sha1, crc32: crc32, clientVersion: clientVersion, vehicleId: vehicleId, dataValue: dataValue, MOD: MOD };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaReplayFiles = api;

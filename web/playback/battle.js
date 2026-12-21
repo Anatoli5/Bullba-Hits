@@ -10,7 +10,9 @@
    effects(collector, battle, defs, info, docs) -> adds hits, marks, muzzles to the battle. */
 (function () {
   'use strict';
-  var FORMAT = 14;                // 14, 17.12: the component type base read also from a gapped own vehicle (own hit
+  var FORMAT = 15;                // 15, 21.12: a vehicle's player named also from the stream (Onslaught's enemies,
+                                  // revealed after the start, were left without a nickname)
+                                  // 14, 17.12: the component type base read also from a gapped own vehicle (own hit
                                   // directions of 7 of 95 battles), a shell ended by a map object's ShotsReceiver
                                   // 13, 12.12-13.12 (BACKLOG 142, outputs/onslaught-points-2026-12-12.md): Onslaught's points
                                   // of interest - place, kind and radius (battle.points), their state over time
@@ -326,10 +328,10 @@
   function Vehicles(roster, names) {
     this.names = names || {}; this.v = new Map(); this.listed = [];
     var self = this;
-    roster.forEach(function (row) { if (row.id !== null && row.id !== undefined) self.v.set(+row.id, { type: row.type, team: row.team, maxHealthHeader: row.maxHealth }); });
+    roster.forEach(function (row) { if (row.id !== null && row.id !== undefined) self.v.set(+row.id, { type: row.type, team: row.team, maxHealthHeader: row.maxHealth, player: row.player || null }); });
   }
   Vehicles.prototype.veh = function (eid) {
-    var v = this.v.get(eid); if (!v) this.v.set(eid, v = { type: null, team: null, maxHealthHeader: null }); return v;
+    var v = this.v.get(eid); if (!v) this.v.set(eid, v = { type: null, team: null, maxHealthHeader: null, player: null }); return v;
   };
   function variantKey(type, compact) {
     if (!compact) return type;
@@ -693,6 +695,12 @@
     v.typeStream = this.names[nation + ',' + tid] || ('typeCompDescr ' + tcd);
     if(Number.isFinite(info.maxHealth))v.maxHealthStream = info.maxHealth;
     v.team = v.team || info.team;
+    // THE PLAYER'S NAME FROM THE STREAM (21.12, the user on 1.64: Onslaught's enemy cards without nicknames): the roster the
+    // viewer opens with (the replay header, the battle file's first roster) lists only what the arena sent at the start -
+    // in Onslaught (fog of war) the own team alone; an enemy's arena-list row (fakeName, name) and its entity's publicInfo
+    // (name) arrive when it is revealed. The opening roster's name wins; this one fills a vehicle it did not name.
+    var said = info.fakeName || info.name;
+    if (!v.player && typeof said === 'string' && said) v.player = said;
     var text = b64(cd), rows = v.configs || (v.configs = []), last = rows[rows.length - 1];
     var row = {
       t: t || 0, type: v.typeStream, compDescr: text,
@@ -766,7 +774,7 @@
     var self = this;
     return Array.from(this.v.keys()).sort(function (a, b) { return a - b; }).map(function (eid) {
       var v = self.v.get(eid);
-      return { id: eid, type: v.typeStream || v.type, configs:v.configs||[], team: v.team, maxHealth: v.maxHealthHeader, maxHealthStream: v.maxHealthStream,
+      return { id: eid, type: v.typeStream || v.type, configs:v.configs||[], team: v.team, maxHealth: v.maxHealthHeader, maxHealthStream: v.maxHealthStream, player: v.player || null,
         mini: v.mini || [], alive: v.alive || [] };
     });
   };
@@ -792,8 +800,7 @@
   // `tally` (18.12, BACKLOG 189): {undecoded} counted on the same decode as fittingDefs counts it (undecodedEvent)
   function build(defs, info, stream, tally) {
     var schema = defs.schemaObject || (defs.schemaObject = new D.Schema(defs.schema));
-    var rec = info.record || {}, players = {};
-    (info.roster || []).forEach(function (row) { if (row.id !== null && row.id !== undefined && row.player) players[String(row.id)] = row.player; });
+    var rec = info.record || {};
     var vehicles = new Vehicles(info.roster || [], defs.vehicleNames);
     var c = new Collector();
     D.setInflate(function () { throw new Error('no synchronous inflate in the page'); });  // battle results, arena updates: not read here
@@ -809,7 +816,7 @@
       var sight = c.sight.get(vid) || [];
       sight.forEach(function (iv) { if (iv[1] === null) iv[1] = tmax; });
       var pos = c.pos.get(vid) || [], gun = c.gun.get(vid) || [], hp = c.hp.get(vid) || [], cd = c.comp.get(vid);
-      vlist.push({ id: vid, team: v.team, type: v.type, own: vid === own, player: players[String(vid)],
+      vlist.push({ id: vid, team: v.team, type: v.type, own: vid === own, player: v.player || undefined,
         maxHealth: v.maxHealth || v.maxHealthStream, compDescr: v.configs.length ? v.configs[0].compDescr : cd ? b64(cd) : null, configs:v.configs,
         sight: sight.map(function (iv) { return [r3n(iv[0]), r3n(iv[1])]; }),
         np: pos.length, pos: floats(pos, 7), ng: gun.length, gun: floats(gun, 3), nh: hp.length, hp: floats(hp, 2),
