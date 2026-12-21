@@ -19,6 +19,10 @@
   });
   // #battle=<id> (the start block below); MAP is the key of this battle's map records in `store`
   var MAP = '', BID = '', BATTLES = [];
+  // 21.12 (the Maps list, web/playback/map-list.js): MAPV - the map opened with no replay (#map=<arena>&mode=<gameplay>:
+  // its arena, gameplay, names, the mode's own play box), null with a battle or nothing open; MAPS_SHOWN - the battle
+  // menu lists the game's maps instead of the replays (its 'Maps' button)
+  var MAPV = null, MAPS_SHOWN = false, ARENAS = window.BULLBA_ARENAS || null;
   // The trial's comparison controls (other grounds, sun readings, collision objects, benches, the numbers) are not on
   // this page: what the code still writes into them goes to a detached stand-in, so the shared code paths stay as tested.
   var standIns = {};
@@ -3292,6 +3296,13 @@
     if (Math.abs(d) < 0.005) { camGoal.ty = cam.tyGoal; cam.tyGoal = null; return; }
     camGoal.ty += d * (1 - Math.exp(-dt / 0.12));  // time constant 0.12 s: no jump over a cliff edge, no lag felt
   }
+  // the follow's glide (Z15) as one step, also a clicked point's (focusPoint): the orbit's centre from g's start {x, y, z,
+  // t0} toward (x, y, z) over FOLLOW_GLIDE s, eased in and out; true once there
+  function glideAt(g, x, y, z) {
+    var u = Math.min(1, (performance.now() - g.t0) / 1000 / FOLLOW_GLIDE), s = u * u * (3 - 2 * u);
+    cam.tx = g.x + (x - g.x) * s; cam.ty = g.y + (y - g.y) * s; cam.tz = g.z + (z - g.z) * s;
+    return u >= 1;
+  }
   function placeCamera() {
     // the shot view (21.11, NOTEBOOK S2): during its episode the camera rides with the shooter (shot-view.js camera(): the
     // eye, its turn and field of view); after it the orbit's centre is on the target (its focus, ridden with it)
@@ -3307,6 +3318,8 @@
       if (camera.fov !== sp.fov) { camera.fov = sp.fov; camera.updateProjectionMatrix(); }
       return;
     }
+    // the first person from a vehicle (BACKLOG 166, fpPlace): after the shot view, before the follow it rides on
+    if (fp && follow === fp.r && fpPlace()) return;
     if (sp && sp.focus) { cam.tx = sp.focus.x; cam.ty = sp.focus.y; cam.tz = -sp.focus.z; cam.tyGoal = null; camSnap(['tx', 'ty', 'tz']); }
     var p = follow ? followPoint(follow) : null;
     if (follow && !p && followSrcShown !== null) { followSrcShown = null; followWarn(null); }
@@ -3318,11 +3331,13 @@
       if (followSrc !== followSrcShown) { followSrcShown = followSrc; if (followSrc !== 'seen') followWarn(followSrc); }
       var key = followSrc === 'seen' ? 'seen' : followSrc + ':' + followAt, fgx = p.x, fgy = p.y + 2.5, fgz = p.z;
       if (key !== followKey) { followKey = key; followGlide = followSmooth && smoothCam() ? { x: cam.tx, y: cam.ty, z: cam.tz, t0: performance.now() } : null; }
-      if (followGlide) {
-        var u = Math.min(1, (performance.now() - followGlide.t0) / 1000 / FOLLOW_GLIDE), s = u * u * (3 - 2 * u);
-        cam.tx = followGlide.x + (fgx - followGlide.x) * s; cam.ty = followGlide.y + (fgy - followGlide.y) * s; cam.tz = followGlide.z + (fgz - followGlide.z) * s;
-        if (u >= 1) followGlide = null;
-      } else { cam.tx = fgx; cam.ty = fgy; cam.tz = fgz; }
+      if (followGlide) { if (glideAt(followGlide, fgx, fgy, fgz)) followGlide = null; }
+      else { cam.tx = fgx; cam.ty = fgy; cam.tz = fgz; }
+      camSnap(['tx', 'ty', 'tz']);
+    } else if (focusGlide && !follow) {
+      // a clicked point of the map (focusPoint): the follow's glide onto a fixed point
+      var fg = focusGlide;
+      if (glideAt(fg, fg.to[0], fg.to[1], fg.to[2])) { focusGlide = null; if (heightAt) cam.tyOff = cam.ty - heightAt(cam.tx, cam.tz); }
       camSnap(['tx', 'ty', 'tz']);
     }
     var x = cam.tx + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw), y = cam.ty + cam.dist * Math.sin(cam.pitch),
@@ -3338,6 +3353,10 @@
     camera.position.set(x, y, z); camera.lookAt(cam.tx, cam.ty, -cam.tz);
   }
   var drag = null;
+  // a click, not a drag (23.11's rule, one owner since 21.12): the left button pressed and released within CLICK.ms with
+  // at most CLICK.px of movement between (pure)
+  var CLICK = { px: 4, ms: 400 };
+  function isClick(d, now) { return !!d && d.b === 0 && d.moved <= CLICK.px && now - d.t0 <= CLICK.ms; }
   renderer.domElement.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   // round 14: pan by the right button or Shift + left (the game's browser gives the right button and Shift + click only
   // when the mod switches them on); orbit by the left button alone. 20.11 (the user: one function, not several buttons
@@ -3356,13 +3375,23 @@
   renderer.domElement.addEventListener('pointerup', function (e) {
     if (drag && drag.p) dragFrame(null);  // '3': what its pointer still holds, applied now
     var d = drag; drag = null;
-    if (!d || d.b !== 0 || d.moved > 4 || performance.now() - d.t0 > 400) return;
+    if (!isClick(d, performance.now())) return;
     var r = pickVehicle(e.clientX, e.clientY);
-    if (!r || follow === r || (shotView && shotView.active() && shotView.owns(r.v.id))) return;
+    // 21.12 (the user): a click on no vehicle - the camera's focus to the point of the map clicked (focusPoint)
+    if (!r) { focusPoint(e.clientX, e.clientY); return; }
+    if (follow === r || (shotView && shotView.active() && shotView.owns(r.v.id))) return;
     followFromList(r);
   });
+  // 21.12 (BACKLOG 166): a double click on a drawn vehicle - its first person (fpEnter); the browser's own dblclick, so the
+  // single click above is not held back (its first click has already followed the vehicle). The open shot view's target
+  // keeps its clicks (Hits' pin)
+  renderer.domElement.addEventListener('dblclick', function (e) {
+    var r = pickVehicle(e.clientX, e.clientY);
+    if (!r || (shotView && shotView.active() && shotView.owns(r.v.id))) return;
+    fpEnter(r);
+  });
   renderer.domElement.addEventListener('pointermove', function (e) {
-    if (!drag) return;
+    if (!drag) { hoverWant(e.clientX, e.clientY); return; }   // no button held: the vehicle under the pointer (hoverStep)
     var dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
     if (drag.p) { drag.p.add(e); return; }  // '3': stored here, applied by the frame (dragFrame)
     dragBy(dx, dy, false);
@@ -3372,6 +3401,7 @@
   // its goal, so easeCam has nothing left of it; what other input (the wheel, the keys, the ground glide) left to ease stays.
   function dragBy(dx, dy, direct) {
     if (!dx && !dy) return;
+    if (fp && drag.b === 0) fpEnd(true);   // an orbit drag takes the camera back from the first person (BACKLOG 166), the follow kept
     if (drag.b === 0) {
       var p0 = camGoal.pitch; camGoal.yaw -= dx * 0.005; camGoal.pitch = Math.max(PITCH_MIN, Math.min(1.55, p0 + dy * 0.005));
       if (direct) { cam.yaw -= dx * 0.005; cam.pitch += camGoal.pitch - p0; }
@@ -3391,21 +3421,27 @@
   // the drawn vehicle under a screen point: the nearest one a ray hits (its model or its marker), else the one whose centre or
   // marker lies within PICK_PX px of it; null: none. Only vehicles drawn now.
   var pickRay = null, pickNdc = null, pickV = new T.Vector3(), PICK_PX = 20;
-  function pickVehicle(cx, cy) {
+  // the page's one ray through a screen point (the scene's axes; pickRay.ray), shared by the vehicles' pick and the click on the
+  // map (focusPoint); null: no canvas size
+  function screenRay(cx, cy) {
     var rc = renderer.domElement.getBoundingClientRect(); if (!rc.width || !rc.height) return null;
     pickRay = pickRay || new T.Raycaster(); pickNdc = pickNdc || new T.Vector2();
     pickNdc.set((cx - rc.left) / rc.width * 2 - 1, -(cy - rc.top) / rc.height * 2 + 1);
     camera.updateMatrixWorld(); pickRay.setFromCamera(pickNdc, camera); pickRay.camera = camera;
+    return rc;
+  }
+  function pickVehicle(cx, cy) {
+    var rc = screenRay(cx, cy); if (!rc) return null;
     var best = null, bd = Infinity;
     vehicles.forEach(function (r) {
-      if (!r.visible || !r.group || !r.group.visible) return;
+      if (!r.visible || !r.group || !r.group.visible || r.veiled) return;   // a veiled one (the eye inside it) is not seen
       var hit = pickRay.intersectObject(r.group, true)[0];
       if (hit && hit.distance < bd) { bd = hit.distance; best = r; }
     });
     if (best) return best;
     bd = PICK_PX * PICK_PX;
     vehicles.forEach(function (r) {
-      if (!r.visible || !r.group || !r.group.visible) return;
+      if (!r.visible || !r.group || !r.group.visible || r.veiled) return;
       [r.group, r.bar].forEach(function (o) {
         if (!o) return;
         o.getWorldPosition(pickV).project(camera); if (pickV.z > 1 || pickV.z < -1) return;
@@ -3415,10 +3451,142 @@
     });
     return best;
   }
+  // A CLICK ON THE MAP (21.12.2026, the user): a single left click on the ground inside the playable map's bounds (no vehicle
+  // under it: pickVehicle) moves the camera's focus - the point it looks at and orbits round - there, gliding as a follow
+  // does (glideAt, FOLLOW_GLIDE); the camera's distance and angles stay, so it turns onto the point as the follow turns onto
+  // a vehicle. It ends a follow (setFollow(null), the pan's path). Outside the bounds, on the sky, or with a shot view open
+  // (its camera drives the centre) nothing happens. The point: the page's one ray (screenRay) marched to the DRAWN ground
+  // (heightAt, the mesh's own triangles); objects on the ground are not hit - the ground under them is taken.
+  // FOCUS_REACH m: how far along the ray the ground is looked for (the camera's far plane); FOCUS_STEP: the march's step,
+  // a share of the distance already gone, at least FOCUS_STEP.min m (then 30 halvings).
+  var FOCUS_REACH = 4000, FOCUS_STEP = { min: 0.5, share: 0.01 }, focusGlide = null;
+  // whether game point (x, z) lies in box b [x0, z0, x1, z1] (pure)
+  function insideBox(b, x, z) { return !!b && x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3]; }
+  // the first ground point along a ray (game axes: o the start, d a unit direction) under `far` m, by the ground's height
+  // h(x, z); null: none (the ray stays over the ground, or starts under it). Pure.
+  function groundAlong(o, d, h, far) {
+    function over(s) { return o[1] + d[1] * s - h(o[0] + d[0] * s, o[2] + d[2] * s); }
+    if (!(over(0) > 0)) return null;
+    var a = 0, b = -1;
+    for (var s = 0; s < far;) {
+      var n = Math.min(far, s + Math.max(FOCUS_STEP.min, s * FOCUS_STEP.share));
+      if (over(n) <= 0) { a = s; b = n; break; }
+      s = n;
+    }
+    if (b < 0) return null;
+    for (var k = 0; k < 30; k++) { var m = (a + b) / 2; if (over(m) > 0) a = m; else b = m; }
+    return [o[0] + d[0] * b, o[1] + d[1] * b, o[2] + d[2] * b];
+  }
+  function focusPoint(cx, cy) {
+    if (!heightAt || !mapData || (shotView && shotView.active())) return false;
+    if (!screenRay(cx, cy)) return false;
+    var R = pickRay.ray, p = groundAlong([R.origin.x, R.origin.y, -R.origin.z], [R.direction.x, R.direction.y, -R.direction.z], heightAt, FOCUS_REACH);
+    if (!p || !insideBox(mapData.arena || mapData.box, p[0], p[2])) return false;
+    setFollow(null);
+    // smooth camera off: at once, as a follow (placeCamera)
+    focusGlide = { x: cam.tx, y: cam.ty, z: cam.tz, to: p, t0: smoothCam() ? performance.now() : -Infinity };
+    cam.tyGoal = null;
+    requestRender();
+    return true;
+  }
+  // THE VEHICLE UNDER THE POINTER (21.12.2026, the user: as the game outlines a target): its outline, green for an ally (the
+  // player's own included), red for an enemy - the team lists' own colours (rows.css --mint / --red); a wreck, a vehicle
+  // not drawn or one the eye is inside (veiled) is not outlined. The scene's own three.js renderer (Hits' viewer, which the
+  // shot view uses, is another renderer and draws its outline in its own pass): the inverted hull - each body mesh drawn once
+  // more from its back faces, pushed out along smoothed normals by OUTLINE_PX screen pixels (a guess), so only a rim stands
+  // round the silhouette. The pick is pickVehicle's, run at most once a frame (hoverStep, from frameBody) and only after the
+  // pointer moved or every HOVER_MS while it rests (vehicles move under it); none while a button is held.
+  var OUTLINE_PX = 2, HOVER_MS = 200, hoverAt = null, hovered = null, hoverSeen = 0, outlineMats = {}, outlineView = { value: new T.Vector2(1, 1) };
+  // the outline's colour of a vehicle's role ('own' | 'ally' | 'enemy'), from the lists' colours css {mint, red} (pure)
+  function outlineColor(role, css) { return role === 'enemy' ? css.red : css.mint; }
+  // the vertex normals averaged over every face that meets at a place (a flat-faced model's split vertices made one), so the
+  // pushed-out hull stays closed (pure: pos Float32Array xyz, idx the triangles' indices or null)
+  function smoothNormals(pos, idx) {
+    var n = pos.length / 3, out = new Float32Array(pos.length), key = new Map(), slot = new Int32Array(n);
+    for (var i = 0; i < n; i++) {
+      var k = Math.round(pos[3 * i] * 1e4) + ',' + Math.round(pos[3 * i + 1] * 1e4) + ',' + Math.round(pos[3 * i + 2] * 1e4);
+      if (!key.has(k)) key.set(k, i); slot[i] = key.get(k);
+    }
+    var tris = idx ? idx.length / 3 : n / 3;
+    for (var f = 0; f < tris; f++) {
+      var a = idx ? idx[3 * f] : 3 * f, b = idx ? idx[3 * f + 1] : 3 * f + 1, c = idx ? idx[3 * f + 2] : 3 * f + 2;
+      var ux = pos[3 * b] - pos[3 * a], uy = pos[3 * b + 1] - pos[3 * a + 1], uz = pos[3 * b + 2] - pos[3 * a + 2];
+      var vx = pos[3 * c] - pos[3 * a], vy = pos[3 * c + 1] - pos[3 * a + 1], vz = pos[3 * c + 2] - pos[3 * a + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.hypot(nx, ny, nz);
+      if (!(nl > 0)) continue;
+      // each corner takes the face's unit normal weighted by the face's angle there: a box's corner points out of the
+      // corner however its faces are split into triangles
+      [a, b, c].forEach(function (v, q) {
+        var p = [a, b, c][(q + 1) % 3], w = [a, b, c][(q + 2) % 3];
+        var ax = pos[3 * p] - pos[3 * v], ay = pos[3 * p + 1] - pos[3 * v + 1], az = pos[3 * p + 2] - pos[3 * v + 2];
+        var bx = pos[3 * w] - pos[3 * v], by = pos[3 * w + 1] - pos[3 * v + 1], bz = pos[3 * w + 2] - pos[3 * v + 2];
+        var cs = (ax * bx + ay * by + az * bz) / ((Math.hypot(ax, ay, az) * Math.hypot(bx, by, bz)) || 1), ang = Math.acos(Math.max(-1, Math.min(1, cs))) / nl;
+        var s = slot[v]; out[3 * s] += nx * ang; out[3 * s + 1] += ny * ang; out[3 * s + 2] += nz * ang;
+      });
+    }
+    for (var j = 0; j < n; j++) {
+      var s0 = slot[j], x = out[3 * s0], y = out[3 * s0 + 1], z = out[3 * s0 + 2], l = Math.hypot(x, y, z) || 1;
+      out[3 * j] = x / l; out[3 * j + 1] = y / l; out[3 * j + 2] = z / l;
+    }
+    return out;
+  }
+  function cssColour(name, fallback) {
+    var v = window.getComputedStyle ? window.getComputedStyle(document.documentElement).getPropertyValue(name).trim() : '';
+    return v || fallback;
+  }
+  function outlineMaterial(colour) {
+    if (outlineMats[colour]) return outlineMats[colour];
+    return (outlineMats[colour] = new T.ShaderMaterial({
+      uniforms: { uColor: { value: new T.Color(colour) }, uPx: { value: OUTLINE_PX }, uView: outlineView },
+      vertexShader: 'attribute vec3 oNormal; uniform float uPx; uniform vec2 uView;\nvoid main() {\n  vec4 c = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n' +
+        '  vec2 d = (projectionMatrix * vec4(normalize(normalMatrix * oNormal), 0.0)).xy; float l = length(d);\n  if (l > 1e-6) c.xy += d / l * uPx * 2.0 / uView * c.w;\n  gl_Position = c;\n}',
+      fragmentShader: 'uniform vec3 uColor;\nvoid main() {\n  gl_FragColor = vec4(uColor, 1.0);\n  #include <colorspace_fragment>\n}',
+      side: T.BackSide, fog: false }));
+  }
+  // vehicle r's outline shown (colour) or hidden (null): a child mesh per body mesh of each of its parts, made once
+  function outline(r, colour) {
+    (r.parts && r.parts.length ? r.parts : [r]).forEach(function (part) {
+      var g = part.group; if (!g) return;
+      var bodies = [];
+      g.traverse(function (m) { if (m.isMesh && !m.userData.outline && m.material === part.mat) bodies.push(m); });
+      bodies.forEach(function (m) {
+        var o = m.userData.outlineMesh;
+        if (!o && colour) {
+          var src = m.geometry, geo = new T.BufferGeometry(), ix = src.getIndex();
+          geo.setAttribute('position', src.getAttribute('position')); if (ix) geo.setIndex(ix);
+          geo.setAttribute('oNormal', new T.BufferAttribute(smoothNormals(src.getAttribute('position').array, ix ? ix.array : null), 3));
+          o = m.userData.outlineMesh = new T.Mesh(geo, outlineMaterial(colour));
+          o.userData.outline = true; o.castShadow = false; o.receiveShadow = false; o.raycast = function () {};   // never picked
+          m.add(o);
+        }
+        if (!o) return;
+        if (colour) o.material = outlineMaterial(colour);
+        o.visible = !!colour;
+      });
+    });
+  }
+  // the pointer's place over the canvas (null: gone); the pick waits for the frame (hoverStep)
+  function hoverWant(x, y) { hoverAt = x == null ? null : { x: x, y: y, moved: true }; }
+  function hoverStep(now) {
+    var r = null;
+    if (hoverAt && !drag && (hoverAt.moved || now - hoverSeen > HOVER_MS)) { hoverAt.moved = false; hoverSeen = now; r = pickVehicle(hoverAt.x, hoverAt.y); }
+    else if (hoverAt && !drag) r = hovered;
+    if (r && (r.veiled || !r.visible || tileState(r) === 'dead')) r = null;
+    if (r) renderer.getDrawingBufferSize(outlineView.value);   // the pixel width follows a resize
+    if (r === hovered) return;
+    if (hovered) outline(hovered, null);
+    hovered = r;
+    if (r) {
+      outline(r, outlineColor(r.role, { mint: cssColour('--mint', '#68d7be'), red: cssColour('--red', '#fb8580') }));
+    }
+    requestRender();
+  }
+  renderer.domElement.addEventListener('pointerleave', function () { hoverWant(null); });
   // round 5d: one wheel click (deltaY 100) moves 23 % of the distance to the point looked at in, 30 % out (the same
   // ratio back), at least 0.8 m: 300 m -> 2 m in about 19 clicks; down to 1 m from the target (an eye ~1 m over the ground)
   var ZOOM = { inFrac: 0.23, outFrac: 0.30, floor: 0.8, min: 1.0, max: 2500 };
   function zoomBy(clicks) {
+    if (fp) { fpWheel(Math.max(-3, Math.min(3, clicks))); return; }   // the first person: its field of view (BACKLOG 166)
     var n = Math.min(3, Math.abs(clicks)), d = camGoal.dist;
     d = clicks > 0 ? d + Math.max(ZOOM.outFrac * d, ZOOM.floor) * n : d - Math.max(ZOOM.inFrac * d, ZOOM.floor) * n;
     camGoal.dist = Math.max(ZOOM.min, Math.min(ZOOM.max, d));
@@ -3462,6 +3630,7 @@
   }
   function move(right, fwd) { // in the screen's ground plane, game coordinates (z north = scene -z)
     if (shotView) shotView.panned();  // the shot view: a pan or a move key frees the orbit's centre from the target
+    focusGlide = null;   // and stops a glide to a clicked point (focusPoint)
     var sy = Math.sin(camGoal.yaw), cy = Math.cos(camGoal.yaw);
     camGoal.tx += right * cy - fwd * sy; camGoal.tz += right * sy + fwd * cy;
     holdCamera();
@@ -3507,6 +3676,9 @@
   $('mouse-smoothing').onchange = function () { if (window.BullbaFrame) BullbaFrame.smoothing = this.value; };
   function setFollow(r) {
     if (follow === r) return;
+    // the first person from a vehicle rides on its follow (BACKLOG 166): whatever ends or moves the follow ends it, the
+    // orbit put behind the view (fpEnd)
+    if (fp && r !== fp.r) fpEnd(true);
     // who drives the camera (29.11, the user: a tile clicked during a shot view did nothing - the view's first person
     // returned before the follow was looked at, placeCamera): a follow taken with a shot view open takes the camera from
     // it, the view stays open (shot-view.js followed); asked before `follow` changes, so the view's hand-over to the
@@ -3551,6 +3723,150 @@
     if (!r || follow === r) { setFollow(r); return; }
     setFollow(r); followSmooth = true;
   }
+  // FIRST PERSON FROM A VEHICLE (21.12.2026, BACKLOG 166; the user 12.12 and 21.12: the battle as a player saw it). A double
+  // click on a vehicle - its team tile or the vehicle in the scene (the browser's own dblclick: a single click is not
+  // delayed, it follows as before) - puts the eye where the game puts its sniper view: the gun's pivot, the gun node of
+  // the vehicle's own model (its gunPosition on the turret, the same pose the shot view's gun view takes: shotGunAt),
+  // looking along the gun as drawn, the horizon level. MEASURED 21.12 (tests/test_first_person.cjs; the player's own
+  // vehicle, the replay's 0x26 samples in the sniper view after the battle's start): the recorded eye stands at that pivot
+  // to 0.03 m median (T110E4, 1865 samples) and 0.06 m (STB-2, 692); on the 60TP 0.51 m behind it on the gun's axis (252;
+  // the cause not known). The player's own vehicle while the record shows it in the sniper view (fpRecordOk) takes the
+  // replay's own camera - eye, turn and zoom (shotRecordedCamera, the shot view's); everything else is rebuilt from where
+  // the vehicle's gun pointed, and the bar says so: what another player looked at or how far he zoomed is not recorded.
+  // One more driver of placeCamera, after the shot view and before the follow, riding on the follow (fp.r === follow):
+  // whatever ends the follow ends it (a pan, a move key, the tile's click, a click on another vehicle); a left drag, Esc
+  // and the bar's Leave end only it. Its end puts the orbit behind the view, following the vehicle (fpOrbit).
+  // FP_SNIPER rad: under it the recorded field of view is the sniper one (shot-view.js SNIPER; arcade 1.178, sniper
+  // 0.589 and less, the pre-battle flyover 0.687 - excluded by the battle's start); FP_NEAR m: a recorded eye farther
+  // from the vehicle is no first person (a guess: the gun pivot stands 1.5-3 m from the hull's origin); FP_FOV: the wheel's
+  // limits in degrees, the record's own widest (arcade, 67.5) and narrowest (x25, 2.7) - MEASURED 12.12; FP_ZOOM: one
+  // notch's factor on the view's tangent (a guess).
+  var FP_SNIPER = 0.9, FP_NEAR = 8, FP_FOV = { min: 2.7, max: 67.5 }, FP_ZOOM = 1.25;
+  var fp = null, fpG = new T.Matrix4(), fpM = new T.Matrix4(), fpPos = new T.Vector3(), fpQuat = new T.Quaternion(), fpDir = new T.Vector3(), fpO = new T.Vector3(), fpUp = new T.Vector3(0, 1, 0);
+  // what the view is now, from the facts (pure: tests/test_first_person.cjs). s: {name, own, drawn, dead, record (the
+  // replay's sniper camera usable now), why (own and not record: 'spg' | 'start' | 'arcade'), had (a pose shown before)}.
+  // -> {kind: 'record' | 'gun' | 'hold' | 'wait', words}: the replay's camera, the gun rebuilt, the last place held,
+  // nothing yet (the camera stays)
+  function fpChoice(s) {
+    if (!s.drawn) return s.had ? { kind: 'hold', words: s.name + ': not in sight now - the view holds its last known place' }
+      : { kind: 'wait', words: s.name + ': not in sight - the view starts when it is seen' };
+    if (s.dead) return { kind: 'gun', words: s.name + ': destroyed - the view from its wreck\u2019s gun' };
+    if (s.own && s.record) return { kind: 'record', words: s.name + ': the replay\u2019s own camera (sniper view)' };
+    var why = !s.own ? 'rebuilt from the replay, not what the player saw' : s.why === 'spg' ? 'rebuilt: the replay\u2019s artillery camera is not read'
+      : s.why === 'start' ? 'rebuilt: the battle has not started' : 'rebuilt: the player was not in the sniper view now';
+    return { kind: 'gun', words: s.name + ': where its gun pointed (' + why + ')' };
+  }
+  // the camera at the gun (G: the gun's world matrix, the scene's): the eye at its pivot, looking along its +z (the
+  // barrel), the horizon level -> pos, quat (the camera's: its -z the view). false: no direction (straight up or down)
+  function fpGunPose(G, pos, quat) {
+    pos.setFromMatrixPosition(G);
+    fpDir.set(0, 0, 1).transformDirection(G);
+    if (!(Math.abs(fpDir.y) < 0.9999)) return false;
+    fpO.set(0, 0, 0); fpM.lookAt(fpO, fpDir, fpUp); quat.setFromRotationMatrix(fpM);
+    return true;
+  }
+  // whether the replay's own camera shows vehicle `id` in the sniper view at the clock t: the samples round t (on the
+  // clock it is drawn at) both under FP_SNIPER, the eye within FP_NEAR m of the vehicle
+  function fpRecordOk(id, t) {
+    var r = fxById[id], C = battle && battle.camera, n = (battle && battle.nc) || 0;
+    if (!r || !C || n < 1) return false;
+    var i = search(C, 9, n, t - delayOf(r));
+    if (i < 0) return false;
+    for (var k = i; k <= Math.min(i + 1, n - 1); k++) {
+      var a = k * 9;
+      if (!(C[a + 8] < FP_SNIPER) || Math.hypot(C[a + 5], C[a + 6], C[a + 7]) > FP_NEAR) return false;
+    }
+    return true;
+  }
+  // placeCamera's first person: true when it placed (or held) the camera
+  function fpPlace() {
+    var r = fp.r, at = recordAt(r.v.id, t) || r, md = at.md, own = !!r.v.own, dead = tileState(r) === 'dead';
+    var why = !own ? null : md && md.cls === 'SPG' ? 'spg' : t < tBattle ? 'start' : 'arcade';
+    var name = tileOf(r).name + (r.v.player ? ' (' + r.v.player + ')' : '');
+    var c = fpChoice({ name: name, own: own, drawn: !!r.visible, dead: dead, record: own && !dead && !!r.visible && why === 'arcade' && fpRecordOk(r.v.id, t), why: why, had: fp.had });
+    var fov = null, ok = false;
+    if (c.kind === 'record') { fov = shotRecordedCamera(r.v.id, t, fpPos, fpQuat); ok = fov != null; }
+    if (c.kind === 'gun' || (c.kind === 'record' && !ok)) { ok = !!shotGunAt(r.v.id, t, fpG) && fpGunPose(fpG, fpPos, fpQuat); fov = null; }
+    if (ok) fp.had = true;
+    else if (!fp.had) { fpBar(c.words); return false; }   // nothing yet: the camera stays where it is
+    if (c.kind === 'hold' || !ok) c = fpChoice({ name: name, drawn: false, had: true });
+    fpBar(c.words);
+    // the wheel's zoom while turned (fpWheel), else the record's, else the lens the view started with
+    var f = fp.fov != null ? fp.fov : fov != null ? fov : fp.saved.fov;
+    camera.position.copy(fpPos); camera.quaternion.copy(fpQuat);
+    var gf = heightAt ? heightAt(camera.position.x, -camera.position.z) + EYE_FLOOR : -Infinity;
+    if (camera.position.y < gf) camera.position.y = gf;
+    if (camera.fov !== f) { camera.fov = f; camera.updateProjectionMatrix(); }
+    // the vehicle's own model is not drawn while the eye is in it (the shot view's veil: its shadow kept)
+    if (r.visible) veil(r, true);
+    return true;
+  }
+  function fpEnter(r) {
+    if (!r || (fp && fp.r === r)) return;
+    if (fp) fpEnd(false);
+    var saved = { fov: camera.fov, pitch: camGoal.pitch, dist: camGoal.dist };
+    if (follow !== r) setFollow(r);   // the tile lit, a shot view's first person handed over (setFollow)
+    fp = { r: r, fov: null, had: false, words: null, saved: saved };
+    renderList(false);   // its button pressed now, not at the next refresh
+    requestRender();
+  }
+  // the first person ended: the lens back, the model drawn again, the bar hidden; `orbit`: the orbit camera put behind
+  // the view at the distance and pitch it had before, centred on the vehicle (its follow goes on unless ended)
+  function fpEnd(orbit) {
+    var s = fp; if (!s) return;
+    fp = null;
+    if (orbit && s.had) fpOrbit(s);
+    camera.fov = s.saved.fov; camera.updateProjectionMatrix();
+    veil(s.r, false);
+    (s.r.parts || []).forEach(function (p) { if (p && p.mat) { p.mat.colorWrite = true; p.mat.depthWrite = true; } });   // a life's other part veiled earlier
+    fpBar(null);
+    renderList(false);
+    requestRender();
+  }
+  function fpOrbit(s) {
+    camera.getWorldDirection(fpDir);
+    var g = s.r.visible && s.r.group ? s.r.group.position : null;
+    if (g) { cam.tx = g.x; cam.ty = g.y + 2.5; cam.tz = g.z; }   // the follow's centre (placeCamera)
+    else { cam.tx = camera.position.x + fpDir.x * 20; cam.ty = camera.position.y + fpDir.y * 20; cam.tz = -(camera.position.z + fpDir.z * 20); }
+    cam.yaw = Math.atan2(-fpDir.x, -fpDir.z); cam.pitch = s.saved.pitch; cam.dist = s.saved.dist; cam.tyGoal = null;
+    camSnap();
+    if (heightAt) cam.tyOff = cam.ty - heightAt(cam.tx, cam.tz);
+  }
+  // the wheel in the first person: the field of view, FP_ZOOM a notch on its tangent, within FP_FOV; from then on the
+  // view keeps the user's zoom (the record's own zoom set aside until the view is left)
+  function fpWheel(clicks) {
+    var f = fp.fov != null ? fp.fov : camera.fov, k = Math.tan(f * Math.PI / 360) * Math.pow(FP_ZOOM, clicks);
+    fp.fov = Math.max(FP_FOV.min, Math.min(FP_FOV.max, Math.atan(k) * 360 / Math.PI));
+  }
+  // the mode's sign (playback.html #fp-bar): its words, Leave; null hides it
+  function fpBar(words) {
+    var el = $('fp-bar'); if (!el) return;
+    if (words == null) { el.hidden = true; return; }
+    var w = el.querySelector('.fp-words');
+    if (w && w.textContent !== words) w.textContent = words;
+    el.hidden = false;
+  }
+  if ($('fp-leave')) $('fp-leave').onclick = function () { fpEnd(true); };
+  // THE WAY IN THAT SHOWS (21.12, the user did not find the double click): a button in the followed vehicle's team row,
+  // beside its tile (shown only there: playback.html .veh:not(.follow) .fp-btn), the shots button's look and its four
+  // states (rows.css; pressed = its first person on: fpLight). Its click and the double click call the same fpEnter; a
+  // pressed button leaves the view as Leave does.
+  function fpButton(r) {
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'sp-btn fp-btn'; b.setAttribute('aria-pressed', 'false');
+    b.setAttribute('aria-label', 'First person');
+    b.title = 'First person\nPuts the camera at this vehicle\u2019s gun, looking where the gun looks, as the battle plays.\n• Also: double-click the vehicle or its tile\n• Gold frame: the view is on; click again, Esc or a drag to leave\n• Wheel: zoom';
+    b.onclick = function (e) { e.stopPropagation(); if (fp && fp.r === r) fpEnd(true); else fpEnter(r); };
+    return b;
+  }
+  function fpLight(b, on) {
+    if (b.classList.contains('on') === on) return;
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  // Esc leaves the first person first (a shot view open behind it stays: its own Esc next); a dialog's Esc comes first
+  window.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !fp || modePending) return;
+    e.preventDefault(); e.stopImmediatePropagation(); fpEnd(true);
+  }, true);
   // R7 (20.11, the user on 1.14: the opening view looked at a point he could not make sense of - the map's centre from 700 m):
   // a battle opens behind the replay's own vehicle at the battle's start, looking along its hull, the camera following it
   // (the game's replay starts on the player); 20 m = the game's own arcade camera start distance (the client's
@@ -3762,6 +4078,13 @@
     var a = Math.max(0.2, Math.min(1, +this.value || 1));
     document.documentElement.style.setProperty('--panel-a', String(a));
     $('panel-a-v').textContent = Math.round(a * 100) + ' %';
+  };
+  // 21.12 (the user on 1.65): the tile layer's own strength against its panel (rows.css --tile-s = --panel-s x --tile-k)
+  $('rng-tile-k').oninput = function () {
+    var k = Math.max(0, Math.min(2, +this.value));
+    if (!isFinite(k)) k = 1;
+    document.documentElement.style.setProperty('--tile-k', String(k));
+    $('tile-k-v').textContent = Math.round(k * 100) + ' %';
   };
   // 29.11 after 1.44 (the user): the team tiles' flag - its strength and saturation (shots-panel.css --flag-a / --flag-s)
   [['rng-flag-a', '--flag-a', 'flag-a-v'], ['rng-flag-s', '--flag-s', 'flag-s-v']].forEach(function (k) {
@@ -4202,7 +4525,7 @@
     var nm = BullbaRows.vehicleTile(info, true, { compact: true, player: r.v.player || '' }); nm.classList.add('nm');
     if (part) nm.querySelector('.vt-name').textContent += (view.md.model ? '' : ' [box]') + (part.modulesMatch === false ? ' [other turret/gun]' : '');
     var words = BullbaRows.vehicleWords(info).split('\n');
-    var tip = words[0] + '\nClick: the camera follows this vehicle; a second click stops following.\n• Player: ' + (r.v.player || 'not named in the replay');
+    var tip = words[0] + '\nClick: the camera follows this vehicle; a second click stops following.\n• Double-click: first person from its gun\n• Player: ' + (r.v.player || 'not named in the replay');
     if (words[1]) tip += '\n• ' + words[1];
     if (part) tip += '\n• ' + (part.modulesMatch == null ? 'Turret/gun of the battle not compared' : (part.modulesMatch ? 'Turret/gun as in the battle' : 'The battle had another turret/gun'))
       + (view.md.model ? '' : '\n• [box]: no model of this vehicle, a box stands for it');
@@ -4234,7 +4557,7 @@
   var STATE_ICON = {
     minimap: '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.2" y="1.2" width="9.6" height="9.6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="6" cy="6" r="2" fill="currentColor"/></svg>',
     none: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 6s1.9-3.4 5-3.4S11 6 11 6 9.1 9.4 6 9.4 1 6 1 6z" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M1.8 10.6 10.2 1.4" stroke="currentColor" stroke-width="1.4"/></svg>',
-    dead: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>'
+    dead: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'
   };
   // the state mark's words (the tooltip markup: title; one sentence; points), for the state tileState gave
   function outWhy(r, state) {
@@ -4400,9 +4723,11 @@
         if (row.state !== state) { row.state = state; row.mark.setAttribute('data-state', state); row.mark.innerHTML = STATE_ICON[state] || ''; }
         var why = state === 'world' ? '' : outWhy(r, state);
         if (row.why !== why) { row.why = why; row.mark.title = why; }
-        row.bar.style.width = (maxHp(r)>0&&Number.isFinite(hp)?Math.max(0,Math.min(100,100*hp/maxHp(r))):0)+'%';
+        // 21.12 (BACKLOG 207): the share of HP left drives the tile's team stripe, its HP gauge (rows.css --hp)
+        row.tile.style.setProperty('--hp', (maxHp(r)>0&&Number.isFinite(hp)?Math.max(0,Math.min(1,hp/maxHp(r))):0).toFixed(3));
         // the shots button: its frame = its list open, its glow = the vehicle's shot cooling over the chips' fade
         if (row.hb) BullbaShotsPanel.light(row.hb, open === r.v.id, battle ? BullbaShotsPanel.heat(battle, t, r.v.id) : 0);
+        if (row.fb) fpLight(row.fb, !!fp && fp.r === r);   // the first person's button: pressed while its view is on
         paintChips(row, ch[r.v.id] || []);
       });
       // the open list's rows whose chips stand now, each at its chip's fade, and the shot under the pointer's whole: 'linked'
@@ -4417,9 +4742,6 @@
     var sorted = vehicles.slice().sort(function (a, b) { return (a.role === 'enemy') - (b.role === 'enemy') || (b.role === 'own') - (a.role === 'own') || typeOf(a).localeCompare(typeOf(b)); });
     sorted.forEach(function (r) {
       var el = document.createElement('div'), base = 'veh' + (r.role === 'own' ? ' own' : '');
-      // round 10: the HP is the row's own background - a fill in the team's colour as wide as the HP left (from the outer
-      // edge: the enemy list is mirrored)
-      var bar = document.createElement('i'); bar.className = 'fill';
       // 19.11 (BACKLOG 109), 23.11 (Z16): the vehicle and its player as Bullba Hits' tile in two lines (rowTile)
       var known = PlaybackBattle.lifeAt(r.v, t), made = rowTile(r, known);
       var side = r.role === 'enemy' ? 'enemy' : 'own', box = side === 'enemy' ? boxEnemy : boxOwn;
@@ -4435,13 +4757,25 @@
       var hb =BullbaShotsPanel.button(function () { shotsPanel().toggle(r.v.id, box, side); followFromList(r); });
       // 29.11 after 1.42 (the user): the shot chips stand beside the row, in its slot of the strip beside the list (paintChips)
       var slot = document.createElement('div'); slot.className = 'chip-row'; (side === 'enemy' ? chipsEnemy : chipsOwn).appendChild(slot);
-      tile.appendChild(bar); tile.appendChild(made.nm); tile.appendChild(mark); el.appendChild(tile); el.appendChild(hb);
+      tile.appendChild(made.nm); tile.appendChild(mark); el.appendChild(tile);
+      // 21.12 (the user did not find the first person): its button, shown beside the followed tile only (playback.html
+      // .veh:not(.follow) .fp-btn), pressed while the view is on (fpButton)
+      var fb = fpButton(r); el.appendChild(fb); el.appendChild(hb);
       // 29.11: the same with a shot view open - the follow takes the camera from it (setFollow), the view stays
       tile.onclick = function () { followFromList(follow === r ? null : r); };
-      box.appendChild(el); listRows.push({ r: r, el: el, tile: tile, mark: mark, bar: bar, base: base, hb: hb, side: side, slot: slot, chipKey: null, state: null, config: known ? known.index : 'unknown' });
+      box.appendChild(el); listRows.push({ r: r, el: el, tile: tile, mark: mark, base: base, hb: hb, fb: fb, side: side, slot: slot, chipKey: null, state: null, config: known ? known.index : 'unknown' });
     });
     if (listRows.length) renderList(false);  // round 9: a map alone has no vehicles
   }
+  // 21.12 (BACKLOG 166): a double click on a team tile - its vehicle's first person (fpEnter). Listened on the lists, which
+  // stay: each click of the two rebuilds the rows (setFollow -> renderList(true)), so the second lands on a new tile
+  ['list-own', 'list-enemy'].forEach(function (id) {
+    var box = $(id); if (!box) return;
+    box.addEventListener('dblclick', function (e) {
+      var row = listRows.filter(function (x) { return x.tile.contains(e.target); })[0];
+      if (row) fpEnter(row.r);
+    });
+  });
 
   var lastList = 0, lastMeter = 0;
   function frame(now) {
@@ -4533,6 +4867,7 @@
     if (costOn && timerExt && !benchBusy && costQ.length < 6) { cq = gl.createQuery(); gl.beginQuery(timerExt.TIME_ELAPSED_EXT, cq); }
     var sh0 = CSM.redraws[0] + CSM.redraws[1] + CSM.redraws[2] + CSM.overlays[0] + CSM.overlays[1] + CSM.overlays[2];
     var fxLive = step(t);  // inside the timers: the cascades' shadow maps are drawn here
+    hoverStep(now);   // the vehicle under the pointer outlined (21.12): the pick at most once a frame
     var sh1 = CSM.redraws[0] + CSM.redraws[1] + CSM.redraws[2] + CSM.overlays[0] + CSM.overlays[1] + CSM.overlays[2];
     if (needsRender({ asked: renderAsked, playing: playing, camMoved: camChanged(), timeMoved: t !== lastRenderT, shadows: sh1 !== sh0,
       live: !!(shotView || sheetOn || fxLive || falling.length || costOn || benchBusy), idleMs: now - lastRenderAt })) {
@@ -4874,7 +5209,7 @@
   function jsMap(b) {
     var arena = b.meta.map, gameplay = b.meta.gameplay;
     return MapBuildPage.obtain({ arena: arena, gameplay: gameplay, minimapFit: !!MapBuild.MINIMAP_RENDERED[arena], rawRoot: BASE + 'mapraw/', builderBase: PAGE_BASE + 'playback/',
-      client: FILE && FILE.record && FILE.record.client || null, ask: host.canSend() ? askMap : null,
+      client: FILE && FILE.record && FILE.record.client || (MAPV && GAMEV && GAMEV.client) || null, ask: host.canSend() ? askMap : null,
       reader: !host.canSend() && GAMEV ? GAMEV.reader : null,   // 17.12: outside the game the map's files through the game folder
       maxTexture: renderer.capabilities.maxTextureSize,   // 23.11: the objects' atlas fits this renderer (mapbuild9.js fitAtlas)
       extent: settingStore.peek($('sel-extent')) === 'chunks' ? 'chunks' : null,   // 29.11 (BACKLOG 148): Settings > outside's extent
@@ -5161,6 +5496,9 @@
       $('msg').textContent = 'Reading the replay file...';
       return catalogueFor(bid).then(function (files) {
         openMarks.lookup = performance.now() - loadStart;
+        // the open battle's own entry, from its own folder's list: the heading names it whichever folder is listed
+        var own = files && files.items && files.items[bid];
+        if (own && own.entry) { OPEN_ROW = own.entry; replayHeading(fileRows()); }
         return BullbaReplayFiles.battleInfo(readerFor(FROM).tagged('file'), bid, files, { client: g.client, store: FROM === 'other' ? BullbaReplayFiles.asideStore() : undefined });
       });
     }).then(function (b) { if (b && b.error) { var e = new Error(b.error); e.final = true; throw e; } return b; });
@@ -5173,17 +5511,53 @@
   // replay-files.js scan with `aside` (no mod catalogue, no keep folder, no ties, its own store); the keep star and the
   // replay limit are the mod's, in the game, on the game's folder alone.
   var SRC = null, SRCP = null, LIST = 'game', FROM = params.from === 'other' ? 'other' : 'game', OTHER_RD = null;
+  // the open battle's entry as its own folder's list gave it (replay-files.js openBattle: the heading keeps it when another
+  // folder is listed - the user on 1.65: a leftover row with no vehicle, nation or type)
+  var OPEN_ROW = null;
+  function openView(files) {
+    var ob = BullbaReplayFiles.openBattle(BID, FROM, LIST, files, OPEN_ROW);
+    if (ob.same && ob.row) OPEN_ROW = ob.row;
+    return ob;
+  }
   function replaySource() {
     if (SRCP) return SRCP;
+    // 21.12 (BACKLOG 209, the user: the same in the game's window): in the game the mod reads the program's choice
+    // (mod replay_folders.py: %LOCALAPPDATA%\Bullba Hits\replays-folder.txt) and lists the other folder into
+    // data/replay-files-other.js, its `source` the folders' state; the page sends no path, only 'game' / 'other'
+    if (inGameList()) {
+      SRCP = loadData(OTHER_FILE[0], OTHER_FILE[1]).catch(function () { return null; }).then(function (v) { takeSource(gameSource(v)); ownOther(v); return SRC; });
+      return SRCP;
+    }
     SRCP = (outside() && BullbaGameFolder.replays ? BullbaGameFolder.replays('state') : Promise.resolve(null))
       .then(function (s) { takeSource(s); return s; }, function () { return null; });
     return SRCP;
   }
+  // ---- the other folder in the game (21.12): the mod's list of it and its word on the folders
+  var OTHER_FILE = ['data/replay-files-other.js', 'replayFilesOther'];
+  function inGameList() { return host.game && !outside(); }
+  function gameSource(v) {
+    var s = v && v.source || {};
+    return { game: true, use: s.use === 'other' ? 'other' : 'game', path: s.path || null, name: s.name || null, missing: !!s.missing };
+  }
+  // the open battle from the other folder: its entry from that folder's list, for the heading (openBattle)
+  function ownOther(v) {
+    if (FROM !== 'other' || !BID || !v || !Array.isArray(v.files)) return;
+    var own = v.files.filter(function (f) { return f && (f.battle || f.id) === BID; })[0];
+    if (own) OPEN_ROW = own;
+  }
+  // the listed folders' two files in the game: as they are now (`first`), then again once the mod has listed (`full`)
+  function gameCatalogue(kind) {
+    var read = function () { return (kind === 'other' ? loadData(OTHER_FILE[0], OTHER_FILE[1]) : loadData('data/replay-files.js', 'replayFiles')).catch(function () { return null; }); };
+    var first = read();
+    var full = first.then(function () { return new Promise(function (ok) { setTimeout(function () { read().then(function (v) { if (v && kind === 'other') { takeSource(gameSource(v)); ownOther(v); } ok(v); }); }, 2500); }); });
+    return { first: first, full: full };
+  }
   function takeSource(s) {
     if (!s) return;
-    if (SRC && SRC.path !== s.path) { delete CATS.other; BullbaReplayFiles.forget('aside'); }   // another folder: read anew
+    if (SRC && SRC.path !== s.path) { delete CATS.other; if (!s.game) BullbaReplayFiles.forget('aside'); }   // another folder: read anew
     if (!SRC || SRC.handle !== s.handle) OTHER_RD = null;
-    SRC = s; LIST = s.use === 'other' && s.handle ? 'other' : 'game';
+    // listed: the program's handle; in the game the mod's word that the folder is there
+    SRC = s; LIST = s.use === 'other' && (s.handle || (s.game && s.path && !s.missing)) ? 'other' : 'game';
   }
   // the game folder's reader, or for 'other' the same with its replays/ read from the other folder
   function readerFor(kind) {
@@ -5199,6 +5573,7 @@
   function catalogue(kind) {
     kind = kind || LIST;
     if (CATS[kind]) return CATS[kind];
+    if (inGameList()) return (CATS[kind] = gameCatalogue(kind));
     var cat = Promise.all([gameFolder(), replaySource()]).then(function (a) {
       var c = BullbaReplayFiles.shared(readerFor(kind), { client: a[0].client, aside: kind === 'other' });
       if (kind === LIST) openStages.list = c.stats;
@@ -5540,10 +5915,14 @@
   // The heading tile (Bullba Hits' .heading-tile): the open battle's map, under it its start and player, its vehicle's tile.
   // A battle no list names: its date and map once loaded (thisBattle), 'This battle' until then.
   function replayHeading(files){
-    var f=BID?files.filter(function(x){return (x.battle||x.id)===BID;})[0]:null,b=!f&&BID&&INDEX&&Array.isArray(INDEX.battles)?INDEX.battles.filter(function(x){return x&&x.id===BID;})[0]:null;
+    // 21.12 (the Maps list): an opened map - its name, under it the mode it is shown for; no vehicle
+    if(MAPV){topLine.battle.title.textContent=MAPV.title;topLine.battle.sub.textContent=MAPV.modeName+' · no replay';topLine.battle.vehicle.replaceChildren();topLine.fit();return;}
+    // 21.12 (the user on 1.65): the open battle's own entry also while another folder is listed (openView), and that folder named
+    var ob=openView(files),f=ob.row,b=!f&&BID&&INDEX&&Array.isArray(INDEX.battles)?INDEX.battles.filter(function(x){return x&&x.id===BID;})[0]:null;
     var v=f?battleView(BID,f,true):b?battleView(BID,b,false):null,slot=topLine.battle.vehicle;
-    var title=topLine.battle.title;title.textContent=v?v.map:BID?thisBattle||'This battle':'Choose a replay';if(v&&v.special)title.insertBefore(BullbaRows.modeMark(v.special),title.firstChild);
-    topLine.battle.sub.textContent=v?[BullbaRows.whenText(v.whenParts),v.player].filter(Boolean).join(' · '):'';
+    var title=topLine.battle.title;title.textContent=v?v.map:BID?thisBattle||'This battle':MAPS_SHOWN?'Choose a map':'Choose a replay';if(v&&v.special)title.insertBefore(BullbaRows.modeMark(v.special),title.firstChild);
+    var away=BID&&!ob.same?'from '+(ob.folder==='other'?(SRC&&SRC.name||'the other folder'):'Game replays'):'';
+    topLine.battle.sub.textContent=[v?BullbaRows.whenText(v.whenParts):'',v&&v.player,away].filter(Boolean).join(' · ');
     slot.replaceChildren();if(v&&v.vehicle)slot.appendChild(BullbaRows.vehicleTile(v.vehicle,true));
     topLine.fit();
   }
@@ -5553,10 +5932,14 @@
     function group(text){menu.appendChild(BullbaRows.node('div',text,'battle-list-group'));}
     // a row as Bullba Hits' battle row (app.js renderBattleList), battleRow
     function add(id,record,isFile){menu.appendChild(battleRow(id,record,isFile,false,function(){replayMenu(false);}));}
-    if(SRC)menu.appendChild(sourceBar());
+    menu.appendChild(sourceBar());
+    // 21.12 (the Maps list): the game's maps instead of the replays
+    if(MAPS_SHOWN){mapRows(menu,false,function(){replayMenu(false);});return;}
     if(files.length){group(filesLabel());files.forEach(function(f){add(f.battle||f.id,f,true);});}
     if(battles.length){group('Bullba Hits battles');battles.forEach(function(b){add(b.id,b,false);});}
-    if(BID&&!menu.querySelector('[aria-selected=true]'))add(BID,{map:thisBattle||'This battle'},false);
+    // the one row naming the open battle when its own folder's list has none (a Hits battle by its id); in another folder's
+    // list it is no row at all (the heading names it; the user on 1.65)
+    if(BID&&openView(files).same&&!menu.querySelector('[aria-selected=true]'))add(BID,{map:thisBattle||'This battle'},false);
     // 29.11: the vehicle and format columns as wide as the list's longest name and widest mark (hit-rows.js fitColumns)
     BullbaRows.fitColumns(menu);
   }
@@ -5574,11 +5957,13 @@
       x.onclick=function(e){e.stopPropagation();if(!off)act();};
       bar.appendChild(x);return x;
     }
-    var game=BullbaGameFolder.likelyPath?BullbaGameFolder.likelyPath():null,other=SRC&&SRC.path,name=SRC&&SRC.name||'Other folder';
-    b('Game replays','rs-use','Game replays\nLists the replays of the game\'s replays folder.'+(game?'\n• '+game+'\\replays':''),LIST==='game',false,function(){useList('game');});
-    b(other?name:'Other folder','rs-use',other?name+'\nLists the replays of this folder instead of the game\'s.\n• '+SRC.path+(SRC.missing?'\n• Not there any more: choose it again':'')+'\n• Only read: never renamed, moved, kept or removed by the replay limit'
-      :'Other folder\nLists the replays of a folder you choose.\n• None chosen yet: Choose folder...',LIST==='other',!other||SRC.missing,function(){useList('other');});
-    b('Choose folder...','rs-choose','Choose folder...\nChooses another folder of replays, for example Downloads, and lists it.\n• A replay file dropped on the Bullba Replays icon or on this window opens at once; its folder becomes this one',null,false,pickFolder);
+    // the entries and their words: replay-files.js sourceEntries (the program: the other folder and its chooser; the game:
+    // the folder the program remembers, chosen there - 21.12; the maps everywhere)
+    var game=window.BullbaGameFolder&&BullbaGameFolder.likelyPath?BullbaGameFolder.likelyPath():null;
+    var act={game:function(){useList('game');},other:function(){useList('other');},maps:showMaps,choose:pickFolder};
+    BullbaReplayFiles.sourceEntries({src:SRC,list:LIST,maps:MAPS_SHOWN,arenas:!!ARENAS,gamePath:game}).forEach(function(e){
+      b(e.text,e.key==='choose'?'rs-choose':'rs-use',e.title,e.pressed,e.off,act[e.key]);
+    });
     return bar;
   }
   // the list of `kind` shown (the open battle stays); the program told first, it keeps the choice
@@ -5588,10 +5973,67 @@
     cat.first.then(mine);cat.full.then(mine,function(e){if(LIST===kind)say('The replays of this folder could not be read: '+(e&&e.message||e));});
   }
   function useList(kind){
-    if(kind===LIST)return;
+    var maps=MAPS_SHOWN;MAPS_SHOWN=false;
+    if(kind===LIST){if(maps){battleSelect();noBattle();}return;}
+    // 21.12: in the game the mod keeps the switch in the program's file (the `use=` line) and lists the folder again
+    if(SRC&&SRC.game){
+      if(host.canSend())host.send('bullba_hits',{action:'replayFiles',use:kind}).catch(function(e){console.warn('Bullba Hits replayFiles failed: '+e.message);});
+      takeSource(Object.assign({},SRC,{use:kind}));delete CATS[LIST];showList(LIST);return;
+    }
     BullbaGameFolder.replays(kind).then(function(s){if(!s)return;takeSource(s);showList(LIST);});
   }
+  // ---- 21.12 (the user: "open a map, not a replay, from the list of maps, in all its variations for the modes"): the
+  // menu's 'Maps' - the game's maps (web/playback/arenas.js, tools/build_arena_list.py; map-list.js rows), a row a map,
+  // its modes as the row's choices; a row or a mode opens the map with no replay (#map=<arena>&mode=<gameplay>): the scene
+  // the player builds for a battle on it, with no vehicles, time or team lists (body.map-only), the mode's bases and
+  // spawn areas, and its own play area where the mode has one. Another mode of the open map: the page again on the same
+  // camera (the objects the game shows differ by mode; the map's stored parts are reused, nothing is copied again).
+  function showMaps(){if(MAPS_SHOWN)return;MAPS_SHOWN=true;battleSelect();noBattle();}
+  function mapRows(box,rich,onChoose){
+    var rows=BullbaMapList.rows(ARENAS),ev=null;
+    rows.forEach(function(r){
+      if(ev!==r.event){ev=r.event;box.appendChild(BullbaRows.node('div',r.event?'Event and special maps':'Maps','battle-list-group'));}
+      var open=!!MAPV&&MAPV.arena===r.name;
+      var row=BullbaRows.node('div',undefined,'battle-option map-option'+(rich?' rich':''));row.tabIndex=0;row.setAttribute('role','option');row.setAttribute('data-map',r.name);row.setAttribute('aria-selected',String(open));
+      var label=BullbaRows.node('span',r.title,'battle-option-map');if(r.sub)label.appendChild(BullbaRows.node('span',r.sub,'battle-option-player'));row.appendChild(label);
+      var modes=BullbaRows.node('span',undefined,'map-option-modes');
+      r.modes.forEach(function(m){
+        var x=BullbaRows.node('button',m.name,'map-mode');x.type='button';x.setAttribute('aria-pressed',String(open&&MAPV.gameplay===m.gameplay));
+        x.title=m.name+'\nOpens '+r.title+' as the game sets it for this mode: its bases and spawn areas, and the objects shown in it.'+(m.box?'\n• Its own play area, smaller than the map\'s: drawn as a line on the ground':'');
+        x.onclick=function(e){e.stopPropagation();if(onChoose)onChoose();chooseMap(r.name,m.gameplay);};
+        x.onkeydown=function(e){if(e.key==='Enter'||e.key===' ')e.stopPropagation();};
+        modes.appendChild(x);
+      });
+      row.appendChild(modes);
+      row.title=r.title+'\nOpens the map with no replay, to look around it.\n• '+(r.modes.length>1?r.modes.length+' modes: pick one on the row; the row opens '+r.modes[0].name:r.modes[0].name+' only')+(r.event?'\n• An event or special map':'');
+      function select(){if(onChoose)onChoose();chooseMap(r.name,open?MAPV.gameplay:r.modes[0].gameplay);}
+      row.onclick=select;row.onkeydown=function(e){if(e.target!==row)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}};
+      box.appendChild(row);
+    });
+  }
+  function chooseMap(arena,gameplay){
+    var v=BullbaMapList.variant(ARENAS,arena,gameplay);if(!v)return;
+    if(MAPV&&MAPV.arena===v.arena&&MAPV.gameplay===v.gameplay)return;
+    ++choiceToken;finishMode(false);
+    // the same map in another mode keeps the camera where it is
+    var keep=MAPV&&MAPV.arena===v.arena&&battle?'&cam='+camWords():'';
+    location.hash=(host.game?'host=game&':'')+(FULL_VIEW?'view=full&':'')+BullbaMapList.address(v)+keep;
+    if(typeof flushOpening==='function')flushOpening();location.reload();
+  }
+  function camWords(){var n=function(v,d){return(+v||0).toFixed(d);};return[n(cam.tx,2),n(cam.ty,2),n(cam.tz,2),n(cam.yaw,4),n(cam.pitch,4),n(cam.dist,2)].join(',');}
+  // the mode's own play area (Onslaught on five maps, arena_defs <boundingBox> under comp7): a line on the ground
+  function buildModeBox(b){
+    if(!b||!heightAt)return;
+    var pts=[],c=[[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]],[b[0],b[1]]];
+    for(var i=0;i+1<c.length;i++){
+      var dx=c[i+1][0]-c[i][0],dz=c[i+1][1]-c[i][1],n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/5));
+      for(var k=0;k<n;k++){var x=c[i][0]+dx*k/n,z=c[i][1]+dz*k/n;pts.push(new T.Vector3(x,(heightAt(x,z)||0)+0.6,z));}
+    }
+    pts.push(pts[0].clone());
+    var line=new T.Line(new T.BufferGeometry().setFromPoints(pts),new T.LineBasicMaterial({color:0xf2c14e}));line.userData={modeBox:b};layers.mode.add(line);
+  }
   function pickFolder(){
+    MAPS_SHOWN=false;
     BullbaGameFolder.replays('pick').then(function(s){if(!s)return;var was=LIST,path=SRC&&SRC.path;takeSource(s);if(s.cancelled&&LIST===was&&SRC.path===path)return battleSelect();showList(LIST);});
   }
   // a word over the page (a dropped file that cannot be opened); over an open battle it goes after a while
@@ -5779,6 +6221,8 @@
   // the page has its own close button; Esc leaves the full screen (the page's key, and the view's own Esc in the mod).
   var FULL_VIEW = params.view === 'full';
   function viewState() {
+    // 21.12 (the Maps list): an opened map - its arena and mode, and the camera
+    if (MAPV) return BullbaMapList.address(MAPV) + (battle ? '&cam=' + camWords() : '');
     var parts = ['battle=' + encodeURIComponent(BID || '')].concat(FROM === 'other' ? ['from=other'] : []), n = function (v, d) { return (+v || 0).toFixed(d); };
     if (battle) {
       parts.push('at=' + n(t, 2), 'cam=' + [n(cam.tx, 2), n(cam.ty, 2), n(cam.tz, 2), n(cam.yaw, 4), n(cam.pitch, 4), n(cam.dist, 2)].join(','),
@@ -5833,7 +6277,8 @@
     if (p) { var side = p.role === 'enemy' ? 'enemy' : 'own'; if (params.dir) shotsPanel().filter(String(params.dir)); shotsPanel().open(p.v.id, $('list-' + side), side); }
     if ((params.play === '1') !== playing) togglePlay();
   }
-  function fullOn() { return FULL_VIEW || !!document.fullscreenElement; }
+  // 21.12: outside the game the top line's one way (topline.js toggleOutsideFull: the program's window, else the browser's)
+  function fullOn() { return FULL_VIEW || BullbaTopLine.outsideFull(); }
   function fullLook() { topLine.setWindow({ full: fullOn(), live: host.canSend() }); }
   function toggleFull() {
     if (host.game) {
@@ -5841,15 +6286,12 @@
       host.send('bullba_hits', { action: 'fullscreen', page: 'replays', on: !FULL_VIEW, state: viewState() }).catch(function (e) { console.warn('Bullba Hits fullscreen failed: ' + e.message); });
       return;
     }
-    var d = document, r = null;
-    if (d.fullscreenElement) r = d.exitFullscreen ? d.exitFullscreen() : null;
-    else if (d.documentElement.requestFullscreen) r = d.documentElement.requestFullscreen();
-    if (r && r.then) r.then(fullLook, function (e) { console.warn('Full screen refused: ' + e.message); });
+    BullbaTopLine.toggleOutsideFull().then(fullLook, function (e) { console.warn('Full screen refused: ' + e.message); });
   }
   function closeFull() {
     if (host.game && host.canSend()) host.send('bullba_hits', { action: 'fullscreen', page: 'replays', on: false, close: true }).catch(function (e) { console.warn('Bullba Hits close failed: ' + e.message); });
   }
-  document.addEventListener('fullscreenchange', fullLook);
+  BullbaTopLine.watchOutsideFull(fullLook);
   // Esc in the game's full-screen view: back to the window (outside the game the browser's own Esc leaves its full screen)
   window.addEventListener('keydown', function (e) { if (FULL_VIEW && e.key === 'Escape') { e.preventDefault(); toggleFull(); } });
   // the mod's Esc (the view's own key) reopens the window with the last state the page told: told every 2 s when changed
@@ -5867,7 +6309,9 @@
   // shrank to empty strips). The message in the middle points at the selector.
   function noBattle() {
     var home = $('replay-home');
-    if (BID) { home.hidden = true; return; }
+    if (BID || MAPV) { home.hidden = true; return; }
+    // 21.12: the Maps list shown with nothing open - the maps as the screen's tiles
+    if (MAPS_SHOWN) { $('msg').textContent = ''; home.replaceChildren(); home.hidden = false; mapRows(home, true); return; }
     var files = fileRows(), n = files.length + BATTLES.length;
     $('msg').textContent = n ? '' : (FILES ? (LIST === 'other' && SRC ? 'No replays in "' + (SRC.path || SRC.name) + '".' : 'No replays in the game\'s replays folder yet.') : 'Reading the replays folder...');
     // 23.11: with no battle open, the battles as rich tiles (battleRow), the menu's lists in its order
@@ -5925,18 +6369,26 @@
         });
       });
     }
-    var now = loadData('data/replay-files.js', 'replayFiles').catch(function () { return null; });
-    if (!host.canSend()) return now;
-    host.send('bullba_hits', { action: 'replayFiles' }).catch(function (e) { console.warn('Bullba Hits replayFiles failed: ' + e.message); });
-    now.then(function (first) {
-      var seen = JSON.stringify(first);
-      FILES_AGAIN.forEach(function (ms) {
-        setTimeout(function () {
-          loadData('data/replay-files.js', 'replayFiles').then(function (f) { var j = JSON.stringify(f); if (j !== seen) { seen = j; if (later) later(f); } }, function () {});
-        }, ms);
+    // 21.12 (BACKLOG 209): in the game the folder the program's file names first (replaySource: the mod's list of the
+    // other folder), then that folder's list - the mod lists both folders on 'replayFiles'
+    return (inGameList() ? replaySource() : Promise.resolve(null)).then(function () {
+      var kind = LIST, file = kind === 'other' ? OTHER_FILE : ['data/replay-files.js', 'replayFiles'];
+      var now = loadData(file[0], file[1]).catch(function () { return null; });
+      if (!host.canSend()) return now;
+      host.send('bullba_hits', { action: 'replayFiles' }).catch(function (e) { console.warn('Bullba Hits replayFiles failed: ' + e.message); });
+      now.then(function (first) {
+        var seen = JSON.stringify(first);
+        FILES_AGAIN.forEach(function (ms) {
+          setTimeout(function () {
+            loadData(file[0], file[1]).then(function (f) {
+              if (kind === 'other' && f) { takeSource(gameSource(f)); ownOther(f); if (LIST !== kind) return battleSelect(); }
+              var j = JSON.stringify(f); if (j !== seen) { seen = j; if (later) later(f); }
+            }, function () {});
+          }, ms);
+        });
       });
+      return now;
     });
-    return now;
   }
   $('sel-battle').onchange = function () { choose(this.value); };
 
@@ -6011,7 +6463,7 @@
     controls: [].slice.call(document.querySelectorAll('#settings input[id]:not([data-mod-setting]):not([data-shared-setting]), #settings select[id]:not([data-shared-setting]):not(#sel-fog-look), #sw-surround, #rng-foliage, #rng-tint, #sw-flash, #speed-value, #sv-aim-circle')),
     own: settingOwn });
   // Z12: the panel opacity holds from the first paint, the battle list page with no battle too (restore comes after the map)
-  (function () { var pa = $('rng-panel-a'); pa.value = settingStore.peek(pa); pa.oninput(); })();
+  (function () { ['rng-panel-a', 'rng-tile-k'].forEach(function (id) { var pa = $(id); pa.value = settingStore.peek(pa); pa.oninput(); }); })();
 
   // ------------------------------------------------------------------ start
   var mapData, battleInfo = null, openedInfo = null;
@@ -6019,10 +6471,14 @@
   var loadStart = performance.now(), openMarks = {};   // openMarks: ms from loadStart at which each step of an opening ended (report)
   Promise.resolve().then(function () {
     BID = params.battle || '';
+    // 21.12 (the Maps list): #map=<arena>&mode=<gameplay> with no battle - that map opened with no replay
+    if (!BID && (MAPV = BullbaMapList.parse(params, ARENAS))) { MAPS_SHOWN = true; document.body.classList.add('map-only'); }
     // the selector is filled beside the load, whatever becomes of it: another battle can be chosen from an error too
     battleSelect(null);
     entryMetadata=Promise.all([loadData('data/index.js', 'index').then(battleSelect, function () {}),loadFiles(function (f) { if (kindOf(f) !== LIST) return; FILES = f; battleSelect(); noBattle(); }).then(function (f) { if (f && kindOf(f) !== LIST) return; FILES = f; battleSelect(); }),
       loadData('data/vehicles.js', 'vehicles').then(function (c) { NAMES = BullbaRows.vehicleNamer(c && c.vehicles); battleSelect(); }, function () {})]);
+    // an opened map: no battle file and no replay - its map alone (outside the game through the game folder's reader)
+    if (MAPV) { MAP = 'map-' + MAPV.arena + '-' + MAPV.gameplay; return (outside() ? gameFolder() : Promise.resolve()).then(function () { return { mapOnly: true }; }); }
     if (!BID) { window.__list = true; noBattle(); return new Promise(function () {}); }
     if (!/^[-a-zA-Z0-9_]{1,100}$/.test(BID)) throw new Error('No battle named.');
     MAP = BID;
@@ -6038,6 +6494,7 @@
       return battleFile(BID, openingToken);
     });
   }).then(function (info) {
+    if (info.mapOnly) return { battle: BullbaMapList.battle(MAPV) };   // 21.12: the stand-in battle of an opened map
     if (info.error) throw new Error(info.error);
     openedInfo = info; openMarks.file = performance.now() - loadStart;
     $('msg').textContent = 'Opening the replay...';   // 23.11 (D1): battle-page.js says "Reading the replay..." only when it decodes it
@@ -6050,7 +6507,7 @@
     // map; mapbuild-page.js says "Building the map..." on its build path alone
     $('msg').textContent = 'Loading the map...';
     var raw = {};
-    return Promise.all([jsMap(b).then(function (x) { openMarks.map = performance.now() - loadStart; return x; }), vehiclesFor(b, raw).then(function (m) {
+    return Promise.all([jsMap(b).then(function (x) { openMarks.map = performance.now() - loadStart; return x; }), (MAPV ? Promise.resolve({}) : vehiclesFor(b, raw)).then(function (m) {
       openMarks.vehicles = performance.now() - loadStart;
       store['vehicles:' + BID] = m;
       if (r.effects) return r.effects(raw);
@@ -6091,6 +6548,7 @@
     buildWater(mapData.water);
     var ownTeam = buildVehicles(battle, models);
     buildMode(mapData.mode, ownTeam);
+    if (MAPV) buildModeBox(MAPV.box);   // 21.12: an opened map's mode with a play area of its own
     shots = battle.shots;
     dEvents = battle.destruction || [];
     var own = battle.vehicles.filter(function (v) { return v.own; })[0];
@@ -6131,13 +6589,13 @@
       restoreView();  // R5: the state the full-screen switch carried (time, camera, speed, play, follow, panel)
       warmPrograms();  // 23.11: the shaders of what appears later compiled now, not at its first sight
       openShotParam();  // 21.11 (BACKLOG 118): a shot carried by Hits' link or by that state
-      if (autoStart(params) && !playing) togglePlay();  // 28.11 after 1.39: an opened battle plays by itself
+      if (!MAPV && autoStart(params) && !playing) togglePlay();  // 28.11 after 1.39: an opened battle plays by itself (a map alone has no time)
       window.__ready = { jsBuild: jsBuild, battleBuild: battleInfo, marks: openMarks, stages: openStages, reads: GAMEV && GAMEV.reader.counts ? GAMEV.reader.counts() : null, load: +(tLoaded - loadStart).toFixed(0), build: +(tBuilt - tLoaded).toFixed(0), impostors: +(performance.now() - tBuilt).toFixed(0), total: +(performance.now() - loadStart).toFixed(0),
         view: startKind, vehicles: vehicles.length, boxes: vehicles.filter(function (r) { return !r.md.model; }).length, shots: shots.length, own: own && own.type, ownId: own && own.id, owned: battle.vehicles.filter(function (v) { return v.own; }).length,
         destructionEvents: dEvents.length, s3tc: s3tc,
         hits: { points: fxHits.length, muzzles: fxMuzzles.length, stickerMarks: (battle.marks || []).length, marks: fxMarkInfo } };
       battleShown();
-      report(window.__ready);
+      if (!MAPV) report(window.__ready);   // 21.12: the opening record is a battle's (an opened map has none)
     });
     });
   }).catch(function (e) { if(e.cancelled){delete params.shot;history.replaceState(null,'','#'+(host.game?'host=game&':'')+(FULL_VIEW?'view=full':''));BID='';FILE=null;window.__list=true;battleSelect();noBattle();return;}$('msg').textContent = clientNote() + e.message; window.__error = String(e && e.stack || e); });

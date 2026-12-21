@@ -52,7 +52,7 @@ const src = [
   'function aimSeconds() { return 0; } function aimBlockData() { return null; } function ttxEmuIndex() { return 0; } function aimModeNow() { return 0; }',
   'function ttxBuildOn() { return false; } function ttxHasMode() { return false; } function ttxModeOn() { return 0; } function ttxModeWords() { return ["first", "second"]; }',
   'function ttxShellOf(s) { return s[0] || null; } function ttxModeInput() { throw new Error("no second mode here"); }',
-  'function shooterEffects() { return {e: undefined, crew: undefined}; } function ttxStockFx() { return {e: undefined, crew: undefined}; }',
+  'function shooterEffects() { return {e: undefined, crew: undefined}; } function ttxStockFx() { return {e: undefined, crew: undefined}; } function ttxTargetFx() { return {e: undefined, crew: undefined}; }',
   PAGE.map(take).join('\n'),
   'return {ctx: function () { return ttxContext(0); }, booster: booster, side: function (s) { ttxSide = s === "target" ? TTX_TARGET : TTX_SHOOTER; }};'].join('\n');
 const page = new Function('DZT', 'TTX', src)(DZT, TTX);

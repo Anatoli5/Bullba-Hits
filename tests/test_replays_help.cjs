@@ -34,6 +34,7 @@ ok(!/surroundings|foliage|tint|retention/i.test(words), 'no element of the top l
 const has = (re, src) => re.test(src || JS);
 const facts = [
   [/^• Click a vehicle: follow it$/, () => has(/var r = pickVehicle\(e\.clientX, e\.clientY\);/) && has(/followFromList\(r\);/)],
+  [/^• Click the ground: turn the camera onto that point$/, () => has(/if \(!r\) \{ focusPoint\(e\.clientX, e\.clientY\); return; \}/)],
   [/^• Drag: orbit the camera$/, () => has(/if \(drag\.b === 0\) \{\s*var p0 = camGoal\.pitch; camGoal\.yaw -= dx \* 0\.005;/)],
   [/^• Right drag or Shift \+ drag: pan \(stops following\)$/, () => has(/b: e\.button === 0 && e\.shiftKey \? 2 : e\.button/) && has(/setFollow\(null\); var s = Math\.max\(camGoal\.dist, PAN\.floor\)/)],
   [/^• Wheel: zoom$/, () => has(/addEventListener\('wheel', function \(e\) \{ e\.preventDefault\(\); zoomBy\(/)],
@@ -41,6 +42,8 @@ const facts = [
   [/^• R \/ F: raise \/ lower the camera$/, () => has(/camGoal\.ty \+= \(keys\.KeyR \? 1 : -1\)/)],
   [/^• Space: play \/ pause$/, () => has(/if \(e\.code === 'Space'\) \{ togglePlay\(\);/)],
   [/^• Click a team tile: follow its vehicle; again: stop$/, () => has(/tile\.onclick = function \(\) \{ followFromList\(follow === r \? null : r\); \};/)],
+  [/^• Double-click a vehicle or a team tile: first person from its gun; Esc leaves it$/, () => has(/addEventListener\('dblclick', function \(e\) \{\s*var r = pickVehicle\(e\.clientX, e\.clientY\);/) && has(/if \(row\) fpEnter\(row\.r\);/)
+    && has(/if \(e\.key !== 'Escape' \|\| !fp \|\| modePending\) return;/)],
   [/^• Click a tile's crosshair: its shots list, and follow it$/, () => has(/BullbaShotsPanel\.button\(function \(\) \{ shotsPanel\(\)\.toggle\(r\.v\.id, box, side\); followFromList\(r\); \}\)/)],
   [/^• Click a shot chip or a shots list row: its shot view; Esc leaves it$/, () => has(/b\.onclick = function \(e\) \{ e\.stopPropagation\(\); playRow\(b\._chip\.row\); \};/) && has(/pick: function \(row, j\) \{ playRow\(row, j\); \}/)
     && has(/if \(e\.key === 'Escape' && S\.row\) \{ close\(\);/, SV)],
@@ -57,7 +60,9 @@ ok(!/Arrow|arrows: move/i.test(controls.filter((l) => !/slider/.test(l)).join('\
 ok(!/<div id="help">/.test(HTML) && !/#help \{/.test(HTML) && !/drag: orbit/.test(HTML), 'the hint line under Settings removed with its style');
 
 // (3) the bubble follows the panel opacity
-ok(/--tile:rgba\(23,35,48,var\(--panel-s\)\); --tip-bg:var\(--tile\);/.test(HTML), 'the help bubble wears the tile colour at the panel opacity');
+// 21.12: the tile layer has its own strength (tile shading); the bubble is a panel of its own - the tile colour at the
+// panel opacity, written out
+ok(/--tile:rgba\(23,35,48,var\(--tile-s\)\); --tip-bg:rgba\(23,35,48,var\(--panel-s\)\);/.test(HTML), 'the help bubble wears the tile colour at the panel opacity');
 ok(/background:var\(--tip-bg,#172330\)/.test(fs.readFileSync(path.join(WEB, 'tooltips.js'), 'utf8')), 'tooltips.js takes the page\'s --tip-bg, solid without one (Hits)');
 
 // (4) the hover run of the tooltips' stub DOM test

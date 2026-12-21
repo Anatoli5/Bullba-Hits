@@ -451,6 +451,43 @@
     out.sceneSource='replay';
     return out;
   }
+  // THE VEHICLE AIMED AT (21.12.2026, BACKLOG 165). The mod gives each own main-gun tracer of a replay-made battle, under
+  // AIM_KEY, the block of every vehicle near its crosshair point at the press (mod replay_scene.py aiming; the page's port
+  // web/battle/scene.js): a hit's rebuilt scene with no contact point, plus aimedId and aimPoint (the replay's 0x1a cursor
+  // point, the client's own ray hit, vehicles included). aimedHit(battle, tracer, block): the scene-shaped hit the viewer
+  // draws - the target, its armour and pose from the block, the shooter's block and shells borrowed as for a hit the
+  // recorder did not see (replayHit), NO points, NO damage, marked aimed (aimedTracerId: the shot's own tracer, for
+  // ArmorShotContext.resolve). aimedOn(hit, models, Model): whether the cursor point lies on the vehicle's collision model
+  // as the block poses it - a segment of AIM_ON metres each way along each axis of a part's frame meets a triangle
+  // (sure within AIM_ON/sqrt(3) of a face; a guess of the tolerance: the pose is the server's 0.2 s before the press, the
+  // client's drawing ~0.21 s; 1 m/s of motion moves it 0.01 m). Model: web/playback/battle.js PlaybackBattle.Model.
+  // A point on no vehicle claims none: the shot reads as before.
+  var AIM_KEY='aimedScenes',AIM_ON=0.5;
+  function aimedHit(battle,tracer,block){
+    var hit={id:'aim-'+tracer.id+'-'+block.aimedId,attackerId:tracer.shooterId,targetId:block.aimedId,gameTime:tracer.gameTime,
+      effectsIndex:tracer.effectsIndex,aimed:true,aimedTracerId:tracer.id,aimPoint:block.aimPoint,points:[]};
+    // a part's armour table is the battle's one copy (aimedArmor, 'armorAt': mod replay_scene.py aiming)
+    var tables=(battle&&battle.aimedArmor)||[],target=Object.assign({},block.target);
+    target.parts=(target.parts||[]).map(function(p){
+      if(!object(p)||!has(p,'armorAt'))return p;
+      var q=Object.assign({},p),table=object(tables[p.armorAt]);delete q.armorAt;
+      if(table)q.armor=table;else{q.armor={};q.armorError='Recorded armor table unavailable';}
+      return q;
+    });
+    hit[SECOND_SCENE]=Object.assign({},block,{target:target});
+    var out=replayHit(hit,battle);delete out[SECOND_SCENE];
+    return out;
+  }
+  function aimedOn(hit,models,Model){
+    var P=hit&&hit.aimPoint,t=hit&&hit.target,W=t&&t.worldTransform;
+    if(!Array.isArray(P)||P.length!==3||!Array.isArray(W)||W.length!==16||!models)return false;
+    return (t.parts||[]).some(function(p){
+      var doc=p&&models[String(p.id)];if(!doc||!Array.isArray(p.transform)||!Array.isArray(doc.groups))return false;
+      var M=mul(W,p.transform),d=[P[0]-M[12],P[1]-M[13],P[2]-M[14]],q=[0,1,2].map(function(c){return M[c*4]*d[0]+M[c*4+1]*d[1]+M[c*4+2]*d[2];});
+      var m=new Model(doc);
+      return [0,1,2].some(function(i){var s=q.slice(),e=q.slice();s[i]-=AIM_ON;e[i]+=AIM_ON;return !!m.collide(s,e);});
+    });
+  }
   // THE CONTACT IS ONE FOR BOTH SCENES (20.11): it lies in the hit part's own frame, no pose in it. Where the rebuilt scene
   // moved a point off the game's re-collision (its 'contact' 'server' or 'tracer', mod replay_scene.py server_contacts), the
   // snapshot shows the same point: its geometry and part from the rebuilt one, everything else its own. Otherwise the
@@ -506,5 +543,5 @@
   // expandBattle is published so the offline tools that read a battle file straight from disk
   // (tools/check_shot_selection.cjs, tests/test_ballistics.cjs) use this one
   // reader instead of a second copy of the rules.
-  window.ArmorInspectorData={receive:receive,index:readIndex,battle:readBattle,playback:function(id){return read('playback:'+id);},buildProgress:function(fn){buildProgress=fn||null;},vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,partBody:partBody,modelIdentity:modelIdentity,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,setBase:function(prefix){BASE=String(prefix||'');}};
+  window.ArmorInspectorData={receive:receive,index:readIndex,battle:readBattle,playback:function(id){return read('playback:'+id);},buildProgress:function(fn){buildProgress=fn||null;},vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,partBody:partBody,modelIdentity:modelIdentity,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,AIM_KEY:AIM_KEY,AIM_ON:AIM_ON,aimedHit:aimedHit,aimedOn:aimedOn,setBase:function(prefix){BASE=String(prefix||'');}};
 }());

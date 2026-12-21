@@ -28,7 +28,7 @@ ok(box.autoStart({ battle: 'b1' }) === true, 'a battle opened from the list or t
 ok(box.autoStart({ battle: 'b1', at: '120.00', cam: '1,2,3,0,0,50', play: '0' }) === false, 'the full-screen switch\'s state (paused): kept as carried');
 ok(box.autoStart({ battle: 'b1', at: '120.00', play: '1' }) === false, 'a carried moment playing: restoreView plays it, not this');
 ok(box.autoStart({ battle: 'b1', shot: 's:1' }) === false, 'a shot link (Hits, the carried shot view): the shot view runs its episode');
-const boot = PB.indexOf('      restoreView();'), shot = PB.indexOf('      openShotParam();', boot), auto = PB.indexOf('if (autoStart(params) && !playing) togglePlay();');
+const boot = PB.indexOf('      restoreView();'), shot = PB.indexOf('      openShotParam();', boot), auto = PB.indexOf('if (!MAPV && autoStart(params) && !playing) togglePlay();');  // 21.12: a map opened without a replay has no time to play
 ok(boot > 0 && shot > boot && auto > shot, 'it runs once at the boot, after the carried state and the shot link are applied');
 
 // D: icons, one button each

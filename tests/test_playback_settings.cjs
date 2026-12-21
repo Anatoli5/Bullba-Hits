@@ -252,9 +252,11 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(/html\.ui-hits \{ --accent:var\(--gold\); \}/.test(css), 'Hits style: --accent is Hits\' --gold (no second copy of the hex)');
   ok(/:where\(\.ui-hits\) input\[type=checkbox\] \{ accent-color:var\(--gold\); \}/.test(css), 'Hits style: gold checkboxes');
   ok(/:where\(\.ui-hits\) label \{ color:var\(--muted\); \}/.test(css), 'Hits style: muted labels');
-  ok(/:where\(\.ui-hits\) button \{[^}]*background:#172330;[^}]*border-color:#35475a;[^}]*border-radius:5px/.test(css), 'Hits style: Hits\' button colours and radius');
+  // 21.12 (the user on 1.65): Hits' button colours are the four states of rows.css (--ctl-fill is the tile layer over the
+  // panel); the page's own style keeps its colour at the tile strength; pressed stays solid in both
+  ok(/:where\(\.ui-hits\) button \{[^}]*background:var\(--ctl-fill\);[^}]*border-color:var\(--ctl-frame\);[^}]*border-radius:5px/.test(css) && /:where\(\.ui-hits\) button\.on \{ background:var\(--ctl-press\); border-color:var\(--ctl-frame-press\);/.test(css), 'Hits style: the four states\' colours and Hits\' radius');
   ok(!/:where\(\.ui-hits\)[^{]*\{[^}]*(padding|height)/.test(css), 'the Replays height and padding kept in both');
-  ok(/button \{ background:#262c33; color:var\(--text\); border:1px solid #3a434c; border-radius:4px;/.test(css) && /button\.on \{ background:#4a3e1c; border-color:var\(--accent\); color:#fff; \}/.test(css) &&
+  ok(/button \{ background:rgba\(38,44,51,var\(--tile-s\)\); color:var\(--text\); border:1px solid #3a434c; border-radius:4px;/.test(css) && /button\.on \{ background:#4a3e1c; border-color:var\(--accent\); color:#fff; \}/.test(css) &&
      /--accent:#e0b44a;/.test(css) && !/^\s*input\[type=checkbox\]/m.test(css), 'the Replays style: the rules of today, untouched');
   ok(/input\[type=range\] \{ accent-color:var\(--gold\); \}/.test(css) && !/ui-hits[^{]*range/.test(css), 'the sliders gold in both styles');
   const sb = {};
@@ -306,7 +308,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>')) + '\n' + fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8');
   const rule = (sel) => { const at = css.indexOf(sel + ' {') >= 0 ? css.indexOf(sel + ' {') : css.indexOf(sel + '{'); assert.ok(at >= 0, sel + ' has a rule'); return css.slice(at, css.indexOf('}', at)); };
   const bg = (sel) => (/background(?:-color)?:\s*([^;}]+)/.exec(rule(sel)) || [])[1];
-  ok(/--panel-k:\.86;/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(css), 'one strength: --panel and --tile on --panel-s (rows.css: --panel-k x --panel-a)');
+  ok(/--panel-k:\.86;/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--tile-s\)\)/.test(css), 'one strength: --panel on --panel-s, --tile on --tile-s (rows.css: --panel-k x --panel-a, x --tile-k)');
   for (const sel of ['.panel', '#follow-note', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
   // the top line (BACKLOG 171, web/topline.css): the page's --panel-s through its own --panel
   ok(/\.bb-tl\{--bb-tl-s:var\(--panel-s/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8')), '#bb-tl: the panels\' strength');
@@ -315,7 +317,8 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   // stands ALONE over the scene - a team tile, a shot chip, the shots button, a shot row, the Bullba Hits icon - is as dense
   // as a tile inside a menu (a tile over the menu's panel = two layers of --panel-s): rows.css --solo-s, --ctl-fill-solo
   const rowsCss = fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8');
-  ok(/--solo-s:calc\(var\(--panel-s\)\*\(2 - var\(--panel-s\)\)\)/.test(rowsCss) && /--ctl-fill-solo:rgba\(\d+,\d+,\d+,var\(--solo-s\)\)/.test(rowsCss), 'rows.css: the alone-over-the-scene strength from the one strength');
+  // 21.12: the two layers at their own strengths (panel --panel-s, tile --tile-s): 1-(1-p)(1-t)
+  ok(/--solo-s:calc\(var\(--panel-s\) \+ var\(--tile-s\) - var\(--panel-s\)\*var\(--tile-s\)\)/.test(rowsCss) && /--ctl-fill-solo:rgba\(\d+,\d+,\d+,var\(--solo-s\)\)/.test(rowsCss), 'rows.css: the alone-over-the-scene strength from the panel and tile strengths');
   for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])', '.sp-btn', '.shot-hits', '.veh-chip']) ok(bg(sel) === 'var(--ctl-fill-solo)', sel + ': alone over the scene, a menu tile\'s density', bg(sel));
   ok(!/background(?:-color)?:\s*rgba\(\d+,\d+,\d+,\.\d+\)/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')), 'shots-panel.css: no background with a fixed transparency');
   ok(/--ctl-fill:var\(--tile[,)]/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8')), 'rows.css --ctl-fill is the tiles\' --tile');
@@ -420,7 +423,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
     ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'rng-water', 'sel-crowns', 'sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside', 'sel-extent']],
     ['set-surroundings', 'Surroundings', ['sel-fog-look', 'sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
-    ['set-panels', 'Panels', ['rng-panel-a', 'rng-flag-a', 'rng-flag-s', 'ui-style', 'sw-cost']],
+    ['set-panels', 'Panels', ['rng-panel-a', 'rng-tile-k', 'rng-flag-a', 'rng-flag-s', 'ui-style', 'sw-cost']],
     ['set-replays', 'Replays', ['replay-limit-on', 'replay-limit']]];
   const blocks = [...inside.matchAll(/<section class="set-block" id="([^"]+)"><h3 class="set-title">([^<]*)[\s\S]*?<\/section>/g)];
   ok(blocks.map((b) => b[1]).join() === BLOCKS.map((b) => b[0]).join(), 'the blocks in order', blocks.map((b) => b[1]));
@@ -466,5 +469,38 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(fp['--flag-a'] === '0.3' && fp['--flag-s'] === '1' && flagEls['flag-a-v'].textContent === '0.30' && flagEls['flag-s-v'].textContent === '1.00', 'a slider sets its variable and read-out at once', fp);
   const spCss = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8');
   ok(/\.tlist \.veh-tile::before\{[^}]*opacity:var\(--flag-a,\.5\);filter:saturate\(var\(--flag-s,\.5\)\)/.test(spCss), 'the flag rule reads them, 0.5 before any setting');
+  // 21.12 (the user on 1.65): Settings > tile shading - the tile layer's own strength against its panel, 0..2, 1 by default;
+  // in #settings (kept and reset by id), set from the first paint with the panel opacity
+  ok(/<input type="range" id="rng-tile-k" min="0" max="2" step="0\.05" value="1">/.test(inside) && /<span id="tile-k-v" class="dim val">100 %<\/span>/.test(html), 'tile shading: 0..2, default 1, read-out 100 %');
+  ok(/<label title="Tile shading&#10;[^"&]+\.&#10;• 100 % \(default\)/.test(html), 'tile shading: tooltip title, one sentence, the default');
+  ok(/\['rng-panel-a', 'rng-tile-k'\]\.forEach\(function \(id\) \{ var pa = \$\(id\); pa\.value = settingStore\.peek\(pa\); pa\.oninput\(\); \}\);/.test(pb), 'both restored before the first paint');
+  const tkSrc = /(  \$\('rng-tile-k'\)\.oninput = function \(\) \{[\s\S]*?\n  \};)/.exec(pb);
+  ok(!!tkSrc, 'its handler found');
+  const tkProps = {}, tkEls = { 'rng-tile-k': { value: '1' }, 'tile-k-v': { textContent: '' } };
+  new Function('$', 'document', tkSrc[1])((k) => tkEls[k], { documentElement: { style: { setProperty(k, val) { tkProps[k] = val; } } } });
+  const setK = (v) => { tkEls['rng-tile-k'].value = v; tkEls['rng-tile-k'].oninput.call(tkEls['rng-tile-k']); return [tkProps['--tile-k'], tkEls['tile-k-v'].textContent]; };
+  ok(JSON.stringify([setK('1'), setK('0.5'), setK('2'), setK('5'), setK('x')]) === JSON.stringify([['1', '100 %'], ['0.5', '50 %'], ['2', '200 %'], ['2', '200 %'], ['1', '100 %']]), 'the slider sets --tile-k and its read-out, held to 0..2');
+  // the strengths, computed as the CSS writes them: the default is the look before (tile = panel, alone = s(2-s)); the
+  // slider scales the tile layer, at most solid
+  const rows = fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8');
+  ok(/--tile-s:min\(1, calc\(var\(--panel-s\)\*var\(--tile-k,1\)\)\)/.test(rows), 'rows.css --tile-s = min(1, --panel-s x --tile-k)');
+  const tileS = (p, k) => Math.min(1, p * k), solo = (p, k) => p + tileS(p, k) - p * tileS(p, k);
+  for (const p of [0.2 * 0.86, 0.55 * 0.86, 0.86, 1]) {
+    ok(Math.abs(tileS(p, 1) - p) < 1e-12 && Math.abs(solo(p, 1) - p * (2 - p)) < 1e-12, 'default: today\'s tile and alone strengths at panel ' + p.toFixed(3));
+    ok(tileS(p, 0) === 0 && Math.abs(solo(p, 0) - p) < 1e-12 && tileS(p, 2) >= tileS(p, 1) && tileS(p, 2) <= 1 && solo(p, 2) >= solo(p, 1), 'the slider scales the tile layer at panel ' + p.toFixed(3));
+  }
+  ok(/--ctl-fill-hover:rgba\(38,55,73,calc\(\.35 \+ \.65\*var\(--tile-s\)\)\)/.test(rows), 'the hover fill from the tile strength (the same at the default)');
+  ok(/--tile:rgba\(23,35,48,var\(--tile-s,var\(--bb-tl-s\)\)\)/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8')), 'the top line\'s tiles at the tile strength');
+  // no field, button or list of the page's panels with a solid colour of its own (the open native list's options excepted:
+  // the browser draws them in a window of their own; a pressed button keeps its solid fill, as every pressed thing does)
+  const pageCss = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n').replace(/\/\*[\s\S]*?\*\//g, '');
+  const solid = [];
+  for (const m of pageCss.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const sel = m[1].trim(), bgv = /background(?:-color)?:\s*([^;}]+)/.exec(m[2]);
+    if (!bgv || !/^(#|rgb\()/.test(bgv[1].trim())) continue;
+    if (/\b(button|select|choice-list|choice-item|input)\b/.test(sel) && !/option|optgroup|\.on\b|\[aria-pressed=true\]/.test(sel)) solid.push(sel + ' ' + bgv[1]);
+  }
+  ok(!solid.length, 'no solid field or button left', solid);
+  ok(/select option, select optgroup \{ color:var\(--text\); background:#172330; \}/.test(pageCss), 'the native list\'s options stay solid');
 }
 console.log('test_playback_settings: ' + checks + ' checks passed');

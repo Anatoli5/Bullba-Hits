@@ -9,23 +9,35 @@
      normal   --ctl-frame, --ctl-fill (the tiles' colour, playback.html --tile)
      hover    --ctl-frame-hover and --ctl-fill-hover (a lighter background)
      pressed  (also open, followed, chosen) --ctl-frame-press over --ctl-press - the one gold
-     linked   (tied to the thing under the pointer: a shots list row -> the other vehicle's team tile; the chips standing
-              now -> their rows in the open list) --ctl-fill-hover, the frame left as it is - NOT a gold frame (1.43's gold
-              frame rejected by the user)
+     linked   (tied to the thing under the pointer: a shots list row -> both vehicles' team tiles and the shot's chips; the
+              chips standing now -> their rows in the open list) - 21.12 (BACKLOG 206, the user's pick on the preview
+              page: the fill and frame of variant H1 plus the edge bar of H4 in orange): an opaque lighter fill
+              --ctl-fill-link, a light frame --ctl-frame-link, and on the side opposite the team stripe a bar --ctl-link
+              as thick and as long as that stripe (--ctl-link-w, a right border). One rule gives it, in
+              playback/shots-panel.css "THE LINKED LOOK"; the team tiles, the shot rows and the chips wear it under the
+              pointer too (as on the preview). The orange stays clearly apart from the one gold of pressed / open /
+              followed (hue about 25 against the gold's 41, and far more saturated). Not a gold frame (1.43's rejected).
    one corner radius --ctl-radius. --ctl-fill-hover: Bullba Hits' hover colour (#263749, viewer.css .battle-option:hover)
    at the panels' strength raised by .35 - always lighter than a tile at any panel opacity (a guess, not measured). */
-:root{--ctl-frame:#35475a;--ctl-fill:var(--tile,#172330);--ctl-frame-hover:#8094a7;--ctl-fill-hover:rgba(38,55,73,calc(.35 + .65*var(--panel-s)));
-  --ctl-frame-press:var(--gold);--ctl-press:#302d25;--ctl-radius:4px}
+:root{--ctl-frame:#35475a;--ctl-fill:var(--tile,#172330);--ctl-frame-hover:#8094a7;--ctl-fill-hover:rgba(38,55,73,calc(.35 + .65*var(--tile-s)));
+  --ctl-frame-press:var(--gold);--ctl-press:#302d25;--ctl-radius:4px;
+  --ctl-fill-link:#3b4f64;--ctl-frame-link:#d5dee7;--ctl-link:#ff7a1a;--ctl-link-w:3px}
 /* Panel opacity, one rule for both pages (28.11 after 1.38): --panel-a is the page's Settings slider (Bullba Hits: Panel
    opacity, 1 by default = its solid menus; Bullba Replays: panel opacity, .55), --panel-k the page's own full strength
    (Replays' panels were .86 solid, Hits' menus 1), --panel-s the strength each page's --panel (and Replays' --tile) wears */
 :root{--panel-s:calc(var(--panel-k,1)*var(--panel-a,1))}
+/* 21.12 (the user on 1.65: the shading a tile adds over its panel, adjustable): the tile layer's own strength --tile-s =
+   --panel-s x --tile-k (Bullba Replays' Settings > tile shading, 0..2, 1 by default = the look before it; Bullba Hits sets
+   none, so 1), at most 1 */
+:root{--tile-s:min(1, calc(var(--panel-s)*var(--tile-k,1)))}
 /* 21.12 (the user: the team tiles are more see-through than the menus, the buttons beside them nearly solid): a thing that
    stands ALONE over the scene (Replays: a team tile, a shot chip, the shots button, a shot row, the Bullba Hits icon) wears
    the density of a tile INSIDE a menu - there a tile lies over the menu's panel, two layers of --panel-s, 1-(1-s)^2 =
    s*(2-s); the colour is the two layers' mix at the default strength (--tile over --panel; Chromium 109 has no color-mix).
-   Nothing alone over the scene takes a transparency of its own. Test: tests/test_playback_settings.cjs */
-:root{--solo-s:calc(var(--panel-s)*(2 - var(--panel-s)));--ctl-fill-solo:rgba(22,31,41,var(--solo-s))}
+   Nothing alone over the scene takes a transparency of its own. 21.12: the two layers at their own strengths - the panel
+   --panel-s, the tile --tile-s (tile shading): 1-(1-p)(1-t) = p + t - p*t (= s*(2-s) at the default). Test:
+   tests/test_playback_settings.cjs */
+:root{--solo-s:calc(var(--panel-s) + var(--tile-s) - var(--panel-s)*var(--tile-s));--ctl-fill-solo:rgba(22,31,41,var(--solo-s))}
 .hit{display:flex;align-items:center;gap:5px;width:100%;text-align:left;margin-bottom:6px;border:1px solid #293849;border-left:3px solid #3a4a5c;padding:4px 6px 4px 5px;background:#172330;min-height:0}
 .hit[data-direction=outgoing]{border-left-color:var(--mint)}
 .hit[data-direction=incoming]{border-left-color:var(--red)}
@@ -119,13 +131,18 @@
    battle-scope vehicle rows (style.css .vehicle-row[data-side]: 3 px on the left, allies mint, enemies red, kept while the
    row is pressed - here while the camera follows it). On the left in the mirrored enemy list too: Hits has no mirrored
    list, its stripe is always on the left. */
-.tlist .veh-tile[data-side]{border-left-width:3px}
-.tlist .veh-tile[data-side=ally]{border-left-color:var(--mint)}
-.tlist .veh-tile[data-side=enemy]{border-left-color:var(--red)}
-/* 23.11 (NOTEBOOK Z14): a destroyed vehicle is told by its stripe dimmed (the alpha of Hits' no-damage rows above), no
-   strike-through; the words are muted by playback.html */
-.tlist .veh.dead .veh-tile[data-side=ally]{border-left-color:rgba(104,215,190,.35)}
-.tlist .veh.dead .veh-tile[data-side=enemy]{border-left-color:rgba(251,133,128,.35)}/* A row's link to the other page (hit-rows.js openLink; moved from playback/shots-panel.css 21.11, BACKLOG 118): an arrow out
+/* 21.12 (BACKLOG 207, the user's idea): the stripe is the vehicle's HP gauge - no HP fill behind the tile any more. Its
+   bright part (the team's colour) is as long as the share of HP left, standing from the bottom; the rest of it in the
+   muted colour (the alpha of Hits' no-damage rows above) that the whole stripe wears for a destroyed vehicle. --hp
+   (0..1) is written on the tile by playback.js renderList. The border is transparent and the two parts are background
+   layers drawn under it (origin and clip the border box), so the stripe keeps its 3 px, its length and its corner. */
+.tlist .veh-tile[data-side]{border-left:3px solid transparent;background-image:linear-gradient(var(--side-on),var(--side-on)),linear-gradient(var(--side-off),var(--side-off));
+  background-size:3px calc(var(--hp,1)*100%),3px 100%;background-position:left bottom,left top;background-repeat:no-repeat;background-origin:border-box;background-clip:border-box}
+.tlist .veh-tile[data-side=ally]{--side-on:var(--mint);--side-off:rgba(104,215,190,.35)}
+.tlist .veh-tile[data-side=enemy]{--side-on:var(--red);--side-off:rgba(251,133,128,.35)}
+/* 23.11 (NOTEBOOK Z14): a destroyed vehicle is told by its stripe dimmed whole, no strike-through; the words are muted
+   by playback.html */
+.tlist .veh.dead .veh-tile[data-side]{--side-on:var(--side-off)}/* A row's link to the other page (hit-rows.js openLink; moved from playback/shots-panel.css 21.11, BACKLOG 118): an arrow out
    of a box over the page's name on one 16 px line at 11 px - beside the viewer's shot rows (20.11: the row is two team lines
    high; the panel is 300 px wide for it and for the vehicle names), inside Hits' selected hit row at its right end (until
    27.11; both now stand on the screen: .view-jump below) */

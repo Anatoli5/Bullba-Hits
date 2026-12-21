@@ -54,6 +54,7 @@ from __future__ import absolute_import, division
 import array
 import base64
 import bisect
+import json
 import math
 
 FORMAT = 3
@@ -1081,3 +1082,90 @@ def attaching(battle, poses, live, source, key, report):
         for part in ((hit.get(key) or {}).get('target') or {}).get('parts') or () if isinstance(hit, dict) else ():
             if part.get('boundsFrom'): sources[part['boundsFrom']] = sources.get(part['boundsFrom'], 0) + 1
     if sources: report['partBoxes'] = sources
+
+
+# ---- the vehicles near the own crosshair at a shot (21.12.2026, BACKLOG 165) -----------------------------------------------
+# The user: a shot that hit no vehicle shows the vehicle that was under the crosshair at the shot as a hit vehicle is shown
+# (named, outlined, the camera's focus, its armour painted) - also behind an obstacle. The replay names no aimed vehicle;
+# its 0x1a cursor point at the press (replay_aim: the own tracer's replayAim.desiredPoint and press.gameTime) is the
+# client's own ray hit, vehicles included (outputs/replay-aim-target-and-player-view-2026-12-12.md Q1). The page decides
+# whether that point lies ON a vehicle's collision model (web/local-data.js aimedOn, B22: computation in the page);
+# this gives it, for each own main-gun tracer, the block of every vehicle whose place at the press is within AIM_NEAR of
+# the point - the same block a hit's scene has (Scenes.scene with no contact point: the target's parts, armour and pose,
+# the pose at the server's moments before the press as a hit's before its packet), nothing about a hit. A vehicle the
+# tracer hit is left out (its hit's scene shows it). Not stored with the hits' scenes (replay_run.battle_scenes): built
+# again at every assembly, a few blocks a battle.
+AIM_KEY = 'aimedScenes'
+AIM_ARMOR = 'aimedArmor'
+AIM_NEAR = 8.0   # metres from a vehicle's place to the cursor point: a candidate only (a 10 m hull, its turret on top)
+
+
+def aimed_candidates(scenes, tracer, hit_targets):
+    """[block] of the vehicles near the cursor point of one own tracer (see AIM_KEY); [] when it has no point or press."""
+    aim = tracer.get('replayAim') if isinstance(tracer.get('replayAim'), dict) else {}
+    point, press = aim.get('desiredPoint'), (aim.get('press') or {}).get('gameTime')
+    if scenes.start is None or press is None or not isinstance(point, list) or len(point) != 3: return []
+    t_pose = float(press) - float(scenes.start) - SERVER_POSE_DELAY
+    out = []
+    for vid in sorted(scenes.poses['positions'].keys()):
+        if vid == scenes.player or vid in hit_targets: continue
+        row, gap = pose_at(scenes.poses['positions'][vid], t_pose)
+        if row is None or gap > PACKET_GAP or length(sub(row[:3], point)) > AIM_NEAR: continue
+        scene, why = scenes.scene({'gameTime':press, 'targetId':vid, 'attackerId':scenes.player})
+        if scene is None: continue
+        scene['aimedId'] = vid
+        scene['aimPoint'] = rounded(point)
+        out.append(scene)
+    return out
+
+
+def aiming(battle, poses, source, report):
+    """Each own main-gun tracer of the battle with vehicles near its cursor point gets their blocks under AIM_KEY; yields
+    after each tracer. The counts go into `report`."""
+    scenes = Scenes(poses, None, source, battle.get('shotEvents') or ())
+    targets, own_hits = {}, []
+    for hit in battle.get('hits') or ():
+        if not isinstance(hit, dict): continue
+        for tid in hit.get('traceCandidates') or ():
+            targets.setdefault(tid, set()).add(hit.get('targetId'))
+        if hit.get('attackerId') == scenes.player and hit.get('gameTime') is not None:
+            own_hits.append((float(hit['gameTime']), hit.get('targetId')))
+    tracers = made = 0
+    for s in battle.get('shotEvents') or ():
+        if not (isinstance(s, dict) and s.get('event') == 'tracer' and s.get('own') and not s.get('isRicochet')
+                and not s.get('gunInstallationIndex')): continue
+        tracers += 1
+        hit_targets = set(targets.get(s.get('id'), ()))
+        # a replay hit has no tracer candidates: the vehicles the player hit while this shell flew (tracer to its stop)
+        stop = scenes.stops_of.get(s.get('id'))
+        if s.get('gameTime') is not None and stop is not None:
+            t0, t1 = float(s['gameTime']), float(stop['gameTime'])
+            hit_targets.update(tid for t, tid in own_hits if t0 - STOP_WINDOW <= t <= t1 + STOP_WINDOW)
+        try: blocks = aimed_candidates(scenes, s, hit_targets)
+        except Exception: blocks = []
+        if blocks:
+            s[AIM_KEY] = blocks
+            made += len(blocks)
+        yield
+    # One copy of each armour table of the battle's blocks (a vehicle is aimed at again and again; a table is ~12 KB a
+    # part): battle[AIM_ARMOR] lists them, a part says which by 'armorAt' (web/local-data.js aimedHit puts it back).
+    tables, index = [], {}
+    for s in battle.get('shotEvents') or ():
+        for block in (s.get(AIM_KEY) or ()) if isinstance(s, dict) else ():
+            for part in block['target']['parts']:
+                if 'armor' not in part: continue
+                key = json.dumps(part['armor'], sort_keys=True)
+                if key not in index:
+                    index[key] = len(tables)
+                    tables.append(part['armor'])
+                part['armorAt'] = index[key]
+                del part['armor']
+    if tables: battle[AIM_ARMOR] = tables
+    else: battle.pop(AIM_ARMOR, None)
+    report.update({'tracers':tracers, 'blocks':made, 'armorTables':len(tables)})
+
+
+def attach_aimed(battle, poses, source):
+    report = {}
+    for _ in aiming(battle, poses, source, report): pass
+    return report

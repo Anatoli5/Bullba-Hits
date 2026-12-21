@@ -21,7 +21,7 @@
    below is scoped to .shots-panel.
      12 px  the vehicle's name, the damage, the outcome arrow and the result mark (the team row's name and nickname)
      11 px  the tier, the shot's time, the Bullba Hits link (the team row's tier and its 'shots' button) */
-.shots-panel .hit{padding:1px 5px 1px 4px;margin-bottom:2px;gap:4px}
+.shots-panel .hit{--ctl-pad-r:5px;padding:1px var(--ctl-pad-r) 1px 4px;margin-bottom:2px;gap:4px}
 .shots-panel .vehicle-tile{height:auto;gap:0}
 .shots-panel .vt-name{font-size:12px;line-height:16px}
 .shots-panel .vt-meta{height:16px;gap:5px}
@@ -69,27 +69,41 @@
 /* THE TEAM TILE'S FLAG (29.11 after 1.44, the user: preview variant B, "not to leave the style" - Bullba Hits' vehicle tile,
    rows.css .vehicle-tile::before): the nation flag at the tile's inner part, behind the state mark, fading in toward the
    name; on the row's .veh-tile (playback.js renderList data-nation; its pictures rows.css .tlist .veh-tile[data-nation]),
-   52 px wide over the tile's height inside its frame; in the mirrored enemy list at its left. Over the HP fill, under the
+   52 px wide over the tile's height inside its frame (until 21.12 at the inner part, see below). Under the
    name, the player and the state mark (playback.html .veh-tile is isolated, so these layers stay inside it). Its strength and saturation:
-   Settings > Panels (playback.js --flag-a / --flag-s, 0.5 each by default). A shot row holds no vehicle tile since 1.43. */
-.tlist .veh-tile::before{content:"";position:absolute;top:0;bottom:0;right:0;width:52px;z-index:1;background-repeat:no-repeat;background-position:center;background-size:100% 100%;opacity:var(--flag-a,.5);filter:saturate(var(--flag-s,.5));-webkit-mask-image:linear-gradient(to right,transparent,#000 45%);mask-image:linear-gradient(to right,transparent,#000 45%);pointer-events:none}
+   Settings > Panels (playback.js --flag-a / --flag-s, 0.5 each by default). A shot row holds no vehicle tile since 1.43.
+   21.12 (the user, the preview's "flag at the left"): the flag lies at the tile's OUTER end (the own list's left, the
+   enemy list's right), fading out toward the inner end - but not from the very edge: it starts after the tier and class
+   column (playback.html --vt-col, after the tile's 4 px padding), so an emblem on the flag never mixes with the tier. */
+.tlist .veh-tile::before{content:"";position:absolute;top:0;bottom:0;left:calc(4px + var(--vt-col,23px));right:auto;width:52px;z-index:1;background-repeat:no-repeat;background-position:center;background-size:100% 100%;opacity:var(--flag-a,.5);filter:saturate(var(--flag-s,.5));-webkit-mask-image:linear-gradient(to left,transparent,#000 45%);mask-image:linear-gradient(to left,transparent,#000 45%);pointer-events:none}
 .tlist .veh-tile:not([data-nation])::before{display:none}
 .tlist .veh-tile>.nm,.tlist .veh-tile>.veh-state{z-index:2}
-.tlist.enemy .veh-tile::before{right:auto;left:0;-webkit-mask-image:linear-gradient(to left,transparent,#000 45%);mask-image:linear-gradient(to left,transparent,#000 45%)}
+.tlist.enemy .veh-tile::before{left:auto;right:calc(var(--ctl-pad-r,4px) + var(--vt-col,23px));-webkit-mask-image:linear-gradient(to right,transparent,#000 45%);mask-image:linear-gradient(to right,transparent,#000 45%)}
 .sp-empty{margin:4px 2px 8px;color:var(--muted)}
 .sp-row{display:flex;align-items:stretch;gap:2px}
-/* the four states (rows.css --ctl-*; the side stripe kept: the frame on three sides only): hover - the lighter frame and
-   background; pressed - the one gold; linked - the rows of the chips standing now (shots-panel.js markLinked) - the
-   hover's background, the frame as it is (29.11 after 1.43, the user: not a gold frame) */
+/* the four states (rows.css --ctl-*; the side stripe kept: the frame on three sides only): hover and linked - "THE LINKED
+   LOOK" below; pressed - the one gold */
 .sp-row .hit{font:inherit;color:inherit;border-top-color:var(--ctl-frame);border-right-color:var(--ctl-frame);border-bottom-color:var(--ctl-frame);border-radius:var(--ctl-radius);cursor:pointer;flex:1;min-width:0}
 .sp-row .hit:hover{border-top-color:var(--ctl-frame-hover);border-right-color:var(--ctl-frame-hover);border-bottom-color:var(--ctl-frame-hover)}
-.sp-row .hit:not([aria-pressed=true]):hover{background-color:var(--ctl-fill-hover)}
-/* 29.11 after 1.44 (the user): a linked row at its chip's strength (--link 1..0, shots-panel.js markLinked) - the hover's
-   colour as a layer OVER the row's own background (a gradient of one colour paints over background-color; Chromium 109
-   has no color-mix), so it fades into the normal look and is never dimmer than an idle row. The row under the pointer
-   shows its plain hover look */
-.sp-row .hit[data-linked]:not([aria-pressed=true]):not(:hover){--sp-link:rgba(38,55,73,calc((.35 + .65*var(--panel-s))*var(--link,1)));background-image:linear-gradient(var(--sp-link),var(--sp-link))}
 .sp-row .hit[aria-pressed=true]{border-color:var(--ctl-frame-press);background:var(--ctl-press)}
+/* THE LINKED LOOK (21.12, BACKLOG 206; the user's pick on outputs/preview/highlight.html: the fill and frame of H1, the
+   edge bar of H4 in orange). The 1.45 look - a lighter grey, the list rows graded by their chip's fade - was lost on the
+   half-transparent panels over a bright scene. ONE rule for every thing tied to the shot under the pointer and for the
+   same things under the pointer themselves (as on the preview): the team tiles (playback.js linkTile), the shots list
+   rows of the chips standing now (shots-panel.js linked: data-linked; whole, the --link grade no longer drawn), the
+   chips (.hot). An opaque lighter fill, a light frame, and on the side opposite the team stripe an orange bar as thick
+   (3 px) and as long (the whole border box, corner included) as the stripe: a right border of --ctl-link-w, its room
+   taken from the right padding (--ctl-pad-r of each thing), so the words and marks inside do not move (a team tile's
+   flag, held to the padding edge, moves in by 2 px). Followed / pressed things keep
+   the gold. Its values: rows.css --ctl-fill-link, --ctl-frame-link, --ctl-link, --ctl-link-w. */
+.veh:not(.follow) .veh-tile:hover,.veh.linked:not(.follow) .veh-tile,
+.sp-row .hit:not([aria-pressed=true]):hover,.sp-row .hit[data-linked]:not([aria-pressed=true]),
+.veh-chip:hover,.veh-chip.hot{background-color:var(--ctl-fill-link);border-top-color:var(--ctl-frame-link);border-bottom-color:var(--ctl-frame-link);
+  border-right:var(--ctl-link-w) solid var(--ctl-link);padding-right:calc(var(--ctl-pad-r) - var(--ctl-link-w) + 1px)}
+/* a chip has no team stripe: its left side takes the light frame too */
+.veh-chip:hover,.veh-chip.hot{border-left-color:var(--ctl-frame-link)}
+/* a linked tile is linked whole: its shots button takes the same fill, unless its list is open (pressed) */
+.veh.linked .sp-btn:not(.on){background-color:var(--ctl-fill-link)}
 /* THE WAY TO BULLBA HITS (29.11 after 1.44, the user: not inside the row - 1.44's .sp-hits room is gone): one small icon
    of its own, drawn as a shot chip is (the four states, rows.css), beside the shot under the pointer - outside the list
    at the row's height, or over the chip (playback.js pointShot, placeShotHits) - while Bullba Hits has that shot; one

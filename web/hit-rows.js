@@ -60,8 +60,10 @@
   // opts.compact (the replay viewer's team lists, 19.11: they lie over the 3D view, so a row stays light - the game's own
   // team lists show the vehicle and the player, no flag): the tier, the class mark, the name on one line (the tier first
   // and at one width, as in the full tile's second line, so the tiers of a list stand in one column - 23.11, NOTEBOOK Z16);
-  // no role mark; no flag of its own (29.11 after 1.44, the user: the flag lies across the team row's right part, behind
-  // its state mark - playback.js renderList puts data-nation on the row's .veh-tile, one flag per tile). opts.player
+  // no role mark; no flag of its own (29.11 after 1.44, the user: one flag per team row - playback.js renderList puts
+  // data-nation on the row's .veh-tile; 21.12 at its outer end after the tier column, shots-panel.css). The replay
+  // viewer's team lists lay this markup out as a grid (21.12, playback.html "THE TEAM TILE'S COLUMN"): the tier above the
+  // class mark in a column, the name above the player beside it. opts.player
   // (Z16): a second line, the player's name, under the vehicle's name. The words of the tile stay whole (vehicleWords).
   function vehicleTile(info,bare,opts){
     info=info||{};

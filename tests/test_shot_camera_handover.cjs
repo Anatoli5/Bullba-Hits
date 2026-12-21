@@ -36,7 +36,7 @@ function rig() {
     body + '\nreturn { release: release, panned: panned, followed: followed, takeCamera: takeCamera, owns: owns, lookBack: lookBack, episode: episode, camera: camera, active: function () { return !!S.row; } };')(
     S, o, { Vector3: V3 }, {}, new V3(), {}, new V3(), new V3(), {}, 1, 1);
   // the page's follow: setFollow and followFromList as written, its helpers stubbed
-  const pg = new Function('page', 'shotView', 'var follow = null, followSmooth, followKey, followGlide, followSrcShown;\n' +
+  const pg = new Function('page', 'shotView', 'var fp = null, follow = null, followSmooth, followKey, followGlide, followSrcShown;\n' +
     'function followPoint() { return { x: 0, y: 0, z: 0 }; } function followWarn() {} function renderList() {}\n' +
     takeFunction(PB, 'setFollow') + '\n' + takeFunction(PB, 'followFromList') +
     '\nreturn { setFollow: function (r) { setFollow(r); page.follow = follow; }, fromList: function (r) { followFromList(r); page.follow = follow; }, get: function () { return follow; } };')(page, sv);

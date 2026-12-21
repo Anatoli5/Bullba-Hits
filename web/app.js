@@ -1258,9 +1258,39 @@
     });
     return out.sort();
   }
+  // THE LEVELS OPEN IN ORDER (BACKLOG 162, the user 21.12; the client's tree: each step unlocks the next, and a level's pair
+  // rides on that level's standard step - outputs/field-modifications-2026-09-20.md 1.3). `levels` is aimFieldOffer's, in
+  // the tree's order. A list with something on at a level gets every standard modification up to that level: what a real
+  // vehicle with that level researched has. A stored build with a gap (saved before 21.12) is filled the same way.
+  function aimFieldFill(list, levels) {
+    var on = {}, top = -1;
+    list.forEach(function (id) { on[id] = true; });
+    levels.forEach(function (l, k) { if ((l.base && on[l.base]) || (l.pair && (on[l.pair[0]] || on[l.pair[1]]))) top = k; });
+    var out = list.slice();
+    for (var k = 0; k <= top; k++) if (levels[k].base && !on[levels[k].base]) out.push(levels[k].base);
+    return out.sort();
+  }
+  // A click on a tile, by the same rule: a standard modification switched on turns on the ones below it; switched off, it
+  // turns off itself and every level above it, their pair sides too; a pair side switched on takes the place of its other
+  // side and turns on the standard modifications up to its level; switched off, it goes alone.
+  function aimFieldStep(list, id, levels) {
+    var at = -1;
+    levels.forEach(function (l, k) { if (l.base === id || (l.pair && l.pair.indexOf(id) >= 0)) at = k; });
+    if (at < 0) return list.slice();
+    var on = list.indexOf(id) >= 0, isBase = levels[at].base === id;
+    if (isBase && on) {
+      var drop = {};
+      levels.forEach(function (l, k) { if (k >= at) { if (l.base) drop[l.base] = true; (l.pair || []).forEach(function (p) { drop[p] = true; }); } });
+      return list.filter(function (x) { return !drop[x]; }).sort();
+    }
+    var out = list.filter(function (x) { return x !== id && x !== FIELD_PARTNER[id]; });
+    if (on) return out.sort();
+    out.push(id);
+    return aimFieldFill(out, levels.slice(0, at + 1));
+  }
   // The configuration's field modification is IN FORCE: something is on, and the game does not fix this vehicle's
   // equipment - where it does, the record's own figures stay whole (aimBaseFactors), field modification included.
-  function aimFieldOn(cfg) { cfg = cfg || shooterConfig; return !!(cfg.field && cfg.field.length) && !aimForbidden('devices'); }
+  function aimFieldOn(cfg) { cfg = cfg || aimInForce(); return !!(cfg.field && cfg.field.length) && !aimForbidden('devices'); }
   // THE CLIENT'S LAW (attributes_helpers AggregatedCollectorHelper 226-267, KNOWLEDGE section 7): for one attribute
   // the deviations of all active modifications ADD UP from 0.0 and the sum is applied once, x (1 + sum) - three
   // x0.99 make x0.97, not 0.99 cubed; an 'add' sums. Summed in the tree's order, base before pair, as the client
@@ -1566,7 +1596,9 @@
     for (var r = 0; r < AIM_CREW_ROLES.length; r++) if (!held[AIM_CREW_ROLES[r]]) return AIM_DEFAULT_CREW;
     return crew;
   }
-  function aimCrew() { return aimCrewOf(aimBlockData()); }
+  // The crew of the side in force (aimWith, BACKLOG 162): the shooter's from the block the emulator reads, the target's from
+  // the block of its pair on the panel (aimTargetSync / ttxTargetPick).
+  function aimCrew() { return aimCrewOf(aimSide && aimSide === AIM_TARGET ? AIM_TARGET.block : aimBlockData()); }
   // A crew member's name in a preset: his main role, numbered from the second of that role on ('loader',
   // 'loader2'). A preset is shared between vehicles whose crews differ, so it cannot name slot indices;
   // the role is what carries over.
@@ -1631,11 +1663,12 @@
     return out;
   }
   // The factors of the shooter on screen, with the configuration on screen (or `cfg`) and `levels` added crew levels.
-  function aimCrewFactors(levels, cfg) {
+  function aimCrewFactors(levels, cfg, crew) {
     // Crew skills the vehicle's own lockCrewSkills fixes (S3) are not the user's to give: nobody has Brothers
-    // in Arms then, and the crew is the plain trained one.
+    // in Arms then, and the crew is the plain trained one. `crew`: another crew than the side's (a pair's own).
     cfg = cfg || shooterConfig;
-    var crew = aimCrew(), keys = aimCrewKeys(crew), locked = aimForbidden('crew');
+    crew = crew || aimCrew();
+    var keys = aimCrewKeys(crew), locked = aimForbidden('crew');
     return crewFactors(crew, keys.map(function (k) { return !locked && cfg.bia[k] ? 100 : 0; }), levels,
                        keys.map(function (k) { return !locked && cfg.camo && cfg.camo[k] ? 100 : 0; }));
   }
@@ -1671,7 +1704,8 @@
   // loss Custom exists to end. A store without the key (an older page's) starts Custom empty: that page never
   // kept a hand build, only the name of a preset the build happened to match. A store holding ONE build under
   // the key gives it to every vehicle whose chosen entry is Custom, so nothing made by hand is lost.
-  var aimStore = {presets: {}, chosen: {}, custom: {}, pairs: {}, modes: {}};
+  // `on` (BACKLOG 162, 21.12): the vehicle types whose Config is ON - 1 or nothing; a type not in it shows the stock.
+  var aimStore = {presets: {}, chosen: {}, custom: {}, pairs: {}, modes: {}, on: {}};
   var AIM_CUSTOM = 'Custom';   // the entry's name, which no preset of the user's may take
   var shooterFit = null;
   // shooterPreset is the entry in force: Custom, a built-in build or one of the user's presets - always one of them.
@@ -1683,7 +1717,7 @@
     var out = {slots: ['', '', ''], directive: '', consumables: ['', '', ''], skills: {}, bia: {}, camo: {}, paint: false, field: []};
     if (!base) return out;
     // The field modifications this shooter's tree offers, one side of a pair (23.09); the rest wait in the preset.
-    out.field = aimFieldList(base.field, true);
+    out.field = aimFieldFill(aimFieldList(base.field, true), aimFieldOffer().levels);   // the levels in order (BACKLOG 162)
     var taken = {};
     AIM_SLOTS.forEach(function (i) {
       // A built-in build names what stands in for a piece this vehicle cannot take (`instead`, BACKLOG 101): the first of
@@ -1932,8 +1966,11 @@
   // a corrupted or hand-edited store can never put the page in a state it cannot show.
   function adoptAimStore(box) {
     if (!box || typeof box !== 'object') return;
-    aimStore = {presets: {}, chosen: {}, custom: {}, pairs: {}, modes: {}};
+    aimStore = {presets: {}, chosen: {}, custom: {}, pairs: {}, modes: {}, on: {}};
     if (Number(box.v) !== 3) return;
+    if (box.on && typeof box.on === 'object') Object.keys(box.on).forEach(function (type) {
+      if (box.on[type] === 1 || box.on[type] === 0) aimStore.on[String(type).slice(0, 64)] = box.on[type];
+    });
     // `modes` (23.09): the vehicles whose characteristics panel shows the second mode, off ✸ - 1 or nothing.
     if (box.modes && typeof box.modes === 'object') Object.keys(box.modes).forEach(function (type) {
       if (box.modes[type] === 1) aimStore.modes[String(type).slice(0, 64)] = 1;
@@ -1969,6 +2006,11 @@
       if (name && (name === AIM_CUSTOM || aimBuiltIn(name) || presets[name])) chosen[String(type).slice(0, 64)] = name;
     });
     aimStore.presets = presets; aimStore.chosen = chosen;
+    // A store from before the on/off switch (no `on` key, BACKLOG 162): every type the user had set up - an entry chosen
+    // that is not the bare Stock - keeps its build in force; a type he put on Stock stays off (0), its recorded build too.
+    if (!Object.prototype.hasOwnProperty.call(box, 'on')) Object.keys(chosen).forEach(function (type) {
+      aimStore.on[type] = chosen[type] !== AIM_STOCK ? 1 : 0;
+    });
     // Custom is a build per vehicle type. A store that holds ONE build under the key - the first shape of it,
     // recognised by its own `slots` array - gives that build to every vehicle whose chosen entry is Custom.
     if (box.custom && typeof box.custom === 'object') {
@@ -2026,7 +2068,8 @@
   // `pairs` (23.09): the turret and gun the characteristics panel was last set to, per vehicle type, as
   // "turretName|gunName" - written only once there is one, so a store without it keeps its old shape.
   function aimStored() {
-    var out = {v: 3, presets: aimStore.presets, chosen: aimStore.chosen, custom: aimStore.custom};
+    // `on` always written (BACKLOG 162): its absence is what tells a store from before the switch (adoptAimStore).
+    var out = {v: 3, presets: aimStore.presets, chosen: aimStore.chosen, custom: aimStore.custom, on: aimStore.on};
     if (Object.keys(aimStore.pairs).length) out.pairs = aimStore.pairs;
     if (Object.keys(aimStore.modes).length) out.modes = aimStore.modes;
     return out;
@@ -2172,7 +2215,7 @@
     var a = aimBlockData(), slot = stock ? 'stock' : 'build', m = fxMemo[slot];
     var rev = stock ? shooterRev : aimRev;
     if (m && m.a === a && m.rev === rev) return m.value;
-    var cfg = stock ? aimValues(null) : shooterConfig, e = aimEffects(cfg);
+    var cfg = stock ? aimValues(null) : aimInForce(), e = aimEffects(cfg);   // Config off: the stock (BACKLOG 162)
     var crew = aimCrewFactors(aimAdd(e, 'crewLevel'), cfg);
     fxMemo[slot] = {a: a, rev: rev, value: {e: e, crew: crew, mods: aimModsOf(e, crew)}};
     return fxMemo[slot].value;
@@ -2210,6 +2253,9 @@
   // One place every change of the configuration goes through, wherever it came from - an edit, a preset
   // chosen, the start: the popover is repainted and the circle is recomputed.
   function aimConfigChanged() {
+    // Both sides read one store per vehicle type (BACKLOG 162): the side not edited takes its entry from it again, so a
+    // vehicle in both panels, or a preset renamed or deleted, never leaves the other side on a stale build.
+    aimWith(aimSide === AIM_TARGET ? AIM_SHOOTER : AIM_TARGET, aimEntryLoad);
     aimRev++;
     paintAimConfig(true);   // a click inside the open popover: its tiles depend on one another, all are redrawn
     // A different build is a different vehicle, not a moment in the life of this one: the running
@@ -2218,29 +2264,111 @@
     // Its figure goes with it: the 120 ms pace of the coarse estimate is for a ring that moves, not for a
     // new one, so it is taken at once, and the loop is woken to take the fine one when the ring rests -
     // a second click inside 120 ms used to leave the figure of the ring before it on the panel.
-    aimNow = null; aimEstReset();
-    updateAim(); startAimLoop(); scheduleLayout();
-    ttxPaint();   // the characteristics panel shows the new build (an event, never a frame)
-    hpFollow();   // and the HP bar, when the vehicle on screen is the shooter himself (BACKLOG 100)
+    // The emulator and the shooter's panel are the shooter's whichever side was edited.
+    aimWith(AIM_SHOOTER, function () {
+      aimNow = null; aimEstReset();
+      updateAim(); startAimLoop(); scheduleLayout();
+      ttxPaint();   // the characteristics panel shows the new build (an event, never a frame)
+      hpFollow();   // and the HP bar, when the vehicle on screen is the shooter himself (BACKLOG 100)
+    });
+    ttxPaintTarget();   // the target's panel: its own Config (BACKLOG 162)
   }
   // A hand edit - any tile, chip or slot: it lands in Custom, which becomes the entry in force for this
-  // shooter and is kept at once. The preset it started from is left as it was.
+  // shooter and is kept at once. The preset it started from is left as it was. An edit switches Config on: what is
+  // set is what the user wants to see.
   function aimEdited() {
     aimStore.custom[shooterType] = aimPresetValues(shooterConfig);
     shooterPreset = AIM_CUSTOM;
-    if (shooterType) aimStore.chosen[shooterType] = AIM_CUSTOM;
+    if (shooterType) { aimStore.chosen[shooterType] = AIM_CUSTOM; aimStore.on[shooterType] = 1; }
     persistSettings();
     aimConfigChanged();
   }
   // An entry of the preset list put in force. Custom is only read here, never written: going to another
-  // preset and back gives the hand build back.
+  // preset and back gives the hand build back. Choosing one switches Config on, as an edit does.
   function aimChoose(name) {
     var values = aimPreset(name);
     if (!values) return;
     shooterConfig = values; shooterPreset = name;
-    if (shooterType) aimStore.chosen[shooterType] = name;
+    if (shooterType) { aimStore.chosen[shooterType] = name; aimStore.on[shooterType] = 1; }
     persistSettings();
     aimConfigChanged();
+  }
+  // --- Config of either vehicle (BACKLOG 162, the user 10.12 / 21.12) -------------------------------------------------
+  // Config belongs to a VEHICLE (its type), not to a seat: the shooter's panel and the target's (the Collision model's
+  // vehicle) each have one, the same code and the same popover. Everything of Config reads the variables of the side in
+  // force - shooterType, shooterFit, shooterPolicy, aimCurrent, shooterConfig, shooterPreset (their old names: the
+  // shooter's is the resting state, as ttxWith does for the panel) - and aimWith swaps the target's in for the time of
+  // one synchronous call. The store behind both is one: aimStore.chosen / custom / on / pairs per type, so a vehicle
+  // shows the same Config, the same gun and the same figures whichever side it stands on.
+  // ON / OFF: aimStore.on[type]. Off - the stock loadout (no equipment, directive, consumables, crew skills, paint or
+  // field modification); on - the entry set up. The modules are never Config's: the gun and turret picked for the type,
+  // else the record's (top where it names none), on both sides. A type never set up is on with its recorded build where
+  // the game recorded one (aimRecorded), else off.
+  function aimSideNew() { return {type: '', fit: null, policy: AIM_OPEN_POLICY, current: {values: null, how: 'default', words: []}, config: aimValues(null), preset: AIM_STOCK, block: null, vehicle: null}; }
+  var AIM_SHOOTER = aimSideNew(), AIM_TARGET = aimSideNew(), aimSide = AIM_SHOOTER;
+  // The side the one Config popover shows and edits: the one whose Config button opened it.
+  var aimHost = AIM_SHOOTER;
+  function aimSave(o) { o.type = shooterType; o.fit = shooterFit; o.policy = shooterPolicy; o.current = aimCurrent; o.config = shooterConfig; o.preset = shooterPreset; }
+  function aimLoad(o) { shooterType = o.type; shooterFit = o.fit; shooterPolicy = o.policy; aimCurrent = o.current; shooterConfig = o.config; shooterPreset = o.preset; }
+  function aimWith(side, fn) {
+    if (side === aimSide) return fn();
+    var was = aimSide;
+    aimSave(was); aimLoad(side); aimSide = side;
+    try { return fn(); } finally { aimSave(side); aimLoad(was); aimSide = was; }
+  }
+  // aimStore.on[type]: 1 - on, 0 - off, both the user's (the switch, an edit, a preset); no value - never set up, and then
+  // on only where the game recorded this vehicle's real build (the coordinator's decision 21.12: the product shows what
+  // was recorded) - the player's own vehicle, from the garage or a battle (aimCurrentFor 'hangar'/'battle'), whose Current
+  // entry is that build; anything else - another player's vehicle, a type never in his garage - opens off, on the stock,
+  // never on the common build, which would be an invention.
+  function aimRecorded() { return !!(aimCurrent && aimCurrent.values && (aimCurrent.how === 'hangar' || aimCurrent.how === 'battle')); }
+  function aimConfigOn() {
+    if (!shooterType) return false;
+    var v = aimStore.on[shooterType];
+    if (v === 1 || v === 0) return v === 1;
+    return aimRecorded();
+  }
+  // On by default: the recorded build in force with nothing of the user's said about it.
+  function aimOnByRecord() { return !!shooterType && aimStore.on[shooterType] === undefined && aimRecorded(); }
+  // The configuration IN FORCE: the entry when Config is on, the bare vehicle when it is off.
+  function aimInForce() { return aimConfigOn() ? shooterConfig : aimValues(null); }
+  // The entry this side's vehicle was last given (aimStore.chosen), else Current (AIM_DEFAULT) - or when its preset has
+  // been deleted since. Read again on every new vehicle and after every change on the other side.
+  function aimEntryLoad() {
+    var name = shooterType && aimStore.chosen[shooterType] ? aimStore.chosen[shooterType] : '';
+    var values = name ? aimPreset(name) : null;
+    if (!values) { name = AIM_DEFAULT; values = aimPreset(name); }
+    shooterConfig = values; shooterPreset = name;
+  }
+  // The switch beside a Config button: on / off for that side's vehicle.
+  function aimToggleOn(side) {
+    aimWith(side, function () {
+      if (!shooterType) return;
+      aimStore.on[shooterType] = aimConfigOn() ? 0 : 1;   // an explicit off is kept (0), so a recorded build does not turn it on again
+      persistSettings();
+      aimConfigChanged();
+    });
+  }
+  // THE TARGET'S DOOR (ttxTargetSync, with its panel): the vehicle of the Collision model on screen and the hit it stands
+  // in. Its fitment, rules and Current are read as the shooter's are (syncShooterMods), from the vehicle's own record and
+  // the seat it held in the battle - another player's equipment is not recorded, and Current says so in its words.
+  function aimTargetSync(hit, v) {
+    var type = v && v.type ? String(v.type) : '', was = AIM_TARGET.type;
+    var id = hit && !hit.vehicle ? (hit.targetId !== undefined && hit.targetId !== null ? hit.targetId : hit.modelVehicleId) : undefined;
+    var seat = v ? {vehicle: !!(hit && hit.vehicle), synthetic: !!(hit && hit.synthetic), attacker: v, attackerId: id,
+                    gameTime: hit && hit.gameTime, damageEvent: hit && hit.damageEvent} : null;
+    if (AIM_TARGET.vehicle !== v) AIM_TARGET.block = v && v.aim && v.aim.dispersion > 0 ? v.aim : null;
+    AIM_TARGET.vehicle = v;
+    aimWith(AIM_TARGET, function () {
+      shooterType = type;
+      shooterFit = aimFitment(v);
+      shooterPolicy = aimPolicyFor(seat);
+      aimCurrent = aimCurrentFor(seat);
+      aimEntryLoad();
+    });
+    aimRev++;
+    if (aimHost === AIM_TARGET && type !== was) { aimDropLayer(); paintAimConfig(true); }
+    else paintAimConfig();
   }
   // The collapsed button says "Config" and nothing else (user, 20.09): no preset name, no "custom" or
   // "stock" - what is fitted is in the tiles one click away, and in the button's own tooltip.
@@ -2256,7 +2384,7 @@
       var dir = DIRECTIVE_BY_ID[shooterConfig.directive];
       item('Directive', dir ? [dir.name + (aimDirectiveActive(dir) ? '' : ' (inactive)')] : []);
     }
-    item('Field modification', aimFieldOn() ? shooterConfig.field.map(function (id) { return FIELD_MODS[id].name; }) : []);
+    item('Field modification', aimFieldOn(shooterConfig) ? shooterConfig.field.map(function (id) { return FIELD_MODS[id].name; }) : []);
     var cons = [];
     if (!aimForbidden('consumables')) shooterConfig.consumables.forEach(function (id) {
       if (CONSUMABLE_BY_ID[id]) cons.push(CONSUMABLE_BY_ID[id].name);
@@ -2292,10 +2420,7 @@
     shooterFit = aimFitment(a);
     shooterPolicy = aimPolicyFor(hit);
     aimCurrent = aimCurrentFor(hit);   // Current is this shooter's (BACKLOG 102): his real build, or what stands in for it
-    var name = type && aimStore.chosen[type] ? aimStore.chosen[type] : '';
-    var values = name ? aimPreset(name) : null;
-    if (!values) { name = AIM_DEFAULT; values = aimPreset(name); }
-    shooterConfig = values; shooterPreset = name;
+    aimEntryLoad();   // in force only while his Config is on (aimInForce, BACKLOG 162)
     ttxSync(hit);   // the characteristics panel follows the shooter (read once per type, painted here)
     // A different gun - another shooter, another recorded gun of the same type, a pair picked for this type (24.09,
     // emuSync) - starts the run over: the running exponential, the shot fired and the reload belong to the gun that
@@ -2574,7 +2699,22 @@
   function aimChip(icon, label, title, pressed, onclick, situational) {
     var chip = aimPickTile({icon: icon, label: label}, title, pressed, false, 'plain');
     if (situational) chip.setAttribute('data-situational', '1');
-    chip.onclick = function (e) { e.stopPropagation(); onclick(); };
+    chip.onclick = function (e) {
+      e.stopPropagation();
+      if (e && e.target && e.target.closest && e.target.closest('.aim-info')) return;   // its ⓘ shows words, nothing else
+      onclick();
+    };
+    return chip;
+  }
+  // THE ⓘ OF A CHIP (BACKLOG 162, the user's idea 21.12: as in the game's interface): a small mark in the chip's corner whose
+  // click shows what the thing changes - the page's one tooltip (web/tooltips.js: an icon with words of its own inside a
+  // control, data-tip-own), the chip itself not toggled. The chip keeps its whole words for the help mode.
+  function aimInfo(chip, words) {
+    var i = node('span', 'i', 'aim-info');
+    i.setAttribute('data-tip-own', '');
+    i.setAttribute('aria-label', 'What it changes');
+    i.title = words;
+    chip.appendChild(i);
     return chip;
   }
   // THE CONSUMABLES ARE THREE SLOTS (user, 26.09), as in the garage: the equipment slots' own widget - a slot tile, a
@@ -2632,19 +2772,29 @@
     aimDropLayer(true);
     aimEdited();
   }
-  // The consumable row: the three slots, and the paint beside them (23.09; user 26.09: it stays here, on its own). It is
-  // no consumable - a switch of the vehicle's look that the garage counts - so it is a tile of its own, on or off.
+  // The consumable row: the three slots.
   function aimConsumableRow() {
     var row = node('div', undefined, 'aim-slots');
     AIM_SLOTS.forEach(function (i) { row.appendChild(aimConsTile(i)); });
-    if (AIM_PAINT) {
-      var paint = aimChip(AIM_PAINT.icon, AIM_PAINT.name,
-        tipJoin([AIM_PAINT.name].concat(aimNoteLines(AIM_PAINT.note), ['It moves nothing in the circle; the characteristics panel shows it.'])),
-        !!shooterConfig.paint, function () { shooterConfig.paint = !shooterConfig.paint; aimEdited(); }, false);
-      paint.className += ' aim-paint';
-      row.appendChild(paint);
-    }
     return row;
+  }
+  // THE CAMOUFLAGE PAINT (23.09) is no consumable: it stood as a fourth tile beside the slots until 21.12 and, off, read as a
+  // fitted consumable (BACKLOG 162, the user 10.12). Now a section of its own with a plain on/off switch in words: it adds
+  // this vehicle's camouflage bonus (the client's camouflageBonus, 2-4 %) to its concealment figures and nothing else.
+  function aimPaintSwitch() {
+    var on = !!shooterConfig.paint, file = shooterType && TTX ? ttxCache[typeId(shooterType)] : null;
+    var bonus = file && file.vehicle && file.vehicle.camouflageBonus > 0 ? Number(file.vehicle.camouflageBonus) : 0;
+    var b = node('button', undefined, 'aim-switch aim-paint');
+    b.type = 'button'; b.id = 'aim-cfg-paint';
+    b.setAttribute('aria-pressed', String(on));
+    b.appendChild(node('span', 'Camouflage paint', 'aim-switch-name'));
+    b.appendChild(node('b', on ? 'On' : 'Off', 'aim-switch-state'));
+    b.title = tipJoin(['Camouflage paint: ' + (on ? 'on' : 'off'),
+      'Adds this vehicle’s camouflage bonus to its concealment figures' + (bonus ? ': +' + aimNum(Math.round(bonus * 1000) / 10) + ' %.' : ' (2-4 % by the vehicle).'),
+      '• Changes nothing else: not the circle, not the other figures', '• Any camouflage gives the same bonus',
+      '', '• Click: ' + (on ? 'take the paint off' : 'paint it')]);
+    b.onclick = function (e) { e.stopPropagation(); shooterConfig.paint = !shooterConfig.paint; aimEdited(); };
+    return b;
   }
   // A skill whose catalogue note mostly repeats its effect item: null drops the note, a string keeps only what the
   // effect item does not say already.
@@ -2763,8 +2913,9 @@
     var partner = FIELD_PARTNER[id], other = partner && shooterConfig.field.indexOf(partner) >= 0;
     var what = partner ? 'Dual Modification, level ' + level + ': one of two with ' + FIELD_MODS[partner].name + '.'
                        : 'Standard Modification, level ' + level + '.';
-    var act = '• Click: ' + (on ? 'take it off' + (partner ? '; the pair is then neutral' : '')
-                                    : other ? 'it takes the place of ' + FIELD_MODS[partner].name : 'switch it on');
+    // The levels open in order (BACKLOG 162): the click says what it takes with it.
+    var act = '• Click: ' + (on ? (partner ? 'take it off; the pair is then neutral' : 'take it off, with every level above it')
+                                    : (other ? 'it takes the place of ' + FIELD_MODS[partner].name : 'switch it on') + ', with the standard modifications of the levels below');
     return tipJoin([m.name, what].concat(aimFieldWords(id), ['', act]));
   }
   function aimFieldTile(id, row, key) {
@@ -2772,6 +2923,7 @@
     var tile = aimChip(m.icon || 'fm_level_' + row.level, m.name, aimFieldTitle(id, row), on, function () { aimFieldSet(id); }, false);
     tile.id = 'aim-fm-' + row.level + '-' + key;
     if (!m.icon) tile.children[0].setAttribute('data-level-art', '1');   // the level's numeral: muted (user, 26.09)
+    aimInfo(tile, tipJoin([m.name].concat(aimFieldWords(id))));
     if (!aimForbidden('devices')) return tile;
     // Where the game fixes the equipment the record's own figures stay whole, the field modification with them.
     aimLockTile(tile, 'devices', '');
@@ -2780,9 +2932,7 @@
   }
   // A click on a tile: off - on, and the other side of its pair off (the swap); on - off.
   function aimFieldSet(id) {
-    var list = shooterConfig.field.filter(function (x) { return x !== id && x !== FIELD_PARTNER[id]; });
-    if (shooterConfig.field.indexOf(id) < 0) list.push(id);
-    shooterConfig.field = aimFieldList(list, true);
+    shooterConfig.field = aimFieldList(aimFieldStep(shooterConfig.field, id, aimFieldOffer().levels), true);
     aimEdited();
   }
   // THE SECTION IS ONE TILE (user, 26.09), as Equipment and Directive are slot tiles: what is on, as the modifications'
@@ -2865,8 +3015,8 @@
     preset.onkeydown = aimPresetKey;
     // Config's own "?" at the top of its box (user 23.09): the shooter row's dot is outside the popover, and a click
     // there closes it - this one keeps Config open, shows its summary and turns the help mode on for its tiles.
-    var top = node('div', undefined, 'aim-config-top');
-    top.appendChild(preset); top.appendChild(helpDotFor(['aim-config']));
+    var top = node('div', undefined, 'aim-config-top'), dot = helpDotFor(['aim-config']);   // the host's Config (aimHostTo)
+    top.appendChild(preset); top.appendChild(dot);
     aimRow(grid, 'Preset', top);
     // The turret of the characteristics panel (panel v2, user 23.09): picked here, beside the build it is read with,
     // for a vehicle with more than one turret - the tiles are ttxPaintTurrets', the state the panel's own stored pair.
@@ -2899,6 +3049,12 @@
     main.appendChild(node('div', 'Crew', 'aim-config-head'));
     var crew = node('div'); crew.id = 'aim-cfg-crew';
     main.appendChild(crew);
+    // The camouflage paint, after the crew and its Concealment skill - the other thing that moves the concealment figures
+    // (BACKLOG 162: out of the consumables row).
+    var paintHead = node('div', 'Concealment', 'aim-config-head'), paint = node('div', undefined, 'aim-slots');
+    paint.id = 'aim-cfg-paint-row';
+    paintHead.hidden = paint.hidden = !AIM_PAINT;
+    main.appendChild(paintHead); main.appendChild(paint);
     // No "Fitted: ..." line under the crew any more (user, 21.09): the tiles above already show what is
     // fitted, and the list lives on in the Config button's own tooltip.
     body.appendChild(main);
@@ -2914,7 +3070,7 @@
     body.appendChild(scrim); body.appendChild(layer);
     aimConfigControls = {body: body, main: main, preset: preset, slots: slots, directive: directive,
                          consumables: cons, crew: crew, scrim: scrim, layer: layer, picker: picker,
-                         turretLabel: turretLabel, turrets: turrets, field: field, fieldHead: fieldHead};
+                         turretLabel: turretLabel, turrets: turrets, field: field, fieldHead: fieldHead, paint: paint, dot: dot};
     paintAimConfig();
     ttxPaintTurrets();
   }
@@ -2928,10 +3084,16 @@
   var aimConfigDirty = false;
   function paintAimConfig(force) {
     var c = aimConfigControls;
+    aimPaintSwitches();   // both Config buttons and their on/off switches (BACKLOG 162)
     if (!c.preset) return;
-    $('aim-config').querySelector('summary').title = aimConfigTitle();
-    if (!force && !$('aim-config').open) { aimConfigDirty = true; return; }
+    if (!force && !aimConfigBox().open) { aimConfigDirty = true; return; }
     aimConfigDirty = false;
+    aimWith(aimHost, aimPaintBody);
+    aimBindSide(c.body);
+  }
+  // The popover's content, on the side it shows (aimHost).
+  function aimPaintBody() {
+    var c = aimConfigControls;
     // A picker left open on the previous shooter goes (S3), and the levels of a tree this shooter does not have.
     if (aimForbidden(aimLayerKind(aimLayer)) || (aimLayer === 'field' && !aimFieldOffer().levels.length)) aimDropLayer();
     c.preset.textContent = shooterPreset;
@@ -2949,7 +3111,63 @@
     var fieldShown = aimFieldOffer().levels.length > 0;
     c.field.hidden = c.fieldHead.hidden = !fieldShown;
     if (fieldShown) c.field.appendChild(aimFieldSummary());
+    c.paint.replaceChildren();
+    if (AIM_PAINT) c.paint.appendChild(aimPaintSwitch());
     aimPaintLayer();
+  }
+  // --- One popover, two vehicles (BACKLOG 162) ------------------------------------------------------------------------
+  // Each characteristics panel has its own Config button (#aim-config, #aim-config-target) and its on/off switch
+  // (#aim-config-on, -target); the popover's content is ONE (buildAimConfig) and moves into the button that opens it.
+  function aimConfigBox() { return $(aimHost === AIM_TARGET ? 'aim-config-target' : 'aim-config') || $('aim-config'); }
+  function aimHostTo(side) {
+    var c = aimConfigControls, holder = $(side === AIM_TARGET ? 'aim-config-body-target' : 'aim-config-body');
+    if (!c.main || !holder) return false;
+    var moved = aimHost !== side;
+    if (moved) { aimDropLayer(); aimHost = side; }
+    if (c.main.parentNode !== holder) { holder.appendChild(c.main); holder.appendChild(c.scrim); holder.appendChild(c.layer); c.body = holder; }
+    c.dot.setAttribute('data-help-for', side === AIM_TARGET ? 'aim-config-target' : 'aim-config');
+    if (moved) ttxWith(TTX_SHOOTER, function () { ttxPaintTurrets(); });   // the Turret row is the shooter's
+    return moved;
+  }
+  // Every handler of the content acts on the side the popover shows: the tiles' closures read the variables aimWith swaps,
+  // so each is wrapped once to run under aimWith(aimHost) - the handlers stay functions (web/tooltips.js reads onclick).
+  var AIM_HANDLERS = ['onclick', 'ondblclick', 'onkeydown', 'oninput', 'onblur'];
+  function aimBindSide(root) {
+    if (!root) return;
+    [root].concat([].slice.call(root.querySelectorAll('*'))).forEach(function (el) {
+      AIM_HANDLERS.forEach(function (k) {
+        var fn = el[k];
+        if (typeof fn !== 'function' || fn.aimBound) return;
+        var bound = function (e) { var self = this; return aimWith(aimHost, function () { return fn.call(self, e); }); };
+        bound.aimBound = true;
+        el[k] = bound;
+      });
+    });
+  }
+  // The two Config buttons: their tooltips (what is set and whether it is in force) and the switch beside each - "On" lit,
+  // "Off" plain; the switch stands while its panel does and has a vehicle.
+  function aimPaintSwitches() {
+    [AIM_SHOOTER, AIM_TARGET].forEach(function (side) {
+      var t = side === AIM_TARGET ? '-target' : '', box = $('aim-config' + t), sw = $('aim-config-on' + t), panel = $('ttx-panel' + t);
+      aimWith(side, function () {
+        var on = aimConfigOn(), state = on ? 'On' : 'Off';
+        if (box) {
+          var sum = box.querySelector('summary');
+          ttxSetTitle(sum, aimConfigTitle());
+          if (sum.getAttribute('data-on') !== String(on)) sum.setAttribute('data-on', String(on));
+        }
+        if (!sw) return;
+        showEl(sw, !!(shooterType && panel && !panel.hidden && box && !box.hidden));
+        if (sw.textContent !== state) sw.textContent = state;
+        if (sw.getAttribute('aria-pressed') !== String(on)) sw.setAttribute('aria-pressed', String(on));
+        // On by itself (never set up, a real build recorded): the old Current entry's own words say which build it is.
+        var byRecord = aimOnByRecord() && shooterPreset === AIM_CURRENT;
+        ttxSetTitle(sw, tipJoin(['Config: ' + (on ? 'on' : 'off'), 'Whether this vehicle’s Config counts in its figures.',
+          byRecord ? '• On: ' + aimCurrent.words[0] : '• On: the build set in Config - ' + shooterPreset, '• Off: the stock - no equipment, directive, consumables, crew skills, paint or field modification',
+          '• Either way: the same gun and turret', '', 'Kept for this vehicle, on either panel. A change made in Config switches it on.',
+          '', '• Click: ' + (on ? 'off' : 'on')]));
+      });
+    });
   }
   // The layer's own state beside aimLayer: the name of a preset being renamed in place ({from, draft, error})
   // and its field, the timer that closes the preset list after a click on a preset of the user's own, and
@@ -2997,6 +3215,7 @@
     if (levels) aimFieldSection(levels);
     c.picker.appendChild(key === 'presets' ? aimPresetList() : key === 'directive' ? aimDirectivePicker() : levels
       || (/^cons/.test(key) ? aimConsPicker(Number(key.slice(4))) : aimPicker(Number(key.slice(4)))));
+    aimBindSide(c.picker);   // the picker acts on the side the popover shows (BACKLOG 162)
     aimPlaceLayer(owner);
     if (aimNameInput) { aimNameInput.focus(); if (aimRenaming.draft === aimRenaming.from) aimNameInput.select(); }
   }
@@ -3153,7 +3372,9 @@
     // button is off the page before its own click is delivered and the press does nothing at all. Only the
     // field becomes a name again; the list finds its new order the next time it is opened.
     if (r.ref) r.ref.name = name;
-    field.replaceWith(aimPresetPick(name, 'user'));
+    var pick = aimPresetPick(name, 'user');
+    field.replaceWith(pick);
+    aimBindSide(pick);
     if (shooterPreset === name) {   // the preset control carries the name
       c.preset.textContent = name;
       c.preset.title = aimPresetTitle(name);
@@ -3184,7 +3405,7 @@
   // on the document while the popover is open and at no other time; a key typed into a field is the field's.
   function aimConfigKey(e) {
     if ((e.key !== 'Escape' && e.key !== 'Esc') || aimTyping(e)) return;
-    var box = $('aim-config');
+    var box = aimConfigBox();
     if (!box.open) return;
     e.preventDefault();
     if (aimLayer) { aimCloseLayer(); return; }
@@ -3195,7 +3416,7 @@
   // with the popover, and a popover closed with a sub-panel open opens again without it.
   var aimConfigHeld = false;
   function aimConfigListen() {
-    var open = !!$('aim-config').open;
+    var open = !!aimConfigBox().open;
     if (open === aimConfigHeld) return;
     aimConfigHeld = open;
     if (open) { document.addEventListener('keydown', aimConfigKey); return; }
@@ -3206,8 +3427,15 @@
   // does not let the page know. The note under the slots and the "?" on the button went here (user, 22.09):
   // nothing in them changes what can be clicked, so none of it is printed in the menu.
   function aimConfigTitle() {
-    var fitted = aimSummaryLines(), out = ['Config', 'This shooter’s equipment, directive, consumables and crew, with presets.'];
+    var fitted = aimSummaryLines(), target = aimSide === AIM_TARGET, on = aimConfigOn();
+    var out = ['Config', target ? 'The equipment, directive, consumables and crew of the target - the Collision model’s vehicle - with presets.'
+                                : 'This shooter’s equipment, directive, consumables and crew, with presets.',
+      on ? (aimOnByRecord() && shooterPreset === AIM_CURRENT ? '• On: ' + aimCurrent.words[0] : '• On: its figures count this build')
+         : '• Off: its figures are the stock; the build below waits (the switch beside this button)', ''];
     out = out.concat(fitted.length ? fitted : ['Nothing fitted.'], ['']);
+    // What the record does not give for a vehicle (BACKLOG 162: never guessed - said).
+    if (!(shooterFit && shooterFit.tree) && !aimForbidden('devices')) out.push('Field modification: the record names no tree for this vehicle, so none is offered.');
+    if (target && aimCrew() === AIM_DEFAULT_CREW) out.push('Crew: the record does not carry this vehicle’s crew - five tankmen are assumed.');
     var fixed = ['devices', 'consumables', 'crew'].filter(aimForbidden)
       .map(function (kind) { return AIM_POLICY_WORDS[kind].toLowerCase(); });
     if (fixed.length) out.push('The game fixes this vehicle’s ' + fixed.join(', ') + ': what is set here for them is not applied.');
@@ -3222,8 +3450,8 @@
     if (kept) out.push('• Kept from the record: ' + kept + ' (field modifications)'
       + (aimFieldOffer().levels.length ? ' - until anything in the Field modification block is on, which takes their place' : ''));
     // The law, once, where the whole build is listed (23.09).
-    if (aimFieldOn()) out.push('Field modification by the client’s law: the deviations of its modifications add up and are applied once (three ×0.99 make ×0.97), and the equipment multiplies on top.');
-    return tipJoin(out.concat([''], aimModifierLines()));
+    if (aimFieldOn(shooterConfig)) out.push('Field modification by the client’s law: the deviations of its modifications add up and are applied once (three ×0.99 make ×0.97), and the equipment multiplies on top.');
+    return tipJoin(out.concat([''], target ? [] : aimModifierLines()));
   }
   // --- The battle's own modifiers (Onslaught and the other special modes) -------------------------
   // A special mode changes vehicle parameters through BATTLE MODIFIERS the server sends with the arena;
@@ -3605,6 +3833,7 @@
   var AIM_CARRIED_WORDS = {multFactor: 'the circle', additiveFactor: 'the movement terms',
     aimingTimeFactor: 'the aiming time', reloadTimeFactor: 'the reload'};
   function aimKept() {
+    if (aimSide === AIM_TARGET) return '';   // the target's figures are its file's: no recorded block to keep from
     var base = aimBlockData(), kept = [];
     if (!base || aimForbidden('devices')) return '';
     AIM_BARE_FACTORS.forEach(function (k) {
@@ -6550,7 +6779,7 @@
     showEl($('aim-block'), fallback);
     if ([$('aim-config').hidden, tile.hidden, $('aim-gun').hidden, $('aim-block').hidden, $('fun-gun').hidden].join() !== shownBefore) scheduleLayout();
     // The gun chip of the characteristics panel lists the turrets itself while Config is away (ttxPaintPair).
-    if ($('aim-config').hidden !== configWas) { ttxPanelShow(); ttxPaintChip(); }   // the panel stands for Config too (ttxPanelShow)
+    if ($('aim-config').hidden !== configWas) { ttxPanelShow(); ttxPaintChip(); aimPaintSwitches(); }   // the panel stands for Config too (ttxPanelShow)
     // Said once, when the block appears: writing it on every pass would wipe the result of the
     // Estimate button the moment the camera moved.
     if (fallback && wasHidden) $('spread-result').textContent = 'This shooter’s record carries no aiming parameters, so the circle cannot be computed. Old battles get them on the next game start; until then the manual radius above stands.';
@@ -8835,7 +9064,6 @@
   $('crosshair-style').onchange=function(){aimCursorClass();if(viewer&&viewer.setAimMarker)viewer.setAimMarker(aimCrosshairShape());aimSyncCentre();};
   $('pointer-style').onchange=aimCursorClass;
   // The Config popover opening or closing, whoever did it: its summary, a click elsewhere, the mode going off.
-  $('aim-config').addEventListener('toggle',function(){aimSyncCentre();aimConfigListen();});
   $('aim-drive').addEventListener('toggle',function(){paintManual();placeManual();});
   window.addEventListener('resize',function(){if($('aim-drive').open)placeManual();});
   // The wheel over the OPEN menu is the menu's: the viewer's own handler sits on #viewport, takes every wheel
@@ -8843,11 +9071,21 @@
   // all. On the popover and not on the whole <details>, or the wheel over the collapsed "Config" button - a
   // button like any other in the row - would stop zooming the scene. While a sub-panel is open only the panel
   // scrolls: a wheel anywhere else over the menu is swallowed, or the page itself would scroll under it.
-  $('aim-config-body').addEventListener('wheel',function(e){e.stopPropagation();if(aimLayer&&!aimConfigControls.layer.contains(e.target))e.preventDefault();},{passive:false});
   // A popover left out of date while it was closed is painted by the click that opens it - synchronously, before
   // <details> opens (Enter and Space on the summary are clicks too), so it never shows the previous shooter for a
   // frame. The asynchronous toggle event would come too late for that.
-  $('aim-config').querySelector('summary').addEventListener('click',function(){if(!$('aim-config').open&&aimConfigDirty)paintAimConfig(true);});
+  // BACKLOG 162: the same for each panel's Config (the target's is wired once its panel is made, ttxCloneTarget): its click
+  // first moves the one content into it (aimHostTo); its switch turns that vehicle's Config on or off.
+  function aimWireConfig(side){
+    var t=side===AIM_TARGET?'-target':'',box=$('aim-config'+t),body=$('aim-config-body'+t),sw=$('aim-config-on'+t);
+    if(!box||!body)return;
+    // The Config popover opening or closing, whoever did it: its summary, a click elsewhere, the mode going off.
+    box.addEventListener('toggle',function(){if(side===AIM_SHOOTER)aimSyncCentre();aimConfigListen();});
+    body.addEventListener('wheel',function(e){e.stopPropagation();if(aimLayer&&!aimConfigControls.layer.contains(e.target))e.preventDefault();},{passive:false});
+    box.querySelector('summary').addEventListener('click',function(){if(!box.open&&(aimHostTo(side)||aimConfigDirty))paintAimConfig(true);});
+    if(sw)sw.onclick=function(e){e.stopPropagation();aimToggleOn(side);};
+  }
+  aimWireConfig(AIM_SHOOTER);
   // The manual estimate, for a shooter whose record carries no aiming parameters. Expected damage is a
   // share of the shell's alpha here too, so the two paths read the same way.
   $('estimate-spread').onclick=function(){if(!viewer)return;try{var result=viewer.estimateSpread(Number($('spread-radius').value));analysisKey=[viewer.distance,viewer.yaw,viewer.pitch,viewer.turretAngle,viewer.gunAngle].join(',');$('spread-result').textContent=(damageView?'Nominal expected damage: '+(result.unknown?damagePct(result.damage)+'–'+damagePct(result.damageHigh):damagePct(result.damage))+' % of alpha':'Nominal total chance: '+(result.unknown?result.low.toFixed(1)+'–'+result.high.toFixed(1):result.low.toFixed(1))+'%')+' · outside the main armour '+result.miss.toFixed(1)+'% · '+result.samples+' rays.'+(result.unknown?' A range because armour data is missing.':'')+(damageView?' For the chosen dispersion model; the non-penetration damage is a reconstruction, without map obstacles or splash onto other parts.':' For the chosen dispersion model, without map obstacles or blast damage.');}catch(e){$('spread-result').textContent=e.message;}};
@@ -9094,12 +9332,12 @@
   // counts Config's by the client's law, in the same pass as the equipment (aimEffects), and then leaves the record's
   // own out of the emulator's block; the stock has none. Written by ttxPaint, once a paint.
   var TTX_BUILD_HEAD = ['Characteristics of this build',
-    'The shooter’s build from Config, as the garage counts it; a figure better than the stock is mint, a worse one red.',
-    '• Stock: top modules, a crew at 100 % with no skills (+10 % commander’s bonus on every role he does not hold himself), no equipment, directive, consumables, paint or field modification - each row’s tooltip names it',
-    '• The stock itself: Stock in Config’s presets'];
+    'This vehicle’s build from its Config, as the garage counts it; a figure better than the stock is mint, a worse one red.',
+    '• Stock: the gun and turret on the panel, a crew at 100 % with no skills (+10 % commander’s bonus on every role he does not hold himself), no equipment, directive, consumables, paint or field modification - each row’s tooltip names it',
+    '• The stock itself: Config’s switch Off'];
   var TTX_STOCK_HEAD = ['Characteristics: the stock',
-    'Nothing is fitted in Config: the vehicle as the garage shows it bare - top modules, a crew at 100 % with no skills (+10 % commander’s bonus on every role he does not hold himself), no equipment, directive, consumables, paint or field modification.',
-    '• A build: Current or another preset in Config'];
+    'Config is off, or holds nothing: the vehicle as the garage shows it bare - the gun and turret on the panel, a crew at 100 % with no skills (+10 % commander’s bonus on every role he does not hold himself), no equipment, directive, consumables, paint or field modification.',
+    '• A build: Config’s switch On, with a preset or your own build in Config'];
   // A TIER-XI VEHICLE'S SKILL TREE IS IN ITS FILE, WHOLE (09.10; the user's decision of 26.09: the tree has no sides to
   // choose, so it is always taken as researched to the end). The mod installs every modification of the tree before it
   // reads anything (exporter.ttx_block, the client's own installModifications) and says so in vehicle.skillTree; the
@@ -9112,7 +9350,7 @@
     if (!ctx.build) return tipJoin(TTX_STOCK_HEAD.concat([ttxTreeLine()]));
     var fitted = aimSummaryLines(), live = ctx.cur.source === 'live', offered = aimFieldOffer().levels.length > 0;
     var sit = AIM_SKILLS.some(function (s) { return s.situational && shooterConfig.skills[s.id]; });
-    return tipJoin(TTX_BUILD_HEAD.concat([ttxTreeLine(), '', 'This build: top modules, a crew at 100 % with the commander’s bonus'
+    return tipJoin(TTX_BUILD_HEAD.concat([ttxTreeLine(), '', 'This build: the gun and turret on the panel, a crew at 100 % with the commander’s bonus'
         + (fitted.length ? ', and from Config:' : '; nothing fitted in Config.')], fitted,
       [sit ? 'The situational perks switched on in Config are counted, which the garage’s main figure does not do.' : null, '',
        live ? '• From the gun on the scene: the fire figures - the very circle, reload and aiming the emulator uses, with what the record carries (field modifications, the battle’s own modifiers)' : null,
@@ -9238,15 +9476,25 @@
     });
     return best >= 0 ? {i: best, how: 'aim'} : {i: TTX.match(t, {}), how: 'top'};
   }
+  // THE SAME RULE AS THE SHOOTER'S (BACKLOG 162, the user 10.12: a vehicle shows the same figures on either side): the gun
+  // and turret picked for this type first (aimStore.pairs, emuIndexes), else what the record tells (ttxTargetPair).
   function ttxTargetPick() {
-    var S = TTX_TARGET, p = TTX && ttxData && ttxData.configs && ttxData.configs.length ? ttxTargetPair(ttxData, S.vehicle) : {i: -1, how: ''};
+    var S = TTX_TARGET, p = {i: -1, how: ''};
+    if (TTX && ttxData && ttxData.configs && ttxData.configs.length) {
+      var key = ttxType ? aimStore.pairs[ttxType] || '' : '', k = key ? TTX.pairIndex(ttxData, key) : -1;
+      p = k >= 0 ? {i: k, how: 'picked'} : ttxTargetPair(ttxData, S.vehicle);
+    }
     S.index = p.i; S.how = p.how;
+    // Its crew, for its Config (aimCrew): the pair's block, when the vehicle's own record carried none.
+    var a = p.i >= 0 ? ttxData.configs[p.i].aim : null;
+    if (a && !AIM_TARGET.block && AIM_TARGET.type === ttxType) AIM_TARGET.block = a;
   }
   // THE TARGET'S ONE DOOR (a SCENE_PAINTERS entry, with the shooter's panel): the vehicle of the Collision model on screen,
   // its file from the cache or read (the HP bar reads the same file, hpAsk), its pair, the paint. No model: the panel goes.
   function ttxTargetSync() {
     var S = TTX_TARGET, v = activeHit && modelOnScreen() ? activeHit.target || null : null, type = v && v.type ? String(v.type) : '';
     S.vehicle = v;
+    aimTargetSync(v ? activeHit : null, v);   // its Config (BACKLOG 162), before its figures are counted
     ttxWith(S, function () { ttxType = type; ttxData = type && TTX ? ttxCache[typeId(type)] || null : null; ttxTargetPick(); ttxPaint(); });
     if (type && TTX && !S.data) readTtx(type).then(function (t) {
       if (!t || S.vehicle !== v) return;
@@ -9259,7 +9507,8 @@
   // The shooter's figures are always his build - the Config in force (BACKLOG 102, user 14.11: the switch between the
   // stock and the build is gone; the stock is one entry of Config's presets, Stock). A Config with nothing in it IS the
   // stock, and the panel then says so instead of printing every figure twice. The target's are the stock.
-  function ttxBuildOn() { return ttxSide !== TTX_TARGET && !aimEmpty(shooterConfig); }
+  // Each side's own Config since 21.12 (BACKLOG 162): its build when its Config is on and holds something, else the stock.
+  function ttxBuildOn() { return aimWith(ttxSide === TTX_TARGET ? AIM_TARGET : AIM_SHOOTER, function () { return !aimEmpty(aimInForce()); }); }
   function aimEmpty(c) {
     return !c || (!c.slots.some(Boolean) && !c.directive && !c.consumables.some(Boolean) && !Object.keys(c.skills).some(function (k) { return c.skills[k]; })
       && !Object.keys(c.bia || {}).some(function (k) { return c.bia[k]; }) && !Object.keys(c.camo || {}).some(function (k) { return c.camo[k]; })
@@ -9289,18 +9538,21 @@
     var t = ttxData, pair = t.configs[index];
     if (mode) { var mi = ttxModeInput(t, index); t = mi.t; pair = mi.pair; }
     var target = ttxSide === TTX_TARGET, live = !target && build && index === ttxEmuIndex() && (mode ? 1 : 0) === aimModeNow() ? a : null;
-    var fx = target ? ttxStockFx(pair) : shooterEffects(!build), shells = ttxShellsOf(t, pair);
+    var fx = target ? ttxTargetFx(pair, build) : shooterEffects(!build), shells = ttxShellsOf(t, pair);
     var v = TTX.values({ttx: t, pair: pair, aim: live || pair.aim || null, shells: shells, shell: ttxShellOf(shells),
-                        fx: fx.e, crew: fx.crew, paint: build && !!shooterConfig.paint, state: xs ? xs.mods : null});
+                        fx: fx.e, crew: fx.crew, paint: build && !!(fx.e && fx.e.paint), state: xs ? xs.mods : null});
     v.source = live ? 'live' : 'file';
     ttxMemo[slot] = v;
     return v;
   }
-  // The target's stock (11.11): nothing fitted and its OWN crew at 100 % - the commander's tenth on the roles he does not
-  // hold himself, by its pair's crew roles (the shooter's stock reads the shooter's crew, shooterEffects).
-  function ttxStockFx(pair) {
-    var e = aimEffects(aimValues(null));
-    return {e: e, crew: crewFactors(aimCrewOf(pair && pair.aim), [], aimAdd(e, 'crewLevel'), [])};
+  // The target's effects (11.11 the stock; BACKLOG 162 its Config too, `build`): the same aimEffects and crew law as the
+  // shooter's, on the target's side (aimWith) - the configuration in force, its OWN crew at 100 % by its pair's crew roles,
+  // the commander's tenth on the roles he does not hold himself (the shooter's reads the shooter's crew, shooterEffects).
+  function ttxTargetFx(pair, build) {
+    return aimWith(AIM_TARGET, function () {
+      var cfg = build ? aimInForce() : aimValues(null), e = aimEffects(cfg);
+      return {e: e, crew: aimCrewFactors(aimAdd(e, 'crewLevel'), cfg, aimCrewOf(pair && pair.aim))};
+    });
   }
   // --- The second mode on the panel (23.09, outputs/second-modes-2026-09-23.md 5.3) --------------------------------
   // The mode of the block the emulator fires with now: the recorded block is the recorded mode's, the other one the
@@ -9573,7 +9825,8 @@
     }
     return [];
   }
-  function mulOf(input) { var e = shooterEffects(false).e; return aimMul({mul: e.dev}, input); }
+  // The panel's own side's effects (BACKLOG 162: the target has a Config too).
+  function mulOf(input) { var e = ttxSide === TTX_TARGET ? aimWith(AIM_TARGET, function () { return aimEffects(aimInForce()); }) : shooterEffects(false).e; return aimMul({mul: e.dev}, input); }
   function ttxPaint() {
     if (sceneBuild) return;   // a scene half built: its finisher (sceneShown) paints the panel once
     var panel = T('ttx-panel'), target = ttxSide === TTX_TARGET;
@@ -9583,13 +9836,16 @@
       if (!target) ttxPaintTurrets(-1, -1);   // the Turret row of Config goes with the panel
       ['ttx-pairs', 'ttx-fold'].forEach(function (id) { var d = T(id); if (d) d.open = false; });   // the extended view is a state of the panel: kept
       if (!target) paintXi();   // the mode button may stand alone (ttxPanelShow)
+      aimPaintSwitches();   // a Config switch goes with its panel
       return;
     }
     // The emulator's pair and the pair on the panel, counted once a paint and handed to all that follows.
     var index = ttxEmuIndex(), rec = ttxRecIndex(), ctx = ttxContext(index), body = T('ttx-compact');
     // The words every row shares (what the build holds, where its figures come from): the figures' own box, listed by the
     // panel's help dot - the shooter's only (BACKLOG 102: they were the switch's, which is gone).
-    if (body && !target) ttxSetTitle(body, ttxBuildTitle(ctx));
+    // Each side's own since BACKLOG 162 (the target has a Config too).
+    if (body) ttxSetTitle(body, aimWith(target ? AIM_TARGET : AIM_SHOOTER, function () { return ttxBuildTitle(ctx); }));
+    aimPaintSwitches();
     if (!target) {
       ttxPaintTurrets(index, rec);   // the Turret row of Config follows the same pair
       paintXi();   // the one mode button (27.09): its state and the panel's figures (ctx.state) are one
@@ -9637,6 +9893,9 @@
     if (ttxSide === TTX_TARGET) {
       var on = !!(TTX && ttxData && ttxData.configs && ttxData.configs.length && TTX_TARGET.index >= 0 && modelOnScreen());
       if (panel.hidden !== !on) { panel.hidden = !on; scheduleLayout(LAYOUT_TTX); }
+      // Its Config stands with its figures (BACKLOG 162); a popover open on a panel that goes closes with it.
+      var cfg = $('aim-config-target');
+      if (cfg) { showEl(cfg, on); if (!on && cfg.open) cfg.open = false; }
       return on;
     }
     var seat = !$('shooter-tile').hidden, full = !!(TTX && ttxData && ttxData.configs && ttxData.configs.length && seat);
@@ -9651,11 +9910,12 @@
   // Config (the shooter's, BACKLOG 162) goes with it, right after it: on the line or beside ▤.
   function ttxModePlace() {
     var b = T('ttx-mode'), panel = T('ttx-panel'), tools = T('ttx-tools'), fold = T('ttx-fold');
-    var cfg = ttxSide === TTX_SHOOTER ? $('aim-config') : null;
+    var cfg = T('aim-config'), sw = T('aim-config-on');   // each panel's own Config and its switch (BACKLOG 162)
     if (!b || !panel || !tools) return;
     if (ttxFolded) { if (b.parentNode !== panel) panel.insertBefore(b, fold && fold.parentNode === panel ? fold.nextSibling : panel.firstChild); }
     else if (b.parentNode !== tools) tools.insertBefore(b, tools.firstChild);
     if (cfg && cfg.previousSibling !== b) b.parentNode.insertBefore(cfg, b.nextSibling);
+    if (cfg && sw && sw.previousSibling !== cfg) cfg.parentNode.insertBefore(sw, cfg.nextSibling);
   }
   // A title written only when its words change (el.title reads back what the page wrote, web/tooltips.js keeping it in
   // data-tip): no write, no mutation for the tooltip's observer, on every paint.
@@ -9690,7 +9950,7 @@
     var guns = ttxTurretPairs(pair.turret).length, turrets = ttxTurretMemo().count, config = ttxConfigShown();
     // The target's chip lists nothing: its gun is the one it had in the battle, not the page's to pick.
     var listTurrets = !target && turrets > 1 && !config, many = !target && (guns > 1 || listTurrets), other = !target && index !== rec, turret = (ttxData.turrets || [])[pair.turret] || {};
-    var key = [index, many, other, turrets, config, ttxData.id, target ? TTX_TARGET.how : ''].join('|');
+    var key = [index, many, other, turrets, config, ttxData.id, target ? TTX_TARGET.how + ttxBuildOn() : ''].join('|');
     if (tile.ttxKey === key) return;
     tile.ttxKey = key;
     // The ◐ the shell chips of a second mode wear, for what the panel does not show by its mode switch: the automatic
@@ -9714,7 +9974,8 @@
     if (target) {
       tile.title = tipJoin(['Gun: ' + (pair.gunUserString || pair.gun), TTX_TARGET_PAIR[TTX_TARGET.how] || TTX_TARGET_PAIR.top,
         cal !== '—' ? '• Calibre: ' + cal + ' mm' : null, '• Tier: ' + (tierRomans[pair.gunLevel] || '?'), '• Turret: ' + (turret.userString || turret.name || ''), '',
-        '• Figures: the stock, as the garage shows the bare vehicle - its equipment, crew and field modification in the battle are not recorded',
+        ttxBuildOn() ? '• Figures: its Config’s build - what it had in the battle is not recorded for another player, so Config says what is assumed'
+                     : '• Figures: the stock, as the garage shows the bare vehicle (its Config is off)',
         '', notes.length ? 'This vehicle (◐):' : null].concat(notes));
       return;
     }
@@ -9731,7 +9992,8 @@
       '', notes.length ? 'This vehicle (◐):' : null].concat(notes));
   }
   // How the target's pair was told (ttxTargetPair): the chip's second line.
-  var TTX_TARGET_PAIR = {record: 'The target’s gun and turret, as its export names them.',
+  var TTX_TARGET_PAIR = {picked: 'The gun and turret picked for this vehicle - the same on either panel.',
+    record: 'The target’s gun and turret, as its export names them.',
     one: 'The target’s gun: the vehicle has no other gun or turret.',
     aim: 'The target’s gun in this battle, told by its recorded gun figures - dispersion, aiming, reload, turret traverse.',
     top: 'The record does not tell the target’s gun: the top gun and turret are shown.'};
@@ -9782,6 +10044,7 @@
     persistSettings();
     $('ttx-pairs').open = false;
     emuChanged();
+    if (TTX_TARGET.type === ttxType) ttxPaintTarget();   // the same vehicle as the target: the same pick (BACKLOG 162)
   }
   // THE TURRET ROW OF CONFIG (panel v2, user 23.09): the turret is picked where the shooter is set up, not in the quick
   // list of guns. It is the same stored pair (aimStore.pairs, per type), so the tiles of this row are the turrets of the
@@ -9794,7 +10057,9 @@
     var c = aimConfigControls, box = c && c.turrets;
     if (!box) return;
     if (index === undefined && TTX && ttxData && !$('ttx-panel').hidden) { index = ttxEmuIndex(); rec = ttxRecIndex(); }
-    var show = !!(TTX && ttxData && index >= 0 && ttxType && ttxType === shooterType && !$('ttx-panel').hidden && ttxTurretMemo().count > 1);
+    // The shooter's turrets: not in the popover while it shows the target's Config (BACKLOG 162; the target follows the
+    // pick stored for its type, ttxTargetPick).
+    var show = !!(TTX && ttxData && index >= 0 && ttxType && ttxType === shooterType && aimHost !== AIM_TARGET && !$('ttx-panel').hidden && ttxTurretMemo().count > 1);
     if (box.hidden !== !show) { box.hidden = !show; c.turretLabel.hidden = !show; }
     if (!show) { box.ttxKey = ''; return; }
     var key = [ttxData.id, index, rec].join('|');
@@ -9978,12 +10243,12 @@
     if (!src || $('ttx-panel-target')) return;
     var c = src.cloneNode(true);
     [c].concat([].slice.call(c.querySelectorAll('[id]'))).forEach(function (e) { e.id = e.id + '-target'; });
-    // Config is the shooter's (BACKLOG 162: a target's Config is still to come): the copy's line has none, and its "?" does
-    // not name one.
-    var cfg = c.querySelector('#aim-config-target');
-    if (cfg) cfg.remove();
+    // The target's Config (BACKLOG 162, the user 21.12): its own button and switch on the copy's line; the popover's content
+    // is the shooter's one widget, moved in when this button opens it (aimHostTo) - the copy's popover starts empty.
+    var body = c.querySelector('#aim-config-body-target');
+    if (body) body.replaceChildren();
     [].slice.call(c.querySelectorAll('[data-help-for]')).forEach(function (d) {
-      d.setAttribute('data-help-for', d.getAttribute('data-help-for').split(' ').filter(function (id) { return id !== 'ttx-compact' && id !== 'aim-config'; }).map(function (id) { return id + '-target'; }).join(' '));
+      d.setAttribute('data-help-for', d.getAttribute('data-help-for').split(' ').map(function (id) { return id + '-target'; }).join(' '));
     });
     c.classList.add('ttx-target');
     c.setAttribute('role', 'group');
@@ -10239,17 +10504,15 @@
     if(r){parts.push('at='+r.at,'attacker='+r.attacker,'target='+r.target,'focus='+r.focus);if(r.shotId!=null)parts.push('shotId='+r.shotId);}
     return parts.join('&');
   }
-  function fullOn(){return FULL_VIEW||!!document.fullscreenElement;}
+  // 21.12: outside the game the top line's one way (topline.js toggleOutsideFull: the program's window, else the browser's)
+  function fullOn(){return FULL_VIEW||BullbaTopLine.outsideFull();}
   function paintWindow(){topLine.setWindow({live:host.canSend(),full:fullOn()});}
   function toggleFull(){
     if(host.game){if(host.canSend())sendCommand('fullscreen',{page:'hits',on:!FULL_VIEW,state:hitsViewState()});return;}
-    var d=document,r=null;
-    if(d.fullscreenElement)r=d.exitFullscreen?d.exitFullscreen():null;
-    else if(d.documentElement.requestFullscreen)r=d.documentElement.requestFullscreen();
-    if(r&&r.then)r.then(paintWindow,function(e){if(window.console)console.warn('Full screen refused: '+e.message);});
+    BullbaTopLine.toggleOutsideFull().then(paintWindow,function(e){if(window.console)console.warn('Full screen refused: '+e.message);});
   }
   function closeFull(){if(host.game&&host.canSend())sendCommand('fullscreen',{page:'hits',on:false,close:true});}
-  document.addEventListener('fullscreenchange',paintWindow);
+  BullbaTopLine.watchOutsideFull(paintWindow);
   // Esc in the game's full-screen view: back to the window - unless it closes something open first (the help mode, a list)
   window.addEventListener('keydown',function(e){
     if(!FULL_VIEW||e.key!=='Escape'||e.defaultPrevented)return;
@@ -10310,6 +10573,7 @@
   buildTargetMods();
   buildAimConfig();
   buildTtxPanel();
+  aimWireConfig(AIM_TARGET);   // the target's Config, made with its panel (BACKLOG 162)
   restoreSettings();
   ttxExtendedRestore();   // each characteristics panel short or extended, as it was left
   lightStrengthState();outlineState();   // the stored switches decide whether their own sliders are live

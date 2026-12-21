@@ -142,17 +142,24 @@
     var close = btn('bb-tl-btn bb-tl-wbtn', '✕', 'bb-tl-close'); close.setAttribute('aria-label', 'Close');
     close.title = 'Close\nCloses ' + TITLES[page] + ' (the full-screen view has no window frame and no close button of its own).';
     var state = {step: windowStep(), full: false, live: false};
+    // 21.12 (the user on 1.65): which of the window's buttons exist where - THE one place deciding it. In the game (the
+    // mod sizes the game's window: data-host=game, web/host.js) the size steps, full screen, and in its full-screen view
+    // the close button. Outside the game (Bullba Hits' program, a browser tab) the window's own frame sizes and closes
+    // it: full screen alone - the Fullscreen API, which the program follows with its whole window (F11 and Esc there too)
+    function inGame() { var d = root.document && root.document.documentElement; return !!d && d.getAttribute('data-host') === 'game'; }
     function setWindow(s) {
       if (s) { if (validStep(s.step) != null) state.step = validStep(s.step); if (s.full != null) state.full = !!s.full; if (s.live != null) state.live = !!s.live; }
-      var n = state.step, now = '\n• Now: step ' + (n + 1) + ' of ' + STEPS + ', ' + STEP_WORDS[n];
-      var away = state.live ? '' : '\n• Here: the browser sizes its own window; these work in the game';
+      var n = state.step, now = '\n• Now: step ' + (n + 1) + ' of ' + STEPS + ', ' + STEP_WORDS[n], game = inGame();
+      var away = state.live ? '' : '\n• Not connected to the game now';
       smaller.disabled = !state.live || n >= STEPS - 1; larger.disabled = !state.live || n <= 0;
       smaller.title = 'Smaller window\nMakes the game’s window one step smaller.' + now
         + '\n• Steps 3 and 4: the hangar’s vehicle carousel stays free below - one row, two rows\n• One step for both pages, kept' + away;
       larger.title = 'Larger window\nMakes the game’s window one step larger.' + now + '\n• Step 1: the whole screen\n• One step for both pages, kept' + away;
-      smaller.hidden = larger.hidden = state.full; close.hidden = !state.full;
+      smaller.hidden = larger.hidden = state.full || !game; close.hidden = !state.full || !game;
       full.setAttribute('aria-pressed', String(state.full)); full.classList.toggle('on', state.full);
-      full.title = state.full ? 'Exit full screen\nBack to the window, with the same ' + (W.kept || 'view') + '.\n• Esc does the same'
+      full.title = !game ? (state.full ? 'Exit full screen\nBack to the window.\n• Esc or F11 does the same'
+          : 'Full screen\nShows ' + TITLES[page] + ' over the whole screen, without the window’s frame.\n• F11 does the same\n• Esc, F11 or this button returns to the window')
+        : state.full ? 'Exit full screen\nBack to the window, with the same ' + (W.kept || 'view') + '.\n• Esc does the same'
         : 'Full screen\nShows ' + TITLES[page] + ' over the whole screen, without the window’s frame.\n• the view opens again with the same ' + (W.kept || 'view') + '\n• this button or Esc returns to the window';
     }
     function step(by) {
@@ -218,7 +225,29 @@
     page = page && page !== 'dev' ? String(page) : ''; records = records ? String(records) : '';
     return [page || records, page && records && records !== page ? 'records ' + records : ''].filter(Boolean).join(' \u00b7 ');
   }
-  var api = {versionText: versionText, build: build, windowStep: windowStep, setWindowStep: setWindowStep, STEPS: STEPS, STEP_WORDS: STEP_WORDS, TITLES: TITLES};
+  // Full screen OUTSIDE the game, one way for both pages (21.12.2026, the user on 1.65: the button did nothing in the
+  // program, nor F11). In Bullba Hits' program the window's own full screen (web/game-folder.js toggleFull: the program
+  // makes its window cover the monitor; F11 and Esc there too, and it tells the state back - onFull); in a browser tab
+  // the Fullscreen API. outsideFull() the state now; toggleOutsideFull() -> Promise; watchOutsideFull(fn) fn on each change.
+  function outsideFull() {
+    var GF = root.BullbaGameFolder;
+    return !!(GF && GF.windowFull && GF.windowFull()) || !!(root.document && root.document.fullscreenElement);
+  }
+  function toggleOutsideFull() {
+    var GF = root.BullbaGameFolder, d = root.document, r = null;
+    if (GF && GF.toggleFull && GF.toggleFull()) return Promise.resolve();
+    if (!d) return Promise.resolve();
+    if (d.fullscreenElement) r = d.exitFullscreen ? d.exitFullscreen() : null;
+    else if (d.documentElement.requestFullscreen) r = d.documentElement.requestFullscreen();
+    return r && r.then ? r : Promise.resolve();
+  }
+  function watchOutsideFull(fn) {
+    var GF = root.BullbaGameFolder;
+    if (GF && GF.onFull) GF.onFull(function () { fn(); });
+    if (root.document && root.document.addEventListener) root.document.addEventListener('fullscreenchange', fn);
+  }
+  var api = {versionText: versionText, build: build, windowStep: windowStep, setWindowStep: setWindowStep, STEPS: STEPS, STEP_WORDS: STEP_WORDS, TITLES: TITLES,
+    outsideFull: outsideFull, toggleOutsideFull: toggleOutsideFull, watchOutsideFull: watchOutsideFull};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.BullbaTopLine = api;
 }(typeof window !== 'undefined' ? window : globalThis));

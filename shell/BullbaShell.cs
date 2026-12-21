@@ -265,7 +265,66 @@ class ShellForm : Form
         else Place.Restore(this);
         if (Program.Opt.Open != null) { ReplayFolders.Adopt(Program.Opt.Open); pendingOpen = Program.Opt.Open; Program.Log("replay from the command line: " + pendingOpen); }
         Load += OnLoad;
-        FormClosing += delegate { if (!test) Place.Save(this); };
+        KeyPreview = true;
+        FormClosing += delegate { if (full) SetFull(false); if (!test) Place.Save(this); };
+    }
+
+    // ---- full screen (21.12.2026, the user on 1.65: the page's full-screen button did nothing here, nor F11) -----------
+    // The PROGRAM owns the window's full screen: borderless over the whole monitor the window is on, back to its former
+    // bounds and state (maximised or not) on leaving. The page asks through the bridge ({"bullbaShell":"full","on":bool})
+    // and is told the state ({"bullbaWindow":1,"full":bool}: after every change and after each page load), so its button
+    // shows the real state. F11 toggles and Esc leaves, through ProcessCmdKey: the WebView2 control hands its accelerator
+    // keys up to the form, so they work wherever the focus is. Not the page's Fullscreen API: asked by the program on the
+    // page's behalf (DevTools, with a user gesture) the browser refused it ("not granted", measured 21.12 in the self-test),
+    // so F11 could not go that way. A page that still asks the Fullscreen API itself (an older page, a video) is followed
+    // too (ContainsFullScreenElementChanged).
+    bool full;
+    FormWindowState wasState;
+    Rectangle wasBounds;
+    int fullOn, fullOff;     // the self-test's count of changes
+
+    void SetFull(bool on)
+    {
+        if (on != full)
+        {
+            full = on;
+            if (on) fullOn++; else fullOff++;
+            Program.Log("full screen " + (on ? "on" : "off") + " at " + clock.ElapsedMilliseconds + " ms");
+            if (!test)   // the self-test's window stays hidden where it is
+            {
+                if (on)
+                {
+                    wasState = WindowState;
+                    wasBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                    Rectangle screen = Screen.FromHandle(Handle).Bounds;   // the monitor the window is on now
+                    FormBorderStyle = FormBorderStyle.None;
+                    if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                    Bounds = screen;
+                    Activate();
+                }
+                else
+                {
+                    FormBorderStyle = FormBorderStyle.Sizable;
+                    Bounds = wasBounds;
+                    if (wasState == FormWindowState.Maximized) WindowState = FormWindowState.Maximized;
+                }
+            }
+        }
+        TellFull();
+    }
+
+    void TellFull()
+    {
+        if (core == null) return;
+        try { core.PostWebMessageAsJson("{\"bullbaWindow\":1,\"full\":" + (full ? "true" : "false") + "}"); }
+        catch (Exception ex) { Program.Log("could not tell the page the full screen: " + ex.Message); }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData == Keys.F11) { SetFull(!full); return true; }
+        if (keyData == Keys.Escape && full) SetFull(false);   // the page's own Esc handling goes on as well
+        return base.ProcessCmdKey(ref msg, keyData);
     }
 
     protected override bool ShowWithoutActivation { get { return test; } }
@@ -314,6 +373,8 @@ class ShellForm : Form
             core.NavigationStarting += OnNavigationStarting;
             core.NewWindowRequested += OnNewWindow;
             core.WebMessageReceived += OnMessage;
+            core.ContainsFullScreenElementChanged += delegate { SetFull(core.ContainsFullScreenElement); };
+            core.NavigationCompleted += delegate { TellFull(); };   // a page loaded in full screen shows its button pressed
             core.PermissionRequested += delegate (object s, CoreWebView2PermissionRequestedEventArgs a)
             {
                 permissionPrompts++;
@@ -406,6 +467,11 @@ class ShellForm : Form
                 core.PostWebMessageAsJson("{\"bullbaFolder\":0,\"id\":" + id + "}");
             }
         }
+        else if (json.Contains("\"bullbaShell\":\"full\""))
+        {
+            // {"bullbaShell":"full","on":bool}: the top line's full-screen button; answered with the state (TellFull)
+            SetFull(json.Contains("\"on\":true"));
+        }
         else if (json.Contains("\"bullbaShell\":\"replays\""))
         {
             Match m = Regex.Match(json, "\"id\":(\\d+)"), d = Regex.Match(json, "\"do\":\"(state|game|other|pick)\"");
@@ -451,7 +517,7 @@ class ShellForm : Form
         else if (test && json.Contains("\"bullbaSelfTest\""))
         {
             Program.Log("page: " + json);
-            if (json.Contains("\"bullbaSelfTest\":\"done\"")) End(SelfTest.Judge(json, folderAsks, permissionPrompts, replayAsks) ? 0 : 1);
+            if (json.Contains("\"bullbaSelfTest\":\"done\"")) End(SelfTest.Judge(json, folderAsks, permissionPrompts, replayAsks, fullOn, fullOff) ? 0 : 1);
         }
     }
 
@@ -577,13 +643,28 @@ static class SelfTest
           }
         }
       } catch (e) { r.replaysError = String(e && e.message || e); }
+      // 21.12: full screen through the bridge - asked on, then off; each answered with the window's state
+      try {
+        var told = function (want) {
+          return new Promise(function (ok) {
+            var t = setTimeout(function () { ok(false); }, 3000);
+            chrome.webview.addEventListener('message', function f(e) { var d = e.data; if (d && d.bullbaWindow && d.full === want) { clearTimeout(t); chrome.webview.removeEventListener('message', f); ok(true); } });
+            say({ bullbaShell: 'full', on: want });
+          });
+        };
+        r.fullOn = await told(true);
+        r.fullOff = await told(false);
+      } catch (e) { r.fullError = String(e && e.message || e); }
       setTimeout(function () { r.counts = n; r.panelsNow = document.querySelectorAll('.gf-ask').length; r.title = document.title; say({ bullbaSelfTest: 'done', result: r }); }, 3000);
     }, 500);
   });
 })();";
 
-    public static bool Judge(string json, int folderAsks, int prompts, int replayAsks)
+    public static bool Judge(string json, int folderAsks, int prompts, int replayAsks, int fullOn, int fullOff)
     {
+        // full screen: the page's requests reached the program, which changed its state and told the page, on and off
+        bool fullScreen = fullOn > 0 && fullOff > 0 && json.Contains("\"fullOn\":true") && json.Contains("\"fullOff\":true");
+        Program.Log("SELFTEST full screen: " + fullOn + " on, " + fullOff + " off" + (fullScreen ? "" : " (FAILED)"));
         bool ok = json.Contains("\"read\":\"granted\"") && json.Contains("\"source\":\"shell\"")
             && json.Contains("\"picker\":0") && json.Contains("\"requestPermission\":0") && json.Contains("\"panel\":0")
             && json.Contains("\"panelsNow\":0") && prompts == 0 && folderAsks > 0;
@@ -593,9 +674,9 @@ static class SelfTest
             replays = replays && json.Contains("\"replaysOpen\":\"" + Path.GetFileName(Program.Opt.Open).Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"")
                 && json.Contains("\"replaysUse\":\"other\"") && json.Contains("\"replaysRead\":\"granted\"")
                 && !json.Contains("\"replaysWrite\":\"granted\"") && Regex.IsMatch(json, "\"replaysFileBytes\":[1-9]");
-        Program.Log("SELFTEST " + (ok && replays ? "PASSED" : "FAILED") + ": folder asks of the page to the shell " + folderAsks +
+        Program.Log("SELFTEST " + (ok && replays && fullScreen ? "PASSED" : "FAILED") + ": folder asks of the page to the shell " + folderAsks +
             ", browser permission requests " + prompts + ", replay folder questions " + replayAsks + (replays ? "" : " (replay folders FAILED)"));
-        return ok && replays;
+        return ok && replays && fullScreen;
     }
 }
 

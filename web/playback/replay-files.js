@@ -673,7 +673,51 @@
     return { id: got[0].id, entry: got[0] };
   }
 
-  var api = { scan: scan, fileEntry: fileEntry, asideStore: asideStore, before: before, shared: shared, naming: naming, forget: forget, view: view, listing: listing, useStore: useStore, browserStore: browserStore, knownCrc: knownCrc, battleInfo: battleInfo, source: source, definitions: definitions, fitted: fitted, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
+  /* 21.12 (the user on 1.65: a game battle open, the other folder listed - the list kept the open battle as a row with no
+     vehicle, nation or type): the open battle `bid` among the list of `listed` ('game' | 'other') when it came from
+     `from`. `files` the listed rows, `kept` its own entry as last seen in its own folder's list (or null) ->
+     {same: the listed folder is its own, row: the entry the heading shows (the list's row, else `kept`, else null),
+     leftover: the menu adds the one 'This battle' row (only in its own folder's list when no row names it - in another
+     folder's list it is no row at all), folder: where it came from} */
+  function openBattle(bid, from, listed, files, kept) {
+    from = from === 'other' ? 'other' : 'game';
+    var same = (listed === 'other' ? 'other' : 'game') === from;
+    var listedRow = bid && same ? (files || []).filter(function (f) { return f && (f.battle || f.id) === bid; })[0] || null : null;
+    var row = listedRow || (kept && (kept.battle || kept.id) === bid ? kept : null);
+    return { same: same, row: row, leftover: !!bid && same && !listedRow, folder: from };
+  }
+
+  /* The battle menu's first line, the folder the list shows (21.12.2026, BACKLOG 209) - its entries in order, each
+     {key, text, title, pressed (null: no toggle), off}; playback.js sourceBar makes the buttons. o: {src (the program's
+     or the mod's word: {use, path, name, missing, handle, game}; null - neither), list ('game' | 'other'), maps (the
+     maps listed), arenas (a list of maps there), gamePath}. The other folder is chosen in the Bullba Hits program alone
+     (its folder window, a replay dropped on it); in the game (src.game) the line offers what the program remembers and
+     says where it is chosen. */
+  var IN_PROGRAM = 'in the Bullba Hits program outside the game: Choose folder... in its battle menu';
+  function sourceEntries(o) {
+    var src = o.src, list = o.list === 'other' ? 'other' : 'game', maps = !!o.maps, out = [];
+    out.push({ key: 'game', text: 'Game replays', pressed: !maps && list === 'game', off: false,
+      title: 'Game replays\nLists the replays of the game\'s replays folder.' + (o.gamePath ? '\n\u2022 ' + o.gamePath + '\\replays' : '') });
+    if (src) {
+      var other = src.path, name = src.name || 'Other folder', game = !!src.game;
+      out.push({ key: 'other', text: other ? name : 'Other folder', pressed: !maps && list === 'other', off: !other || !!src.missing,
+        title: other
+          ? name + '\nLists the replays of this folder instead of the game\'s.\n\u2022 ' + other +
+            (src.missing ? '\n\u2022 Not there any more: choose it again' + (game ? ' ' + IN_PROGRAM : '') : '') +
+            '\n\u2022 Only read: never renamed, moved, kept or removed by the replay limit' +
+            (game && !src.missing ? '\n\u2022 Chosen ' + IN_PROGRAM : '')
+          : game
+            ? 'Other folder\nLists the replays of another folder, for example Downloads.\n\u2022 Chosen ' + IN_PROGRAM + ', or a replay file dropped on its icon\n\u2022 Then offered here too'
+            : 'Other folder\nLists the replays of a folder you choose.\n\u2022 None chosen yet: Choose folder...' });
+    }
+    out.push({ key: 'maps', text: 'Maps', pressed: maps, off: !o.arenas,
+      title: 'Maps\nLists the game\'s maps, to open one with no replay and look around it.\n\u2022 A map with several modes: pick the mode on its row - its bases, spawn areas and the objects the game shows in it\n\u2022 From the game\'s own files; the first opening of a map prepares it once' });
+    if (src && !src.game) out.push({ key: 'choose', text: 'Choose folder...', pressed: null, off: false,
+      title: 'Choose folder...\nChooses another folder of replays, for example Downloads, and lists it.\n\u2022 A replay file dropped on the Bullba Replays icon or on this window opens at once; its folder becomes this one' });
+    return out;
+  }
+
+  var api = { scan: scan, fileEntry: fileEntry, asideStore: asideStore, openBattle: openBattle, sourceEntries: sourceEntries, before: before, shared: shared, naming: naming, forget: forget, view: view, listing: listing, useStore: useStore, browserStore: browserStore, knownCrc: knownCrc, battleInfo: battleInfo, source: source, definitions: definitions, fitted: fitted, fileId: fileId, whenOf: whenOf, rosterOf: rosterOf,
     ownVehicle: ownVehicle, resultsOf: resultsOf, specialMode: specialMode, entryOf: entryOf, firstBlock: firstBlock, resultsBlock: resultsBlock,
     sha1: sha1, crc32: crc32, clientVersion: clientVersion, vehicleId: vehicleId, dataValue: dataValue, MOD: MOD };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaReplayFiles = api;

@@ -339,6 +339,9 @@
     function endOf(t,gate,window,stopOnly){var best=null,bd=Infinity;events.forEach(function(e){if(e.tracerId!==t.id||!e.position||Math.abs(at(e)-at(hit))>window||stopOnly&&e.event!=='stop')return;
       var d=Math.min.apply(null,world.map(function(p){return distance(e.position,p);}));if(d<=gate&&d<bd){bd=d;best=e;}});return best;}
     var matches=possible.filter(function(t){return !!endOf(t,NEAR_END,END);});
+    // 21.12 (BACKLOG 165, local-data.js aimedHit): the vehicle aimed at by a shot that did not hit it has no contact point
+    // to tie a tracer by - it names the shot's own tracer
+    if(hit.aimedTracerId!=null)possible=matches=events.filter(function(e){return e.event==='tracer'&&e.id===hit.aimedTracerId;});
     if(!matches.length){var far=possible.filter(function(t){return !!endOf(t,FAR_END,END,true);});
       if(far.length===1&&!events.some(function(t){return t.event==='tracer'&&t!==far[0]&&!t.isRicochet&&t.shooterId===hit.attackerId&&t.effectsIndex===hit.effectsIndex&&at(t)<=at(hit)+BURST&&at(hit)-at(t)<10&&!!endOf(t,FAR_END,BURST);}))matches=far;}
     // A salvo fires several own tracers from one command; the second shell has no command of its own.

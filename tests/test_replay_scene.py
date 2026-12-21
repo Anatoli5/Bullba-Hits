@@ -303,6 +303,41 @@ class SyntheticTests(unittest.TestCase):
         self.assertIsNone(why)
         return scene
 
+    def test_the_vehicles_near_the_own_crosshair_get_their_block(self):
+        """21.12 (BACKLOG 165): an own tracer gets the block of each vehicle within AIM_NEAR of its cursor point at the press
+        - a hit's scene with no contact point, posed SERVER_POSE_DELAY before the press - never the own vehicle, a far one
+        or one this tracer hit; another vehicle's tracer, a ricochet or a tracer without the point gets none."""
+        tracks = rs.Tracks()
+        for k in range(100):
+            tracks.position(1, k * 0.1, [0, 0, 0], 0, 0, 0)          # the player
+            tracks.position(7, k * 0.1, [100 + k * 0.1, 0, 0], 0, 0, 0)   # under the crosshair, 1 m/s along x
+            tracks.position(8, k * 0.1, [300, 0, 0], 0, 0, 0)       # far from it
+            tracks.position(9, k * 0.1, [101, 0, 3], 0, 0, 0)       # beside 7: the vehicle this tracer hit
+        for vid in (7, 8, 9): tracks.public(vid, b'\x01\x02')
+        rec = tracks.record(1, 100.0)
+        statics = {'type':'x:y', 'hullPosition':[0, 1, 0], 'turretPosition':[0, 1, 0], 'turretPitch':0.0,
+                   'gunPosition':[0, 0, 1], 'pitchLimits':[-0.2, 0.1], 'parts':[]}
+
+        class Source(object):
+            def statics(self, compact): return statics
+
+            def model(self, resource): raise KeyError(resource)
+
+        aim = {'desiredPoint':[105.0, 1.2, 0.0], 'press':{'gameTime':105.0}}
+        shots = [{'event':'tracer', 'id':'a', 'own':True, 'isRicochet':False, 'gunInstallationIndex':0, 'replayAim':aim},
+                 {'event':'tracer', 'id':'b', 'own':True, 'isRicochet':True, 'replayAim':aim},
+                 {'event':'tracer', 'id':'c', 'own':False, 'isRicochet':False, 'replayAim':aim},
+                 {'event':'tracer', 'id':'d', 'own':True, 'isRicochet':False}]
+        battle = {'shotEvents':shots, 'hits':[{'id':1, 'targetId':9, 'traceCandidates':['a']}]}
+        report = rs.attach_aimed(battle, rec, Source())
+        self.assertEqual(report, {'tracers':2, 'blocks':1, 'armorTables':0})
+        blocks = shots[0][rs.AIM_KEY]
+        self.assertEqual([b['aimedId'] for b in blocks], [7])
+        self.assertEqual(blocks[0]['points'], [])
+        self.assertEqual(blocks[0]['aimPoint'], [105.0, 1.2, 0.0])
+        self.assertAlmostEqual(blocks[0]['target']['worldTransform'][12], 104.8, 5)   # x at the press - 0.2 s
+        self.assertFalse(any(rs.AIM_KEY in s for s in shots[1:]))
+
     def test_packed_angles_are_interpolated_to_the_servers_moment(self):
         """Another vehicle's turret between its packed samples, linear (20.11: at the server's moment, SERVER_ANGLES_DELAY
         before the hit; until then at the drawn moment): halfway between two samples, halfway between their angles."""

@@ -288,6 +288,11 @@
       var d = e && e.data;
       if (!d) return;
       var h = e.additionalObjects && e.additionalObjects[0];
+      if (d.bullbaWindow != null) {   // the program's window: full screen or not (21.12)
+        windowFullNow = !!d.full;
+        fullHandlers.forEach(function (f) { try { f(windowFullNow); } catch (x) { /* the page's own */ } });
+        return;
+      }
       if (d.bullbaReplays != null) {
         var s = replayState(d, h), wait = d.id && replayWaiting[d.id];
         if (wait) { delete replayWaiting[d.id]; wait(s); }
@@ -363,6 +368,22 @@
     });
   }
   function onReplays(fn) { if (typeof fn === 'function') replayHandlers.push(fn); var view = shellView(); if (view) listen(view); }
+
+  // ---- the program's window in full screen (21.12.2026, the user on 1.65) ------------------------------------------------
+  /* In the program the window's full screen is the program's (shell/BullbaShell.cs SetFull: the whole monitor, no frame;
+     F11 toggles, Esc leaves): the top line's button asks ({bullbaShell: 'full', on}) and the program tells the state
+     ({bullbaWindow: 1, full}) after every change and every page load.
+       toggleFull() -> true when asked of the program (false: no program - the page uses the Fullscreen API itself)
+       windowFull() -> the program's last word; onFull(fn) fn(full) on each word */
+  var windowFullNow = false, fullHandlers = [];
+  function toggleFull() {
+    var view = shellView();
+    if (!view) return false;
+    listen(view);
+    try { view.postMessage({ bullbaShell: 'full', on: !windowFullNow }); return true; } catch (e) { return false; }
+  }
+  function windowFull() { return windowFullNow; }
+  function onFull(fn) { if (typeof fn === 'function') fullHandlers.push(fn); var view = shellView(); if (view) listen(view); }
   function dropFile(file) {
     var view = shellView();
     if (!view || !file || typeof view.postMessageWithAdditionalObjects !== 'function') return false;
@@ -590,7 +611,7 @@
   }
 
   var api = { open: open, stored: stored, reader: reader, kv: kv, check: check, likelyPath: likelyPath, pathOf: pathOf, worker: worker,
-    scripts: scripts, supported: supported, source: source, replays: replays, onReplays: onReplays, dropFile: dropFile, withReplays: withReplays, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
+    scripts: scripts, supported: supported, source: source, replays: replays, onReplays: onReplays, dropFile: dropFile, withReplays: withReplays, toggleFull: toggleFull, windowFull: windowFull, onFull: onFull, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
     EXE: EXE, PACKAGES: PACKAGES, MOD_DIR: MOD_DIR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaGameFolder = api;
 }(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : globalThis));

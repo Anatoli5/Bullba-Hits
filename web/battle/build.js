@@ -32,7 +32,8 @@
   var S = function () { return lib('BattleScene', './scene.js'); };
   var A = function () { return lib('BattleAssemble', './assemble.js'); };
 
-  var FORMAT = 1;
+  // 2 (21.12.2026, BACKLOG 165): own tracers carry the blocks of the vehicles near their crosshair point (scene.js aiming)
+  var FORMAT = 2;
   // replay_run's words for a replay it cannot use (W_NO_START, W_UNREADABLE), without the live record's tail
   var W_NO_START = 'Replay not used: its stream does not hold the start of this battle (%s)';
   var W_UNREADABLE = 'Replay not used: its stream could not be read (%s)';
@@ -144,6 +145,11 @@
       motionOf: scenePoses ? function (p, vid, t, limits) { return S().motionOf(scenePoses, vid, t, limits); } : null });
     var battle = built.battle, report = built.report;
     if (aimReport) report.aimOther = aimReport;
+    // the vehicles near the own crosshair at each own shot (21.12, BACKLOG 165: exporter.replay_assemble_steps, aiming)
+    if (scenePoses) {
+      try { report.aimed = S().attachAimed(battle, scenePoses, sceneSource); }
+      catch (error) { delete battle[S().AIM_ARMOR]; (battle.shotEvents || []).forEach(function (s) { if (s) delete s[S().AIM_KEY]; }); report.aimed = { error: String(error && error.message || error) }; }
+    }
     // the battle is built here, its scenes with it: the assembly's "no hit has its scene" is the live record's word
     battle.warnings = (battle.warnings || []).filter(function (w) { return w !== A().NO_LIVE_WARNING; });
     // a hit whose shooter the vehicles' data could not give keeps its row and scene; its warnings say why the shooter and

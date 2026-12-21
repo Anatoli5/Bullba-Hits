@@ -89,7 +89,8 @@ ok(list.background === 'var(--panel)', 'the list\'s backing: the page\'s --panel
 ok(opt.background === 'var(--tile)', 'a row: the page\'s --tile', opt.background);
 const STYLE = read('style.css');
 ok(/--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(STYLE) && /--panel:rgba\(21,33,46,var\(--panel-s\)\)/.test(STYLE), 'Hits: --tile the rows\' #172330 and --panel the list\'s #15212e, at --panel-s');
-ok(/--tile:rgba\(23,35,48,var\(--panel-s\)\)/.test(PLAYBACK), 'Replays: its --tile (the team rows\', the shots panel\'s) the same colour');
+// 21.12: Replays' tile layer at its own strength --tile-s (Settings > tile shading; = --panel-s by default)
+ok(/--tile:rgba\(23,35,48,var\(--tile-s\)\)/.test(PLAYBACK), 'Replays: its --tile (the team rows\', the shots panel\'s) the same colour, at the tile strength');
 const home = rule(PLAYBACK, '#replay-home');
 ok(home && home.background === 'var(--panel)', 'Replays\' no-battle tiles: the same backing', home && home.background);
 // C2: the in-game browser is Chromium 109 (subgrid came in 117): the columns that must line up across rows take one

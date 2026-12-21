@@ -174,6 +174,7 @@ process.stdout.write('equal markup: ' + sh.length + ' common parts, ' + props + 
   ok(T.setWindowStep(9) === null && T.windowStep() === 5, 'a step outside 1..7 is refused');
   const steps = [];
   const line = dom.window.BullbaTopLine.build({ page: 'replays', icons: {}, window: { onStep: (n) => steps.push(n) } });
+  dom.document.documentElement.setAttribute('data-host', 'game');   // web/host.js: the page in the game
   line.setWindow({ live: true });
   const btn = (id) => line.root.all().filter((e) => e.id === id)[0];
   btn('bb-tl-larger').onclick(); btn('bb-tl-smaller').onclick(); btn('bb-tl-smaller').onclick();
@@ -181,7 +182,29 @@ process.stdout.write('equal markup: ' + sh.length + ' common parts, ' + props + 
   line.setWindow({ full: true });
   ok(btn('bb-tl-smaller').hidden && btn('bb-tl-larger').hidden && !btn('bb-tl-close').hidden, 'full screen: no size steps, a close button (the view has no frame)');
   line.setWindow({ full: false, live: false });
-  ok(btn('bb-tl-smaller').disabled && btn('bb-tl-larger').disabled && /these work in the game/.test(btn('bb-tl-larger').title), 'outside the game: the steps stand disabled and say why');
+  ok(!btn('bb-tl-smaller').hidden && btn('bb-tl-smaller').disabled && btn('bb-tl-larger').disabled && /Not connected to the game/.test(btn('bb-tl-larger').title), 'in the game, not connected: the steps stand disabled and say why');
+  // 21.12 (the user on 1.65): outside the game (the program, a browser tab) the window's frame sizes and closes it - full screen alone
+  dom.document.documentElement.setAttribute('data-host', 'browser');
+  line.setWindow({ full: false, live: false });
+  ok(btn('bb-tl-smaller').hidden && btn('bb-tl-larger').hidden && btn('bb-tl-close').hidden && !btn('bb-tl-full').hidden, 'outside the game: full screen alone', ['smaller', 'larger', 'close', 'full'].map((k) => btn('bb-tl-' + k).hidden));
+  ok(/F11 does the same/.test(btn('bb-tl-full').title) && btn('bb-tl-full').getAttribute('aria-pressed') === 'false', 'its tooltip names F11; not pressed', btn('bb-tl-full').title);
+  line.setWindow({ full: true });
+  ok(btn('bb-tl-close').hidden && btn('bb-tl-full').getAttribute('aria-pressed') === 'true' && /Esc or F11/.test(btn('bb-tl-full').title), 'outside, full: pressed from the real state, no close button (the program and the browser leave by Esc / F11)');
+  const fulls = []; const line2 = T.build({ page: 'hits', icons: {}, window: { onFull: () => fulls.push(1) } });
+  line2.root.all().filter((e) => e.id === 'bb-tl-full')[0].onclick();
+  ok(fulls.length === 1, 'the button asks the page (which uses the Fullscreen API outside the game)');
+  // the page's way outside the game, one for both pages: the program's window when there is one (it tells the state back)
+  let asked = 0, fullNow = false, told = null;
+  dom.window.BullbaGameFolder = { toggleFull: () => { asked++; return true; }, windowFull: () => fullNow, onFull: (f) => { told = f; } };
+  let painted = 0; T.watchOutsideFull(() => painted++);
+  T.toggleOutsideFull();
+  ok(asked === 1 && !T.outsideFull(), 'in the program: asked of the program, not the Fullscreen API');
+  fullNow = true; told(true);
+  ok(T.outsideFull() && painted === 1, 'the program\'s word is the state the button shows');
+  dom.window.BullbaGameFolder = { toggleFull: () => false };   // no program: a browser tab
+  let requested = 0; dom.document.documentElement.requestFullscreen = () => { requested++; return Promise.resolve(); };
+  T.toggleOutsideFull();
+  ok(requested === 1, 'in a browser tab: the Fullscreen API');
 }
 
 // ---- (3b) the mark that asks for an answer (the removed game modes, 18.12): on one button, its tip joined, taken away -----

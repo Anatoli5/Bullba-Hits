@@ -22,7 +22,7 @@ const box = {
   under: null, followed: [],
 };
 vm.runInNewContext(
-  'var follow = null, shotView = null, camGoal = { yaw: 0, pitch: 0.5, dist: 50, tx: 0, tz: 0 }, cam = {}, PITCH_MIN = 0.05, PAN = { floor: 12 };\n' +
+  'var fp = null, follow = null, shotView = null, camGoal = { yaw: 0, pitch: 0.5, dist: 50, tx: 0, tz: 0 }, cam = {}, PITCH_MIN = 0.05, PAN = { floor: 12 };\n' +
   'function dragDirect() { return false; } function setFollow(r) { follow = r; } function move() {}\n' +
   'function pickVehicle() { return under; }\n' +
   'function followFromList(r) { followed.push(r); follow = r; }\n' +

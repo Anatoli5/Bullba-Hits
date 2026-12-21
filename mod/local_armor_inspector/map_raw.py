@@ -1472,12 +1472,24 @@ def manifest_current(root, arena):
     return head.startswith(b'MapRaw.manifest({"arena":') and (b'"version":%d' % MANIFEST_VERSION) in head
 
 
+OLD_RES = 'res'                         # 1.11's per-resource files (<hash>-<name>.js + .size): parts replaced them in 1.12
+OLD_INDEX = ('.pkg.idx', 'deps.json')   # in index/: 1.11's per-package text index and its references (deps2.json now)
+
+
 def stale_sets(root):
-    """The arenas whose raw set has a manifest of another format (never read again: a request copies the set anew)."""
+    """What under `root` (CFG/mapraw) is never read again, as paths relative to it: the arenas whose raw set has a
+    manifest of another format (a request copies the set anew), and the leftovers of 1.11's format (21.12, BACKLOG 140):
+    the whole res/ folder and, in index/, the per-package <pkg>.pkg.idx files and deps.json - index/'s own files
+    (entries.bin, packages.json, chunks.txt, deps2.json) are today's package table and stay."""
     try: names = os.listdir(root)
     except OSError: return []
-    return sorted(n for n in names if n not in ('res', 'index') and not n.endswith('.tmp')
-                  and os.path.isfile(manifest_path(root, n)) and not manifest_current(root, n))
+    out = [n for n in names if n not in (OLD_RES, 'index') and not n.endswith('.tmp')
+           and os.path.isfile(manifest_path(root, n)) and not manifest_current(root, n)]
+    if os.path.isdir(os.path.join(root, OLD_RES)): out.append(OLD_RES)
+    try: old = os.listdir(os.path.join(root, 'index'))
+    except OSError: old = []
+    out.extend(os.path.join('index', n) for n in old if n.endswith(OLD_INDEX[0]) or n == OLD_INDEX[1])
+    return sorted(out)
 
 
 def remove_set(root, arena):

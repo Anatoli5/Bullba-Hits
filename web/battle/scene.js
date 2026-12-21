@@ -772,7 +772,75 @@
     return report;
   }
 
+  // ---- the vehicles near the own crosshair at a shot (21.12.2026, BACKLOG 165): replay_scene.py aiming, the same rule -------
+  // each own main-gun tracer gets, under AIM_KEY, the block of every vehicle whose place at the press is within AIM_NEAR of
+  // its cursor point (replayAim.desiredPoint) - a hit's scene with no contact point; never the own vehicle or one this
+  // tracer hit (by its candidates, else the player's hits while its shell flew). The page decides whether the point
+  // lies ON one (local-data.js aimedOn).
+  var AIM_KEY = 'aimedScenes', AIM_ARMOR = 'aimedArmor', AIM_NEAR = 8.0;
+  function aimedCandidates(scenes, tracer, hitTargets) {
+    var aim = isDict(tracer.replayAim) ? tracer.replayAim : {}, point = aim.desiredPoint, press = isDict(aim.press) ? aim.press.gameTime : null;
+    if (none(scenes.start) || none(press) || !Array.isArray(point) || point.length !== 3) return [];
+    var tPose = float(press) - float(scenes.start) - SERVER_POSE_DELAY, out = [];
+    Array.from(scenes.poses.positions.keys()).sort(function (a, b) { return a - b; }).forEach(function (vid) {
+      if (vid === scenes.player || hitTargets.has(vid)) return;
+      var pose = poseAt(scenes.poses.positions.get(vid), tPose), row = pose[0];
+      if (row === null || pose[1] > PACKET_GAP || length(sub(row.slice(0, 3), point)) > AIM_NEAR) return;
+      var got = scenes.scene({ gameTime: press, targetId: vid, attackerId: scenes.player }), scene = got[0];
+      if (scene === null) return;
+      scene.aimedId = vid;
+      scene.aimPoint = rounded(point);
+      out.push(scene);
+    });
+    return out;
+  }
+  function* aiming(battle, poses, source, report) {
+    var scenes = new Scenes(poses, null, source, battle.shotEvents || []), targets = new Map(), ownHits = [], tracers = 0, made = 0;
+    (battle.hits || []).forEach(function (hit) {
+      if (!isDict(hit)) return;
+      (hit.traceCandidates || []).forEach(function (tid) { if (!targets.has(tid)) targets.set(tid, new Set()); targets.get(tid).add(hit.targetId); });
+      if (hit.attackerId === scenes.player && !none(hit.gameTime)) ownHits.push([float(hit.gameTime), hit.targetId]);
+    });
+    var shots = battle.shotEvents || [];
+    for (var i = 0; i < shots.length; i++) {
+      var s = shots[i];
+      if (!(isDict(s) && s.event === 'tracer' && truthy(s.own) && !truthy(s.isRicochet) && !truthy(s.gunInstallationIndex))) continue;
+      tracers += 1;
+      var hitTargets = new Set(targets.get(s.id) || []), stop = scenes.stopsOf.get(s.id);
+      // a replay hit has no tracer candidates: the vehicles the player hit while this shell flew (tracer to its stop)
+      if (!none(s.gameTime) && stop) {
+        var t0 = float(s.gameTime), t1 = float(stop.gameTime);
+        ownHits.forEach(function (h) { if (t0 - STOP_WINDOW <= h[0] && h[0] <= t1 + STOP_WINDOW) hitTargets.add(h[1]); });
+      }
+      var blocks;
+      try { blocks = aimedCandidates(scenes, s, hitTargets); } catch (e) { blocks = []; }
+      if (blocks.length) { s[AIM_KEY] = blocks; made += blocks.length; }
+      yield;
+    }
+    // one copy of each armour table of the battle's blocks: battle[AIM_ARMOR], a part's 'armorAt' (replay_scene.py)
+    var tables = [], index = new Map();
+    shots.forEach(function (s) {
+      ((isDict(s) && s[AIM_KEY]) || []).forEach(function (block) {
+        block.target.parts.forEach(function (part) {
+          if (!has(part, 'armor')) return;
+          var key = JSON.stringify(part.armor);
+          if (!index.has(key)) { index.set(key, tables.length); tables.push(part.armor); }
+          part.armorAt = index.get(key);
+          delete part.armor;
+        });
+      });
+    });
+    if (tables.length) battle[AIM_ARMOR] = tables; else delete battle[AIM_ARMOR];
+    Object.assign(report, { tracers: tracers, blocks: made, armorTables: tables.length });
+  }
+  function attachAimed(battle, poses, source) {
+    var report = {}, steps = aiming(battle, poses, source, report);
+    while (!steps.next().done) { /* a tracer a step */ }
+    return report;
+  }
+
   var api = { FORMAT: FORMAT, SERVER_POSE_DELAY: SERVER_POSE_DELAY, SERVER_ANGLES_DELAY: SERVER_ANGLES_DELAY, LIMIT_TRACER: LIMIT_TRACER,
+    AIM_KEY: AIM_KEY, AIM_ARMOR: AIM_ARMOR, AIM_NEAR: AIM_NEAR, aiming: aiming, attachAimed: attachAimed,
     Scenes: Scenes, attach: attach, attaching: attaching, posesOf: posesOf, livesOf: livesOf, compactAt: compactAt, compactText: compactText,
     snapshotCompact: snapshotCompact, motionOf: motionOf, flightTime: flightTime, poseAt: poseAt, lastAt: lastAt, sampleAt: sampleAt,
     packedAngles: packedAngles, worldOf: worldOf, model: model, materialAt: materialAt, wheelDocument: wheelDocument, wheelModel: wheelModel,

@@ -316,7 +316,16 @@ header{height:68px;padding:0 22px}main{height:calc(100vh - 68px);height:calc(100
 .aim-tile.aim-fm-sum{width:auto;min-width:46px;gap:2px;padding:2px 4px}
 .aim-fm-sum>.aim-icon{width:38px;height:38px;flex:0 0 auto}
 /* The camouflage paint beside the three consumable slots: a switch of its own, set a little apart. */
-.aim-slots>.aim-paint{margin-left:8px}
+/* The camouflage paint (BACKLOG 162, 21.12): no tile among the consumables any more - a switch of its own under
+   Concealment, its name and its state in words; "On" lit in the accent, "Off" dashed and muted. */
+.aim-switch{display:inline-flex;align-items:center;gap:8px;min-height:0;padding:4px 8px 4px 10px;border:1px solid #35475a;border-radius:6px;background:#0c151f;color:inherit;font-size:13px;cursor:pointer}
+.aim-switch:hover{border-color:#9daebf}
+.aim-switch-state{min-width:2.4em;padding:1px 7px;border:1px dashed #35475a;border-radius:999px;color:var(--muted);text-align:center;font-weight:600}
+.aim-switch[aria-pressed=true] .aim-switch-state{border:1px solid var(--gold);color:var(--gold);background:#302b23}
+/* The ⓘ of a chip (a field modification's choice): its click shows what the thing changes (web/tooltips.js, data-tip-own),
+   the chip is not toggled by it. */
+.aim-info{position:absolute;top:1px;right:1px;z-index:1;width:13px;height:13px;border:1px solid #9daebf;border-radius:50%;background:#172330;color:#cfd9e3;font:italic 700 9px/11px Georgia,serif;text-align:center;cursor:help}
+.aim-info:hover{border-color:var(--gold);color:var(--gold)}
 .aim-role{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin:8px 0 4px}
 .aim-role:first-child{margin-top:0}
 #aim-cfg-picker{flex:1 1 auto;min-height:0;width:100%;overflow:auto;overscroll-behavior:contain}
@@ -708,8 +717,8 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 /* The panel's own controls on a row of their own above the figures (user 24.09); under them the head - the HP and the
    gun chip - and the table. */
 .ttx-tools{display:flex;align-items:center;justify-content:flex-end;gap:6px}
-/* The first line (BACKLOG 162, the user 10.12 / 17.12): [mode button][Config] ... [the switch][?] - the spring after Config
-   takes the free room; the target's copy has no Config (ttxCloneTarget), its mode button stands before the spring. */
+/* The first line (BACKLOG 162, the user 10.12 / 17.12 / 21.12): [mode button][Config][On|Off] ... [the switch][?] - the
+   spring after Config takes the free room; the target's copy has its own Config and On|Off (ttxCloneTarget). */
 .ttx-tools>.ttx-spring{margin-right:auto}
 .ttx-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 /* Panel v2 (23.09): the garage's own groups (params_helper PARAMS_GROUPS) - a thin rule with the group's glyph over its
@@ -753,6 +762,11 @@ header>.settings-menu>.settings-content{top:calc(100% + 8px);right:0;max-height:
 /* The head: the pair tile and the glyph buttons are the .swap-roles widget at the panel's size. */
 .ttx-panel .toolbar-more>summary,.ttx-panel .ttx-tools>.swap-roles{display:flex;align-items:center;gap:5px;min-height:0;padding:3px 7px;font-size:13px;line-height:1;border:1px solid rgba(157,174,191,.55);border-radius:6px;background:rgba(23,35,48,.15);color:inherit;white-space:nowrap}
 .ttx-panel .ttx-tools>.swap-roles[aria-pressed=true]{border-color:var(--gold);color:var(--gold);background:#302b23}
+/* Config ON (BACKLOG 162): its button and its switch lit in the accent - the build counts; off - plain, the stock. */
+.ttx-panel .aim-config>summary[data-on=true]{border-color:var(--gold);color:var(--gold)}
+.ttx-panel .aim-config-on{min-width:3em;justify-content:center}
+.ttx-panel .aim-config-on[aria-pressed=false]{border-style:dashed;color:var(--muted)}
+.ttx-panel .aim-config-on[hidden]{display:none}
 /* The second mode's switch (#ttx-mode, 23.09) is there only for a pair with a second mode. */
 .ttx-panel .ttx-tools>.swap-roles[hidden]{display:none}
 /* THE MODE BUTTON (27.09, user): ONE button for the shooter's second mode, second gun or mechanic, on this panel in both

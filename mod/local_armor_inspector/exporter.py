@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.65'
+VERSION = '1.66'
 RESOURCE = re.compile(r'^(?:[A-Za-z0-9_-]+/)?vehicles/[A-Za-z0-9_/-]+\.(?:model|havok)\Z')
 IDENTIFIER = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
 # The interface icons of the aim configuration (equipment, perks, shells) ship with the page in web/icons
@@ -146,6 +146,8 @@ ASSETS = ('Viewer.html', 'web/style.css', 'web/icon.svg', 'web/viewer.js', 'web/
           # the shared store of prepared maps (18.12.2026: CFG/mapstore, both browsers read and write it)
           'web/map-store.js',
           'web/playback/vehicle-files.js',
+          # the Maps list (21.12.2026): the game's maps and their modes (tools/build_arena_list.py) and the list's rows
+          'web/playback/arenas.js', 'web/playback/map-list.js',
           'Replays.html',
           # the web app manifest and its icons (18.12.2026: both pages installable as one app from a web address; the
           # game's browser ignores them)
@@ -241,7 +243,9 @@ DERIVED_FORMAT = 6
 # replay-made battles become stale, each rebuilt from its stored records when the page opens it.
 # 2 (02.12.2026, R73): the hits the live recorder did not see carry the stock shells of the shooter's gun.
 # 3 (03.12.2026, BACKLOG 138): every hit's shooter block, shells and motion are the replay's (replay_shooters).
-REPLAY_PUBLISHED = 3
+# 4 (21.12.2026, BACKLOG 165): each own tracer carries the blocks of the vehicles near its crosshair point
+# (replay_scene.AIM_KEY), from which the Replays shot view shows the vehicle aimed at on a miss.
+REPLAY_PUBLISHED = 4
 # One slice of a saved battle's background publication (run_battle_job): lines of its raw file, then hits prepared, then the
 # file written (~60 ms for the largest, 53 MB raw / 405 hits - the one part that does not split). Between two lines or hits
 # the slice ends early for a battle, a drag, a command of the page or the mod closing; after it the game gets its share
@@ -371,8 +375,8 @@ def job_key(kind, payload):
     # 'replayfiles' (the list of replay files, request_replay_files): one job.
     if kind == 'pbvehicles':
         return ('pbvehicles', str((payload or {}).get('battleId') or ''))
-    if kind == 'replayfiles':
-        return ('replayfiles', '')
+    if kind == 'replayfiles':   # 21.12 (BACKLOG 209): the other folder's list is a job of its own
+        return ('replayfiles', 'other' if (payload or {}).get('other') else '')
     # 'hitarchive' (the hit archive's battles to take, Exporter.queue_hit_archive): one job, its list in the exporter.
     if kind == 'hitarchive':
         return ('hitarchive', '')
@@ -4782,6 +4786,20 @@ class Exporter(object):
             except Exception:
                 for hit in battle.get('hits') or (): hit.pop(SECOND_SCENE, None)
                 LOG.exception('Replay scenes failed; the battle is published without them')
+        # The vehicles near the own crosshair at each own shot (21.12, BACKLOG 165, replay_scene.aiming): built at every
+        # assembly (not stored with the hits' scenes), so a battle restored from its store gets them too.
+        if poses is not None:
+            from .replay_scene import AIM_ARMOR, AIM_KEY, aiming
+            aimed = {}
+            try:
+                if source is None: source = self.scene_source(battle.get('clientVersion'))
+                for _ in aiming(battle, poses, source, aimed): yield
+                report['aimed'] = aimed
+            except Exception:
+                battle.pop(AIM_ARMOR, None)
+                for s in battle.get('shotEvents') or ():
+                    if isinstance(s, dict): s.pop(AIM_KEY, None)
+                LOG.exception('Replay aimed vehicles failed; the battle is published without them')
         # Every hit's shooter from the replay (BACKLOG 138, replay_shooters): his block, his shells and his motion, built by the
         # running client from the replay's descriptor, roster row and modifiers - the recorder's stay in its raw file.
         try:
@@ -5259,7 +5277,8 @@ class Exporter(object):
             holdings = library.holdings()
             maps = []
             if not getattr(self, 'map_sets_checked', False):
-                # A raw map set of an older manifest can never be read again (a request copies it anew): to recycle.
+                # A raw map set of an older manifest can never be read again (a request copies it anew): to recycle;
+                # so do 1.11's leftovers (mapraw/res/, the old files in mapraw/index/: map_raw.stale_sets).
                 self.map_sets_checked = True
                 from .map_raw import stale_sets
                 from .playback import raw_root
@@ -5269,7 +5288,9 @@ class Exporter(object):
                     try: maps.append((arena, recycle(self.folder, os.path.join(root, arena))))
                     except Exception: LOG.warning('Map raw set %s of an older format not moved to recycle', arena, exc_info=True)
                 if maps:
-                    LOG.info('Map raw sets of an older format moved to recycle: %s (%.1f MB)', ', '.join(a for a, _ in maps),
+                    named = [a for a, _ in maps if os.path.dirname(a) != 'index']
+                    if len(named) < len(maps): named.append('index/ old files: %d' % (len(maps) - len(named)))
+                    LOG.info('Map raw sets of an older format moved to recycle: %s (%.1f MB)', ', '.join(named),
                              sum(s for _, s in maps) / 1e6)
             if store is None or not holdings['active']: return False
             names = battle_names(self.folder)
@@ -5581,16 +5602,33 @@ class Exporter(object):
 
     # ---- the replay viewer's own inputs (19.11, 'one mod, two entries') ----------------------------------------------
     def replay_file(self, file_id):
-        """(absolute path, cached item {entry, roster}) of a replay file of the viewer's list (replay_files.find), None."""
-        from .replay_files import find
+        """(absolute path, cached item {entry, roster}) of a replay file of the viewer's list (replay_files.find), None.
+        21.12 (BACKLOG 209): else one of the OTHER folder's list (replay_files.other_file) - the id is the file's content,
+        so a file in both folders is the same battle; that folder's file is only read."""
+        from .replay_files import find, other_file
         found = find(self.folder, str(file_id))
-        if found is None: return None
+        if found is None: return other_file(self.folder, str(file_id))
         return os.path.join(self.replays_folder, *found[0].split('/')), found[1]
 
-    def request_replay_files(self):
+    # the Bullba Hits program's file of the replay folders (replay_folders; a test points it elsewhere)
+    replay_folders_file = None
+
+    def replay_folders_path(self):
+        from .replay_folders import path_of
+        return self.replay_folders_file or path_of()
+
+    def request_replay_files(self, payload=None):
         """The viewer's 'replayFiles': the replay files' headers read again (replay_files.Scan), at the page's turn, in
-        slices; data/replay-files.js written, the page told {kind 'files', state 'ready'}. True when queued."""
+        slices; data/replay-files.js written, the page told {kind 'files', state 'ready'}. True when queued.
+        21.12 (BACKLOG 209): `use` ('game' | 'other', the player's switch in the game) written into the program's file
+        first (replay_folders.set_use: the `use=` line alone); the other folder's list made too (data/replay-files-other.js,
+        with the folders' state - also when there is no other folder)."""
+        use = (payload or {}).get('use')
+        if use in ('game', 'other'):
+            from .replay_folders import set_use
+            LOG.info('Replay folders: the list switched to %s in the game', 'the other folder' if set_use(use, self.replay_folders_path())['use'] == 'other' else 'the game\'s replays')
         self.queue_replay_files(JOB_PAGE, whole=True)
+        self.queue_job(JOB_PAGE, 'replayfiles', {'other': True})
         return True
 
     def queue_replay_files(self, priority=JOB_BULK, whole=False):
@@ -5606,6 +5644,7 @@ class Exporter(object):
         """One slice of the scan; True while more is to read."""
         from .replay_files import Scan, DATA_KEY, DATA_FILE
         from .replay_library import take_changes
+        if (payload or {}).get('other'): return self.run_other_files_job()
         work = getattr(self, 'files_work', None)
         if work is None:
             # a whole listing also takes the noted names (they are in it); an old payload ({}) is a whole one
@@ -5639,6 +5678,48 @@ class Exporter(object):
                      'the whole folder' if work.changes is None else '%d changed names' % len(work.changes),
                      '; the folder not listed: the last list kept' if work.failed else '', TTX_TIMER() - work.began, work.slices)
         self.notify_page({'kind': 'files', 'state': 'ready'})
+        return False
+
+    def run_other_files_job(self):
+        """One slice of the OTHER folder's scan (21.12, BACKLOG 209; replay_files module doc): the folder the Bullba Hits
+        program remembers, only read; data/replay-files-other.js always written with the folders' state (no folder, one
+        that is gone: an empty list saying so). True while more is to read."""
+        from .replay_files import Scan, DATA_KEY_OTHER, DATA_FILE_OTHER, aside_value
+        from .replay_folders import state
+        path = os.path.join(self.folder, 'data', DATA_FILE_OTHER + '.js')
+        work = getattr(self, 'other_files_work', None)
+        if work is None:
+            source = state(self.replay_folders_path())
+            if not source['path'] or source['missing']:
+                write_data_changed(path, DATA_KEY_OTHER, aside_value(self.version, source))
+                self.notify_page({'kind': 'files', 'state': 'ready', 'other': True})
+                return False
+            work = self.other_files_work = Scan(self.folder, source['path'], None, self.version, aside=True)
+            work.source = source
+            work.gen = work.steps()
+            work.began = TTX_TIMER()
+        deadline = TTX_TIMER() + BATTLE_SLICE
+        done = False
+        try:
+            while True:
+                try: next(work.gen)
+                except StopIteration:
+                    done = True
+                    break
+                if TTX_TIMER() >= deadline or self.battle_stop(): break
+        except Exception:
+            done = True
+            LOG.exception('Replay files: the scan of the other folder failed')
+        if not done: return True
+        self.other_files_work = None
+        value = work.value if work.value is not None else aside_value(self.version, None)
+        if work.failed: work.source = dict(work.source, missing=True)
+        value['source'] = work.source
+        write_data_changed(path, DATA_KEY_OTHER, value)
+        LOG.info('Replay files of the other folder: %d listed (%d headers read, %d from the cache, %d skipped%s) in %.2f s',
+                 len(value['files']), work.read, work.cached, len(work.broken), '; the folder could not be listed' if work.failed else '',
+                 TTX_TIMER() - work.began)
+        self.notify_page({'kind': 'files', 'state': 'ready', 'other': True})
         return False
 
     def request_playback_vehicles(self, payload):

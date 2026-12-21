@@ -6,7 +6,7 @@
    Shared widgets kept: viewer.css .heading-tile / .battle-list / .battle-option, rows.css .vehicle-tile and --ctl-*,
    tooltips.js .help-dot. The Settings panel's blocks (.set-cols, .set-block, .srow) are the replay player's rules of
    29.11 after 1.43, moved here so both pages' Settings wear them. */
-.bb-tl{--bb-tl-s:var(--panel-s,.473);--tile:rgba(23,35,48,var(--bb-tl-s));--panel:rgba(20,24,28,var(--bb-tl-s));--bb-tl-dim:#8b949c;
+.bb-tl{--bb-tl-s:var(--panel-s,.473);--tile:rgba(23,35,48,var(--tile-s,var(--bb-tl-s)));--panel:rgba(20,24,28,var(--bb-tl-s));--bb-tl-dim:#8b949c;
   /* the controls' four states (--ctl-*), --muted and --gold: web/rows.css, the one owner both pages load */
   position:fixed;z-index:25;top:8px;left:50vw;transform:translateX(-50%);box-sizing:border-box;
   /* centred on the WINDOW (50vw: a page's scroll bar does not move it); as wide as its content needs, its only limit the

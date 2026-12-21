@@ -39,7 +39,7 @@ const T = { Object3D: function () { return O3(); }, Vector3: function (x, y, z) 
 
 // the page over one built battle: buildVehicles' records without the drawing (one part per life with its track)
 function page(battle) {
-  const box = { PlaybackBattle: PB, T, battle, vehicles: [], fxById: {}, shotView: null, delayOn: true, t: 0, follow: null,
+  const box = { PlaybackBattle: PB, T, battle, vehicles: [], fxById: {}, shotView: null, delayOn: true, t: 0, follow: null, fp: null,
     lastKnown: null, lastObj: O3(), tmpEuler: new T.Euler(0, 0, 0), heldM: new T.Matrix4(), drawMarker() {}, poseHalo() {},
     cam: { tx: 0, ty: 30, tz: 0, yaw: 0.6, pitch: 0.75, dist: 700, tyOff: 1, tyGoal: null }, camGoal: {},
     followSmooth: false, followKey: undefined, followGlide: null, smoothCam: () => true, renderList() {},

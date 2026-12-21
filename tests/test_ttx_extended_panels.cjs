@@ -74,7 +74,11 @@ ok('Config is no longer in the shooter\'s row', html.indexOf('id="aim-config"') 
 
 // THE PAGE'S CODE: the layout pass runs the rule; the target's copy drops Config.
 ok('the layout pass runs the rule', /ttxShare\(/.test(take('layoutTtxShare')) && /layoutTtxShare\(\)/.test(take('layoutFrame')));
-ok('the target\'s panel has no Config', /aim-config-target/.test(take('ttxCloneTarget')));
+// Since 21.12 (BACKLOG 162, the user: Config for both vehicles) the target's copy keeps its own Config and On/Off, its
+// popover emptied (the one content moves in when it opens - aimHostTo); its "?" names them.
+ok('the target\'s panel has its own Config, its popover empty', /aim-config-body-target/.test(take('ttxCloneTarget')) && /replaceChildren\(\)/.test(take('ttxCloneTarget'))
+   && !/cfg\.remove\(\)/.test(take('ttxCloneTarget')));
+ok('the panel\'s line carries Config\'s On/Off right after Config', tools.indexOf('id="aim-config-on"') > tools.indexOf('id="aim-config"') && tools.indexOf('id="aim-config-on"') < tools.indexOf('id="ttx-more-button"'));
 
 // REMEMBERED BETWEEN SESSIONS (the user 17.12): each panel's short / extended state rides in the page's settings box
 // (field `ttx`), is written by the switch's click and put back once at the start - only a stored `true` extends a panel.

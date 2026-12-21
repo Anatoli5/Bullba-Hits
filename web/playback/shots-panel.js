@@ -367,15 +367,12 @@
     // THE ROWS OF THE CHIPS LIT NOW (29.11 after 1.42, the user): while the list is open, the rows whose shot chips stand
     // beside this vehicle's tile now carry the 'linked' look (data-linked; the page hands them, playback.js renderList,
     // every refresh - so on pause too). Closing the list changes nothing in the chips.
-    // 29.11 after 1.44 (the user): each such row at ITS chip's strength - the chip's fade, 1 -> 0 - as --link, which
-    // shots-panel.css lays as a layer OVER the row's normal look (no color-mix in Chromium 109), so a half-faded row is
-    // never dimmer than an idle one: it settles into the normal look. The shot under the pointer: 1 (its chip's hover).
+    // 21.12 (BACKLOG 206, the user's pick H1 + H4's bar): such a row is linked whole (shots-panel.css "THE LINKED LOOK");
+    // 1.45's grading of each row by its chip's fade is no longer drawn.
     function markLinked() {
       Array.prototype.forEach.call(list.querySelectorAll('.hit'), function (x) {
-        var e = state.linked[x.getAttribute('data-key')], on = !!e;
+        var on = !!state.linked[x.getAttribute('data-key')];
         if (on !== x.hasAttribute('data-linked')) { if (on) x.setAttribute('data-linked', ''); else x.removeAttribute('data-linked'); }
-        var s = on ? e.s.toFixed(2) : '';
-        if (x.style.getPropertyValue('--link') !== s) { if (s) x.style.setProperty('--link', s); else x.style.removeProperty('--link'); }
       });
     }
     // entries: [{key, s (strength 0..1, default 1), at (its chip's moment), hover (there for the shot under the pointer

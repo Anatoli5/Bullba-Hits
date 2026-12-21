@@ -56,5 +56,29 @@ class ShellReplays(unittest.TestCase):
         self.assertIn("bullbaShell: 'replays'", CS)
 
 
+class ShellFullScreen(unittest.TestCase):
+    """21.12 (the user on 1.65): the window's real full screen - the page's button through the bridge, F11, Esc."""
+
+    def test_window_covers_its_monitor_and_comes_back(self):
+        set_full = block('void SetFull(bool on)', 'void TellFull()')
+        self.assertIn('Screen.FromHandle(Handle).Bounds', set_full)
+        self.assertIn('FormBorderStyle = FormBorderStyle.None', set_full)
+        self.assertIn('wasBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds', set_full)
+        self.assertIn('if (wasState == FormWindowState.Maximized) WindowState = FormWindowState.Maximized', set_full)
+        self.assertIn('TellFull();', set_full)
+
+    def test_keys_bridge_and_selftest(self):
+        keys = block('protected override bool ProcessCmdKey', 'protected override bool ShowWithoutActivation')
+        self.assertIn('keyData == Keys.F11) { SetFull(!full); return true; }', keys)
+        self.assertIn('keyData == Keys.Escape && full) SetFull(false)', keys)
+        self.assertIn('"bullbaShell\\":\\"full\\""', CS)
+        self.assertIn('"{\\"bullbaWindow\\":1,\\"full\\":"', CS)
+        self.assertIn('core.NavigationCompleted += delegate { TellFull(); }', CS)
+        self.assertIn("say({ bullbaShell: 'full', on: want })", CS)
+        self.assertIn('json.Contains("\\"fullOn\\":true") && json.Contains("\\"fullOff\\":true")', CS)
+        # the window is saved as a window, not as the full-screen bounds
+        self.assertIn('FormClosing += delegate { if (full) SetFull(false);', CS)
+
+
 if __name__ == '__main__':
     unittest.main()

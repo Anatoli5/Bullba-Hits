@@ -251,7 +251,8 @@ def viewer_shot(command):
 
 
 def set_files_request(handler):
-    """The viewer's 'replayFiles': the list of replay files (data/replay-files.js) read again; handler()."""
+    """The viewer's 'replayFiles': the list of replay files (data/replay-files.js) read again; handler(), or handler(use)
+    when the player switched the list's folder in the game ('game' | 'other', 21.12, BACKLOG 209)."""
     global _files_request
     _files_request = handler
 
@@ -560,7 +561,10 @@ def _handle_web_command(command, ctx):
             if _files_request is None:
                 _warn_once('replay-files', 'Bullba Hits page command: the recorder is not running')
                 return
-            _files_request()
+            # 21.12 (BACKLOG 209): `use` - the list switched between the game's replays and the other folder (a word, never a path)
+            use = getattr(command, 'use', None)
+            if use in ('game', 'other'): _files_request(use)
+            else: _files_request()
             return
         if action == 'playbackVehicles':
             battle_id, rows = getattr(command, 'battleId', None), getattr(command, 'vehicles', None)
@@ -712,6 +716,8 @@ def web_handlers():
             report = Field(type=dict)
             # 'playbackVehicles' (19.11): [{type, descr}] - the battle's types with no vehicle file and their descriptors.
             vehicles = Field(type=list)
+            # 'replayFiles' (21.12, BACKLOG 209): the folder the list shows, 'game' or 'other' - a word, never a path
+            use = Field(type=basestring)
             # 'fullscreen' / 'viewState' (20.11, BACKLOG 110): the replay viewer's state as its fragment, and 'close'
             state = Field(type=basestring)
             close = Field(type=bool)

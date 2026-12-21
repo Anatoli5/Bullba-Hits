@@ -29,6 +29,12 @@ vehicles (the header's count), battle (Hits id or absent), special ({name, bonus
 mode - special_mode, BACKLOG 112 - or absent), results (results_of: the results block's raw outcome, absent for a
 one-block file)}. The header's per-vehicle rows (roster) are kept in the cache
 only; the playback job reads them for the battle file (roster_of). Python 2.7 and 3.
+
+The OTHER folder (21.12.2026, BACKLOG 209; replay_folders: the one the Bullba Hits program remembers): Scan(..., aside=True)
+lists that folder alone - no keep folder, no replay limit, no ties to Hits battles, never `kept` or `mark` - with its own
+cache CFG/replay/files-other.json (it names the folder it was made for: another folder starts empty) and its own data
+file data/replay-files-other.js (key replayFilesOther: the same list with `aside` true, each entry `aside`, and
+`source` - replay_folders.state). Its files are only read. other_file(CFG, id) finds one of them for the playback job.
 """
 from __future__ import absolute_import
 import hashlib
@@ -45,6 +51,9 @@ FORMAT = 1
 DATA_KEY = 'replayFiles'
 DATA_FILE = 'replay-files'       # CFG/data/replay-files.js
 CACHE = 'files.json'             # CFG/replay/files.json
+CACHE_OTHER = 'files-other.json' # CFG/replay/files-other.json (the other folder's; names its folder)
+DATA_KEY_OTHER = 'replayFilesOther'
+DATA_FILE_OTHER = 'replay-files-other'   # CFG/data/replay-files-other.js
 CACHE_FORMAT = 3                 # 2 (20.11): each entry's 'arena' from its results block; 3 (23.11): 'results'
 PREFIX = 'f-'
 SKIP = ('temp.wotreplay',)       # the game's growing in-battle file
@@ -236,12 +245,12 @@ def entry_of(path, rel, size, mtime):
     return entry, roster_of(block)
 
 
-def listing(replays):
+def listing(replays, aside=False):
     """[(relative name, absolute path, size, mtime)] of the replay files: replays/*.wotreplay and replays/bullba_hits/*.
     Raises OSError when replays/ itself cannot be listed: a failed listing is not an empty folder (the caller keeps its
     last good list); the old keep folder is optional."""
     out = []
-    for sub in ('', KEPT):
+    for sub in (('',) if aside else ('', KEPT)):   # the other folder: its own files alone
         folder = os.path.join(replays, sub) if sub else replays
         try: names = os.listdir(folder)
         except OSError:
@@ -279,26 +288,30 @@ def renamed_from(size, mtime, gone):
     return found[0] if len(found) == 1 else None
 
 
-def cache_path(folder):
-    return os.path.join(folder, 'replay', CACHE)
+def cache_path(folder, aside=False):
+    return os.path.join(folder, 'replay', CACHE_OTHER if aside else CACHE)
 
 
-def read_cache(folder):
+def read_cache(folder, aside=False, replays=None):
+    """The cached files; the other folder's cache only when it was made for `replays` (None: whichever it names)."""
     try:
-        with open(cache_path(folder), 'rb') as handle: value = json.loads(handle.read().decode('utf-8'))
+        with open(cache_path(folder, aside), 'rb') as handle: value = json.loads(handle.read().decode('utf-8'))
         if isinstance(value, dict) and value.get('format') == CACHE_FORMAT and isinstance(value.get('files'), dict):
+            if aside and replays is not None and value.get('folder') != replays: return {}
             return value['files']
     except (IOError, OSError, ValueError):
         pass
     return {}
 
 
-def write_cache(folder, files):
-    path = cache_path(folder)
+def write_cache(folder, files, aside=False, replays=None):
+    path = cache_path(folder, aside)
+    value = {'format': CACHE_FORMAT, 'files': files}
+    if aside: value['folder'] = replays
     try:
         if not os.path.isdir(os.path.dirname(path)): os.makedirs(os.path.dirname(path))
         with open(path + '.tmp', 'wb') as handle:
-            handle.write(json.dumps({'format': CACHE_FORMAT, 'files': files}, sort_keys=True).encode('utf-8'))
+            handle.write(json.dumps(value, sort_keys=True).encode('utf-8'))
         if os.path.exists(path): os.remove(path)
         os.rename(path + '.tmp', path)
     except (IOError, OSError):
@@ -314,6 +327,27 @@ def find(folder, file_id_):
     return None
 
 
+def other_file(folder, file_id_):
+    """(absolute path, cached item {entry, roster}) of a file of the OTHER folder's last scan (its cache names the
+    folder), None when it did not see it."""
+    try:
+        with open(cache_path(folder, True), 'rb') as handle: value = json.loads(handle.read().decode('utf-8'))
+    except (IOError, OSError, ValueError):
+        return None
+    replays = value.get('folder') if isinstance(value, dict) else None
+    if not replays or value.get('format') != CACHE_FORMAT: return None
+    for rel, item in (value.get('files') or {}).items():
+        entry = (item or {}).get('entry') or {}
+        if entry.get('id') == file_id_: return os.path.join(replays, *rel.split('/')), item
+    return None
+
+
+def aside_value(client, source, files=None, broken=None):
+    """The other folder's published list (also with no folder: the menu's word on it, `source`)."""
+    return {'format': FORMAT, 'client': client, 'files': files or [], 'broken': broken or [], 'aside': True,
+            'source': source}
+
+
 class Scan(object):
     """One pass over the replay files (module doc): steps() yields after each header read; `value` is the published view,
     `read` / `cached` / `renamed` / `broken` its counts. `library`: the replay limit (bh_ files tied to Hits battles), may
@@ -323,8 +357,10 @@ class Scan(object):
     keeps its entry unread (renamed_from); a file that cannot be opened now is listed nowhere and cached never (read
     again next time); a folder that cannot be listed keeps the last cache and list (`failed`)."""
 
-    def __init__(self, folder, replays, library=None, client=None, changes=None):
+    def __init__(self, folder, replays, library=None, client=None, changes=None, aside=False):
         self.folder, self.replays, self.library, self.client = folder, replays, library, client
+        self.aside = aside   # the other folder (module doc): only read, no limit, no ties
+        if aside: self.library = None
         self.changes = changes
         self.read = self.cached = self.renamed = 0
         self.broken = []
@@ -336,7 +372,7 @@ class Scan(object):
         """({file basename (lower case): Hits battle id}, {basename kept forever}) of the replay limit's battles that Bullba
         Hits has a record of (its manifest: the limit's files, kept ones, the game's files tied under `all`)."""
         out, kept = {}, set()
-        if self.library is None: return out, kept
+        if self.library is None or self.aside: return out, kept
         try: battles = self.library.read().get('battles') or {}
         except Exception: return out, kept
         for battle, item in battles.items():
@@ -349,6 +385,7 @@ class Scan(object):
     def arenas(self):
         """{arena id: Hits battle id} of the battles Bullba Hits has a record of (battles/<arena>-<session>.jsonl)."""
         out = {}
+        if self.aside: return out
         try: names = os.listdir(os.path.join(self.folder, 'battles'))
         except OSError: return out
         for name in sorted(names):
@@ -366,10 +403,10 @@ class Scan(object):
                 got = stat_of(self.replays, rel)
                 if got is not None: out.append((rel,) + got)
             return out, set(self.changes)
-        return listing(self.replays), None
+        return listing(self.replays, self.aside), None
 
     def steps(self):
-        old = read_cache(self.folder)
+        old = read_cache(self.folder, self.aside, self.replays)
         try: found, only = self.found(old)
         except OSError as error:
             # not an empty folder: the last list stays as it is (nothing written)
@@ -404,7 +441,7 @@ class Scan(object):
                 else:
                     files[rel] = {'size': size, 'mtime': mtime, 'entry': entry, 'roster': roster}
                 yield
-            if files != old: write_cache(self.folder, files)
+            if files != old or self.aside: write_cache(self.folder, files, self.aside, self.replays)
         self.broken = sorted(rel for rel, item in files.items() if item.get('broken'))
         self.value = self.view(files)
         yield
@@ -419,7 +456,9 @@ class Scan(object):
             entry = item.get('entry')
             if not entry: continue
             base = os.path.basename(rel).lower()
-            entry = dict(entry, kept=rel.split('/')[0] == KEPT or base in kept, file=rel, mark=marked(rel))
+            # the other folder: never kept or marked (its names may be any unicode: marked() is for the game's own)
+            if self.aside: entry = dict(entry, kept=False, file=rel, mark=False, aside=True)
+            else: entry = dict(entry, kept=rel.split('/')[0] == KEPT or base in kept, file=rel, mark=marked(rel))
             entry.pop('arena', None)
             # tied by the limit's manifest, else by the arena id of the file's results block (a file the player renamed)
             if base not in tied and item['entry'].get('arena') in arenas: tied[base] = arenas[item['entry']['arena']]
@@ -437,4 +476,6 @@ class Scan(object):
             elif entry.get('battle') and not have.get('battle'):
                 have['battle'] = entry['battle']
         listed = sorted(chosen.values(), key=lambda e: (e.get('when') or '', e['mtime']), reverse=True)
-        return {'format': FORMAT, 'client': self.client, 'files': listed, 'broken': sorted(self.broken)}
+        value = {'format': FORMAT, 'client': self.client, 'files': listed, 'broken': sorted(self.broken)}
+        if self.aside: value['aside'] = True
+        return value

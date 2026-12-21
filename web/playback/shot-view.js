@@ -767,10 +767,13 @@
     // THE HIT LINE (U2): the recorded line and the ring Hits draws for the hit, taken again whenever the viewer's engine is
     // another (the pose this page draws the target in commits a new one: app.js shotStats takes its figures again then too)
     var HIT_TIP = 'Hit line\nBullba Hits’ reading of the recorded shot: the shell’s nominal penetration at the recorded range against the armour and screens on the line - the odds the shot had, not the rolled RNG.';
+    var AIMED_TIP = 'Hit line\nThis shot hit no vehicle. The vehicle shown is the one under your crosshair at the shot, from the replay’s crosshair point; the shell did not reach it.\n• Click its armour to pin a point and read a shot there';
     function hitLine() {
       var v = S.viewer, shell = v && v.shell;
       S.lineEngine = v ? v.engine : null; S.lineJob = null; S.lineFig = null;
       if (!v || !v.engine) return;
+      // 21.12 (BACKLOG 165): the vehicle aimed at was not hit - no hit line, no figure of a hit
+      if (S.aimed != null) { placeholder(cellA, 'Hit line', 'No hit: the shell did not reach the vehicle aimed at', AIMED_TIP); fillCircle(cellA, null); return; }
       // 28.11 (BACKLOG 132): the map objects the shell flew through before the vehicle cost the recorded line its loss
       // (shot-shell.js onPath); the circle below is no real shot and keeps the plain shell
       var P = S.pathObjs, lineShell = shell && P && P.passed.length ? root.BullbaShotShell.onPath(shell, P.passed) : shell;
@@ -1196,7 +1199,7 @@
       S.row = row; S.hitT = h ? h.t : null; fillHits(row);
       S.stop = h ? h.t : (row.shot ? row.shot.tEnd : row.t);
       S.start = Math.max(0, row.t - BEFORE);
-      S.target = h ? h.target : row.target;
+      S.target = h ? h.target : row.target; S.aimed = null; S.aimedAt = null;
       S.mode = 'wait'; S.error = null; S.data = null; S.rec = null; S.aim = null; S.haveA = false;
       // the line first (a stub for a shot whose shooter the replay does not place: BACKLOG 119), the eye by it
       S.line = shotLine(row) || stubOf(row); S.flip = false; S.shellI = null; S.heatLine = -1;
@@ -1212,7 +1215,7 @@
       S.lookLine = false;
       S.glided = false; S.lineEngine = null; S.lineJob = null; S.lineFig = null;
       pose.fov = S.saved ? S.saved.fov : o.camera.fov;
-      title.textContent = 'Shot view · ' + o.name(row.shooter,row.t) + ' → ' + (S.target == null ? 'no hit' : o.name(S.target,S.hitT||row.t)) + ' · ' + o.clock(row.t);
+      titleText();
       say(S.view.words.charAt(0).toUpperCase() + S.view.words.slice(1)); bar.hidden = false; shown(unpin, false); syncTop(); paintShells();
       placeholder(cellA, 'Hit line', 'preparing…', HIT_TIP); fillCircle(cellA, null); placeholder(cellB, 'Pinned point', 'preparing…', PIN_TIP); fillCircle(cellB, null);
       o.play(false); o.seek(S.start);
@@ -1251,7 +1254,14 @@
         var got = both[0];
         takeSight(both[1]);
         if (tok !== S.token || !got) return;
+        // 21.12 (BACKLOG 165): a miss shows the vehicle it was aimed at as a hit's target is shown
+        if (got.data && got.aimed != null) { S.target = got.aimed; S.aimed = got.aimed; S.aimedAt = got.aimed; titleText(); }
         if (got.data) showHits(got); else showReplay(got.why);
+        // the aimed-one-hit-another case: the vehicle aimed at named beside the one hit (not painted: one target a view)
+        if (got.data && got.aimed == null && got.battle && row.shot) aimedOf(row, got.battle, S.target).then(function (a) {
+          if (tok !== S.token || !a) return;
+          S.aimedAt = a.id; titleText();
+        }).catch(function () {});
         episode();
       }).catch(function (e) {
         if (tok !== S.token) return;
@@ -1286,9 +1296,45 @@
         })();
       });
     }
+    // THE VEHICLE AIMED AT (21.12.2026, BACKLOG 165; the user: on a miss the vehicle under the crosshair at the shot is shown
+    // as a hit vehicle is - named, outlined, the camera's focus, its armour painted - also behind an obstacle). Only the own
+    // shot: the replay's cursor point at the press (the client's own ray hit, vehicles included) lies ON the vehicle's
+    // collision model as Bullba Hits' block poses it (local-data.js aimedOn, the mod's blocks of the vehicles near the
+    // point: replay_scene.py aiming). No point, a point on no vehicle, no block (a battle made before): none is claimed and
+    // the shot reads as before. The vehicle aimed at is never read as hit: no contact, no damage, no hit line.
+    // aimedOf(row, battle, except) -> Promise<{id, hit, data} | null>: the first vehicle (not `except`) the point lies on.
+    function titleText() {
+      var row = S.row; if (!row) return;
+      var hitName = S.target == null || S.aimed != null ? 'no hit' : o.name(S.target, S.hitT || row.t);
+      title.textContent = 'Shot view · ' + o.name(row.shooter, row.t) + ' → ' + hitName +
+        (S.aimedAt != null ? ' · aimed at ' + o.name(S.aimedAt, row.t) : '') + ' · ' + o.clock(row.t);
+    }
+    function aimedOf(row, battle, except) {
+      var me = o.vehicle(row.shooter), sid = row.shot && row.shot.shotId;
+      if (!(me && me.v && me.v.own) || sid == null || !root.PlaybackBattle || !root.PlaybackBattle.Model) return Promise.resolve(null);
+      var tracer = (battle.shotEvents || []).filter(function (e) { return e && e.event === 'tracer' && e.own && String(e.shotId) === String(sid); })[0];
+      var blocks = tracer && Array.isArray(tracer[Data.AIM_KEY]) ? tracer[Data.AIM_KEY].filter(function (b) { return b && b.aimedId !== except; }) : [];
+      return blocks.reduce(function (prev, block) {
+        return prev.then(function (found) {
+          if (found) return found;
+          var hit = Data.aimedHit(battle, tracer, block);
+          return Data.sceneFor(battle, hit).then(function (data) {
+            return !data.geometryIncomplete && Data.aimedOn(hit, data.models, root.PlaybackBattle.Model) ? { id: block.aimedId, hit: hit, data: data } : null;
+          });
+        });
+      }, Promise.resolve(null));
+    }
     function hitsScene(row, h) {
       var meta = o.battle.meta || {};
-      if (!h) return Promise.resolve({ why: 'the replay names no vehicle this shot hit' });
+      var me = o.vehicle(row.shooter), NO_HIT = { why: 'the replay names no vehicle this shot hit' };
+      if (!h && !(me && me.v && me.v.own && row.shot)) return Promise.resolve(NO_HIT);
+      if (!h && !o.hitsBattle) return hitsBattleMade(S.token).then(function (w) { return w || hitsScene(row, h); });
+      if (!h) {
+        var bid = o.hitsBattle, readA = hitsBattles[bid] || (hitsBattles[bid] = Data.battle(bid).catch(function (e) { delete hitsBattles[bid]; throw e; }));
+        return readA.then(function (battle) {
+          return aimedOf(row, battle, null).then(function (a) { return a ? { data: a.data, battle: battle, hit: a.hit, aimed: a.id } : NO_HIT; });
+        }).catch(function () { return NO_HIT; });
+      }
       if (!o.hitsBattle) return hitsBattleMade(S.token).then(function (w) { return w || hitsScene(row, h); });
       if (h.attacker == null) return Promise.resolve({ why: 'the replay does not name the shooter' });
       if (!Number.isFinite(meta.serverStart)) return Promise.resolve({ why: 'the replay has no server start: its hits cannot be matched to the record' });
@@ -1403,6 +1449,7 @@
       if (S.view && S.view.kind === 'arty') { var av = artyView(S.row); if (av) { S.view = av; S.glide = null; } }
       S.aim = ready ? 'recorded' : estimate ? (estimate.rebuilt ? 'rebuilt' : 'nominal') : null;
       var c = rec.choice, lines = [];
+      if (S.aimed != null) lines.push('No hit · Aimed at ' + o.name(S.aimed, S.row.t) + ': under the crosshair at the shot (the replay’s crosshair point lies on its model) - the shell did not reach it');
       if (S.view) lines.push(S.view.words);
       aimWords(own).forEach(function (w) { lines.push(w); });
       S.heatLine = lines.length;
@@ -1903,7 +1950,7 @@
         else o.cutaway(null);
       }
       if (S.mode !== 'hits' || !v || !r) return;
-      if (S.hitT != null) { var held = time < S.stop - 1e-6; if (held !== S.held) { S.held = held; v.holdShot(held); } }
+      if (S.hitT != null || S.aimed != null) { var held = time < S.stop - 1e-6; if (held !== S.held) { S.held = held; v.holdShot(held); } }
       if (!r.visible) return;
       if(S.targetVariant!==r.life){
         S.focusGroup=null;S.targetVariant=r.life;S.match=modelMatch(r,S.data);S.posed=S.match.pose;

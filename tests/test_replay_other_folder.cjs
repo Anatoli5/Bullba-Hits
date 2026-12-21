@@ -145,7 +145,15 @@ function memStore() {
   ok(told && told.open === 'x.wotreplay' && told.use === 'other', 'the program\'s own word (a drop on the icon) reaches the page', told && told.open);
   const file = { name: 'x.wotreplay' };
   ok(GF.dropFile(file) && posted.some((p) => p.m && p.m.bullbaShell === 'drop' && p.objs[0] === file), 'a file dropped on the window goes to the program as the browser\'s File');
+  // the program's full screen (21.12): the button asks, the program's word is the state
+  let fullSeen = null; GF.onFull((f) => { fullSeen = f; });
+  ok(GF.toggleFull() && posted.some((m) => m.bullbaShell === 'full' && m.on === true), 'full screen asked of the program (on)');
+  listeners.forEach((f) => f({ data: { bullbaWindow: 1, full: true } }));
+  ok(GF.windowFull() === true && fullSeen === true, 'the program\'s word: full');
+  GF.toggleFull();
+  ok(posted.filter((m) => m.bullbaShell === 'full').pop().on === false, 'asked again: off');
   delete globalThis.chrome;
+  ok(GF.toggleFull() === false, 'no program: the page uses the Fullscreen API itself');
   ok(await GF.replays('state') === null && GF.dropFile(file) === false, 'without the program: nothing asked');
 
   console.log('ok - replays of another folder: ' + checks + ' checks');

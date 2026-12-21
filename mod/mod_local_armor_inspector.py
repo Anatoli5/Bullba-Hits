@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.65'
+VERSION = '1.66'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -652,7 +652,7 @@ class Writer(object):
             elif name == 'mapraw': self.exporter.request_map_raw(payload)
             elif name == 'playbackReport': self.exporter.playback_report(payload)
             elif name == 'replays': self.exporter.replay_library_command(payload)
-            elif name == 'replayFiles': self.exporter.request_replay_files()
+            elif name == 'replayFiles': self.exporter.request_replay_files(payload)
             elif name == 'playbackVehicles': self.exporter.request_playback_vehicles(payload)
             elif name == 'sweepStart': self.exporter.confirm_sweep(payload or 'ttx')
             elif name == 'sweepStop': self.exporter.stop_sweep(payload or 'ttx')
@@ -1949,10 +1949,11 @@ def page_window(window, battle_id=None, shot=None, viewer_shot=None):
     open_viewer()
 
 
-def page_files():
-    """The viewer's 'replayFiles': the replay files' headers read again (the export thread, in slices). Game thread."""
+def page_files(use=None):
+    """The viewer's 'replayFiles': the replay files' headers read again (the export thread, in slices). Game thread.
+    `use` (21.12): the player switched the list's folder - the export thread writes it (Exporter.request_replay_files)."""
     if _recorder is None: return
-    _recorder.writer.put_export('replayFiles', {})
+    _recorder.writer.put_export('replayFiles', {'use': use} if use in ('game', 'other') else {})
 
 
 def page_playback_vehicles(battle_id, wanted):

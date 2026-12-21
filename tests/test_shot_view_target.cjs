@@ -70,6 +70,7 @@ ok('a shot with no hit: "Shot: no hit" heading the row\'s tooltip, "no hit" in t
   const panel = fs.readFileSync(path.join(WEB, 'playback', 'shots-panel.js'), 'utf8');
   assert.ok(/R\.hitRow\(shown, row\.view, null, \{ tile: false,/.test(takeFunction(panel, 'rowEl')));
   assert.ok(/'Shot: no hit\\n/.test(takeFunction(panel, 'words')));
-  assert.ok(/S\.target == null \? 'no hit' :/.test(src));
+  // 21.12 (BACKLOG 165): the title is titleText's; a miss shown with the vehicle aimed at still reads "no hit"
+  assert.ok(/S\.target == null \|\| S\.aimed != null \? 'no hit' :/.test(takeFunction(src, 'titleText')));
 });
 process.stdout.write('test_shot_view_target: ' + passed + ' passed\n');

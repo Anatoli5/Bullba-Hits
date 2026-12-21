@@ -167,7 +167,9 @@ ok('(2) one owner: renderList takes the grey look, the dead look and the mark fr
   assert.ok(!/r\.visible \? '' : ' out'/.test(rl), 'no second owner of the grey look');
   const icons = /var STATE_ICON = \{([\s\S]*?)\n  \};/.exec(PBSRC)[1];
   assert.ok(/minimap: '<svg/.test(icons) && /none: '<svg/.test(icons) && /dead: '<svg/.test(icons) && !/world/.test(icons));
-  assert.ok(rule(HTML, '.veh-state[data-state=dead]').color === 'var(--red)', 'destroyed: a red cross');
+  // 21.12 (BACKLOG 207, the user's pick M2 for the cross): a muted red at a stroke of 1.5, not the glaring red
+  assert.ok(rule(HTML, '.veh-state[data-state=dead]').color === '#c0766e', 'destroyed: a muted red cross');
+  assert.ok(/dead: '<svg[^']*stroke-width="1\.5"/.test(icons) && !/stroke-width="2\.2"/.test(icons), 'the cross at a stroke of 1.5');
   assert.ok(/flex:0 0 12px/.test(HTML.slice(HTML.indexOf('.veh-state {'))), 'its room kept: nothing in the tile moves');
   assert.ok(!/sixth|onObservedByEnemy/i.test(takeFunction(PBSRC, 'tileState')), 'no sixth-sense state');
 });
@@ -250,8 +252,8 @@ ok('(3) a chip: the arrow and the figure in its shot\'s colours, its opacity its
   // 29.11 after 1.43 (the user): the fade as --fade, so the hover shows the chip whole and the fade comes back after it
   assert.ok(/list\[i\]\.fade\.toFixed\(2\)/.test(pc) && /setProperty\('--fade', o\)/.test(pc) && !/style\.opacity/.test(pc));
   assert.strictEqual(rule(HTML, '.veh-chip').opacity, 'var(--fade, 1)');
-  const hv = rule(HTML, '.veh-chip:hover');
-  assert.ok(hv.opacity === '1' && hv.background === 'var(--ctl-fill-hover)' && hv['border-color'] === 'var(--ctl-frame-hover)', 'hover: whole, the lighter background and frame ' + JSON.stringify(hv));
+  const hv = rule(HTML, '.veh-chip:hover'), hl = rule(CSS, '.veh-chip:hover');
+  assert.ok(hv.opacity === '1' && hl['background-color'] === 'var(--ctl-fill-link)' && hl['border-top-color'] === 'var(--ctl-frame-link)', 'hover: whole, the linked look ' + JSON.stringify([hv, hl]));
   assert.ok(/\.veh-chip\[data-side=enemy\] \.chip-dir/.test(ROWS_CSS), 'the rows\' colour rule');
   assert.ok(/function playRow\(row, j\) \{\s*var sv = shotViewer\(\);\s*if \(sv\) \{ setFollow\(null\); sv\.open\(row\); return; \}/.test(PBSRC));
 });
@@ -268,17 +270,23 @@ ok('(2b) the team tile\'s flag: on the .veh-tile, behind the state mark, from ro
   assert.ok(/nation: BullbaRows\.nationNames\[nation\] \? nation : ''/.test(rt), 'rowTile names the nation');
   assert.ok(/tileNation\(tile, made\.nation\);/.test(rl) && /tileNation\(row\.tile,next\.nation\);/.test(rl), 'renderList puts it on the .veh-tile, built and re-made');
   const fl = rule(CSS, '.tlist .veh-tile::before'), en = rule(CSS, '.tlist.enemy .veh-tile::before');
-  assert.ok(fl.right === '0' && fl.width === '52px' && fl.top === '0' && fl.bottom === '0' && fl['z-index'] === '1', 'at the inner edge, 52 px, the tile\'s height ' + JSON.stringify(fl));
+  // 21.12 (the user): at the OUTER end, starting after the tier and class column (--vt-col), fading toward the inner end
+  assert.ok(fl.left === 'calc(4px + var(--vt-col,23px))' && fl.right === 'auto' && fl.width === '52px' && fl.top === '0' && fl.bottom === '0' && fl['z-index'] === '1', 'after the column, 52 px, the tile\'s height ' + JSON.stringify(fl));
   assert.ok(fl.opacity === 'var(--flag-a,.5)' && fl.filter === 'saturate(var(--flag-s,.5))', 'strength and saturation from the sliders, 0.5 by default');
-  assert.ok(/linear-gradient\(to right,transparent,#000 45%\)/.test(fl['mask-image']) && en.left === '0' && en.right === 'auto' && /to left/.test(en['mask-image']), 'fading in toward the name; mirrored in the enemy list');
+  assert.ok(/linear-gradient\(to left,transparent,#000 45%\)/.test(fl['mask-image']) && en.left === 'auto' && en.right === 'calc(var(--ctl-pad-r,4px) + var(--vt-col,23px))' && /to right/.test(en['mask-image']), 'fading toward the inner end; mirrored in the enemy list');
   assert.ok(rule(CSS, '.tlist .veh-tile>.nm')['z-index'] === '2' && rule(CSS, '.tlist .veh-tile>.veh-state')['z-index'] === '2' && rule(HTML, '.veh-tile').isolation === 'isolate', 'the name, the player and the mark over it');
   assert.ok(/background-image/.test(JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before'))) && JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before')) === JSON.stringify(rule(ROWS_CSS, '.vehicle-tile[data-nation=ussr]::before')), 'the one picture table of rows.css');
   assert.ok(!/\.shots-panel \.vehicle-tile::before|\.tlist \.vehicle-tile::before/.test(CSS), 'no flag rule left for the compact tile or the shot rows');
-  // the tier and class column (the preview's step "larger"): --vt-col the one owner of the player line's indent
-  assert.ok(/\.tlist \{[^}]*--vt-col:45px;/.test(HTML) && rule(HTML, '.tlist .vehicle-tile.compact .vt-tier')['min-width'] === '23px' && rule(HTML, '.tlist .vehicle-tile.compact .vt-tier')['font-size'] === '13px', 'tier 23 px, 13 px');
-  assert.ok(rule(HTML, '.tlist .vehicle-tile.compact .vt-class').width === '16px' && rule(HTML, '.tlist .vehicle-tile.compact .vt-class').height === '16px', 'class icon 16x16');
-  assert.ok(rule(ROWS_CSS, '.vehicle-tile.compact .vt-player')['padding-left'] === 'var(--vt-col,39px)' && rule(HTML, '.tlist.enemy .veh .nm .vt-player')['padding-right'] === 'var(--vt-col)' && !/39px/.test(HTML.slice(HTML.indexOf('<style>'), HTML.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '')), 'the indent from --vt-col, both lists');
-  assert.ok(rule(ROWS_CSS, '.vehicle-tile.compact .vt-line').position === 'relative' && rule(ROWS_CSS, '.vehicle-tile.compact .vt-player').position === 'relative');
+  // 21.12 (the user): the tier and, under it, the class icon in a column of their own at the outer end (--vt-col, the one
+  // owner of the column's width and of where the flag starts); the name and the player beside it; mirrored for the enemy
+  const g = rule(HTML, '.tlist .vehicle-tile.compact');
+  assert.ok(/\.tlist \{[^}]*--vt-col:23px;/.test(HTML) && g.display === 'grid' && g['grid-template-columns'] === 'var(--vt-col) minmax(0,1fr)' && g['grid-template-rows'] === '16px 16px', 'a grid of the column and the words ' + JSON.stringify(g));
+  assert.strictEqual(rule(HTML, '.tlist .vehicle-tile.compact .vt-line').display, 'contents', 'hit-rows.js\'s line dissolved into the grid');
+  const at = (s) => { const r = rule(HTML, '.tlist .vehicle-tile.compact ' + s); return [r['grid-column'], r['grid-row']]; };
+  assert.deepStrictEqual([at('.vt-tier'), at('.vt-class'), at('.vt-name'), at('.vt-player')], [['1', '1'], ['1', '2'], ['2', '1'], ['2', '2']], 'tier above the class icon; the name above the player');
+  assert.ok(rule(HTML, '.tlist .vehicle-tile.compact .vt-tier')['font-size'] === '13px' && rule(HTML, '.tlist .vehicle-tile.compact .vt-class').width === '16px' && rule(HTML, '.tlist .vehicle-tile.compact .vt-class').height === '16px', 'tier 13 px, class icon 16x16');
+  assert.ok(rule(HTML, '.tlist.enemy .vehicle-tile.compact')['grid-template-columns'] === 'minmax(0,1fr) var(--vt-col)' && rule(HTML, '.tlist.enemy .vehicle-tile.compact .vt-tier')['grid-column'] === '2' && rule(HTML, '.tlist.enemy .vehicle-tile.compact .vt-name')['grid-column'] === '1', 'mirrored in the enemy list');
+  assert.ok(rule(HTML, '.tlist .vehicle-tile.compact .vt-player').padding === '0' && !/39px|45px/.test(HTML.slice(HTML.indexOf('<style>'), HTML.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '')), 'no indent of the player line any more');
 });
 ok('(5) a row without the other vehicle\'s tile (o.tile false); Hits\' rows keep theirs', () => {
   const without = R.hitRow({ damage: 150, points: [] }, 'outgoing', null, { tile: false, time: '0:12.3' });
@@ -298,14 +306,15 @@ ok('(5) the row\'s hover goes to the one owner of the pointed shot; leaving wait
   lt([1, 2]); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [true, true, false], 'both vehicles of the shot');
   lt([3]); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [false, false, true], 'a shot with its shooter alone');
   lt([]); assert.deepStrictEqual(rows.map((x) => x.el.cls.has('linked')), [false, false, false]);
-  // the whole tile: its shots button takes the linked background too (not while its list is open)
-  assert.strictEqual(rule(HTML, '.veh.linked .sp-btn:not(.on)')['background-color'], 'var(--ctl-fill-hover)');
-  // 29.11 after 1.43 (the user rejected 1.43's gold frame): linked = the hover's lighter background, the frame as it is
+  // the whole tile: its shots button takes the linked fill too (not while its list is open)
+  assert.strictEqual(rule(CSS, '.veh.linked .sp-btn:not(.on)')['background-color'], 'var(--ctl-fill-link)');
+  // 21.12 (BACKLOG 206): the linked look and the hover from the one rule of shots-panel.css (loaded after playback.html's
+  // own style, so it covers the grey looks); playback.html keeps none of its own
   const clean = HTML.replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.ok(!/\.veh\.linked \.veh-tile\s*\{/.test(clean), 'no frame rule of its own for a linked tile');
-  assert.strictEqual(rule(HTML, '.veh.linked:not(.follow) .veh-tile')['background-color'], 'var(--ctl-fill-hover)');
-  assert.strictEqual(rule(HTML, '.veh:not(.follow) .veh-tile:hover')['background-color'], 'var(--ctl-fill-hover)', 'hover: the same background');
-  assert.ok(clean.indexOf('.veh:not(.follow) .veh-tile:hover') > clean.indexOf('.veh.dead .veh-tile {'), 'the hover background stands after the grey looks (covers them)');
+  assert.ok(!/\.veh\.linked/.test(clean) && !/\.veh:not\(\.follow\) \.veh-tile:hover/.test(clean), 'no linked or hover fill rule left in playback.html');
+  assert.strictEqual(rule(CSS, '.veh.linked:not(.follow) .veh-tile')['background-color'], 'var(--ctl-fill-link)');
+  assert.strictEqual(rule(CSS, '.veh:not(.follow) .veh-tile:hover')['background-color'], 'var(--ctl-fill-link)', 'hover: the same look');
+  assert.ok(HTML.indexOf('<style>') < HTML.indexOf('href="playback/shots-panel.css"') && HTML.indexOf('</style>') < HTML.indexOf('href="playback/shots-panel.css"'), 'shots-panel.css after the page\'s own style');
 });
 ok('(5) the time to a tenth of a second (m:ss.s), floored as the seconds are', () => {
   const f = new Function(takeFunction(PBSRC, 'fmtTenths') + '\nreturn fmtTenths;')();
@@ -316,15 +325,12 @@ ok('(5) the open list marks the rows of the chips lit now (its vehicle\'s), ever
   // 29.11 after 1.44 (the user): each row at its chip's strength (its fade; the shot under the pointer whole), and the
   // replay's moment for the list just opened
   assert.ok(/if \(panel\) panel\.linked\(open != null \? \(ch\[open\] \|\| \[\]\)\.map\(function \(c\) \{ return \{ key: c\.row\.key, s: c\.hot \? 1 : c\.fade, at: c\.at, hover: !!c\.ghost \}; \}\) : \[\], t\);/.test(takeFunction(PBSRC, 'renderList')));
-  assert.ok(/linked: linked/.test(SPSRC) && /x\.setAttribute\('data-linked', ''\)/.test(SPSRC) && /x\.style\.setProperty\('--link', s\)/.test(SPSRC));
-  // 29.11 after 1.43: linked = the hover's lighter background, no gold frame
-  assert.ok(!Object.keys(rule(CSS, '.sp-row .hit[data-linked]')).length, 'no frame rule of its own for a linked row');
-  // 29.11 after 1.44: a layer over the row's own background at --link (no color-mix in Chromium 109): never dimmer than idle
-  const lk = rule(CSS, '.sp-row .hit[data-linked]:not([aria-pressed=true]):not(:hover)');
-  assert.strictEqual(lk['background-image'], 'linear-gradient(var(--sp-link),var(--sp-link))');
-  assert.ok(/^rgba\(38,55,73,calc\(\(\.35 \+ \.65\*var\(--panel-s\)\)\*var\(--link,1\)\)\)$/.test(lk['--sp-link']), lk['--sp-link']);
-  assert.ok(!lk['background-color'] && !/color-mix/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, '')),'the row\'s own background stays under the layer');
-  assert.strictEqual(rule(CSS, '.sp-row .hit:not([aria-pressed=true]):hover')['background-color'], 'var(--ctl-fill-hover)');
+  assert.ok(/linked: linked/.test(SPSRC) && /x\.setAttribute\('data-linked', ''\)/.test(SPSRC));
+  // 21.12 (BACKLOG 206, the user's pick H1 + H4's bar): a linked row whole - 1.45's grading by the chip's fade is gone
+  assert.ok(!/--link\b/.test(SPSRC) && !/--link\b|--sp-link/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, '')), 'no --link grade left');
+  assert.ok(!Object.keys(rule(CSS, '.sp-row .hit[data-linked]')).length, 'no rule of its own for a linked row');
+  assert.strictEqual(rule(CSS, '.sp-row .hit[data-linked]:not([aria-pressed=true])')['background-color'], 'var(--ctl-fill-link)');
+  assert.strictEqual(rule(CSS, '.sp-row .hit:not([aria-pressed=true]):hover')['background-color'], 'var(--ctl-fill-link)');
 });
 
 // ---- (7) the shot under the pointer: ONE event with its two vehicles (29.11 after 1.44, the user) ----------------------
@@ -401,9 +407,13 @@ ok('(6) one set of values in rows.css (both pages load it); Replays\' clickable 
   assert.deepStrictEqual([v['--ctl-frame'], v['--ctl-frame-hover'], v['--ctl-press'], v['--ctl-radius']], ['#35475a', '#8094a7', '#302d25', '4px']);
   // 29.11 after 1.43 (the user: four defined states in one place): normal / hover / pressed fills and frames
   assert.ok(/^var\(--tile/.test(v['--ctl-fill']) && /^rgba\(38,55,73,/.test(v['--ctl-fill-hover']) && v['--ctl-frame-press'] === 'var(--gold)', JSON.stringify(v));
-  const hovers = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile:hover'), rule(TLC, '.bb-tl .bb-tl-menu .battle-option:hover'), rule(HTML, '.veh:not(.follow) .veh-tile:hover'), rule(HTML, '.veh-chip:hover'),
-    rule(CSS, '.sp-row .hit:not([aria-pressed=true]):hover'), rule(CSS, '.shots-panel .filters button:hover'), rule(CSS, '.sp-btn:hover'), rule(SV_CSS, '.sv-shells .aim-shell:hover')];
+  const hovers = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile:hover'), rule(TLC, '.bb-tl .bb-tl-menu .battle-option:hover'),
+    rule(CSS, '.shots-panel .filters button:hover'), rule(CSS, '.sp-btn:hover'), rule(SV_CSS, '.sv-shells .aim-shell:hover')];
   hovers.forEach((p, i) => assert.strictEqual(p.background || p['background-color'], 'var(--ctl-fill-hover)', 'hover fill #' + i));
+  // 21.12 (BACKLOG 206): the things that can be linked - team tiles, shot rows, chips - wear the linked look under the
+  // pointer too (the user's pick, as on the preview)
+  [rule(CSS, '.veh:not(.follow) .veh-tile:hover'), rule(CSS, '.veh-chip:hover'), rule(CSS, '.sp-row .hit:not([aria-pressed=true]):hover')]
+    .forEach((p, i) => assert.strictEqual(p['background-color'], 'var(--ctl-fill-link)', 'linked-look hover #' + i));
   const frames = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile[aria-expanded=true]')['border-color'], rule(HTML, '.veh.follow .veh-tile')['border-top-color'], rule(CSS, '.sp-btn.on')['border-color'],
     rule(CSS, '.sp-row .hit[aria-pressed=true]')['border-color'], rule(CSS, '.shots-panel .filters button[aria-pressed=true]')['border-color'], rule(SV_CSS, '.sv-shells .aim-shell[aria-pressed=true]')['border-color']];
   frames.forEach((f, i) => assert.strictEqual(f, 'var(--ctl-frame-press)', 'pressed frame #' + i));
@@ -414,6 +424,54 @@ ok('(6) one set of values in rows.css (both pages load it); Replays\' clickable 
   radius.forEach((p, i) => assert.strictEqual(p['border-radius'], 'var(--ctl-radius)', 'radius #' + i));
   assert.ok(rule(HTML, '.veh-tile:hover')['border-top-color'] === 'var(--ctl-frame-hover)', 'team tiles have a hover now');
   assert.ok(!/#354251/.test(CSS.replace(/\/\*[\s\S]*?\*\//g, '')) && !/#4a3e1c|#302b23/.test(SV_CSS.replace(/\/\*[\s\S]*?\*\//g, '')), 'no grey-blue filter, no other pressed colour left');
+});
+
+// ---- (8) 21.12 the linked look (BACKLOG 206) and the stripe as the HP gauge (BACKLOG 207) ------------------------------
+ok('(8) the linked look from ONE rule: H1\'s fill and frame, an orange bar as thick and long as the stripe opposite it', () => {
+  const clean = CSS.replace(/\/\*[\s\S]*?\*\//g, ''), re = /([^{}]+)\{([^}]*)\}/g, want = ['.veh.linked:not(.follow) .veh-tile', '.sp-row .hit[data-linked]:not([aria-pressed=true])', '.veh-chip.hot'];
+  let m, blocks = [];
+  while ((m = re.exec(clean))) { const sels = m[1].split(',').map((x) => x.trim()); if (want.some((w) => sels.includes(w))) blocks.push({ sels, body: m[2] }); }
+  const main = blocks.filter((b) => want.every((w) => b.sels.includes(w)));
+  assert.strictEqual(main.length, 1, 'one rule names the linked tile, the linked row and the hot chip');
+  const d = rule(CSS, want[0]);
+  assert.ok(d['background-color'] === 'var(--ctl-fill-link)' && d['border-top-color'] === 'var(--ctl-frame-link)' && d['border-bottom-color'] === 'var(--ctl-frame-link)', JSON.stringify(d));
+  assert.strictEqual(d['border-right'], 'var(--ctl-link-w) solid var(--ctl-link)', 'the bar: a right border');
+  assert.strictEqual(d['padding-right'], 'calc(var(--ctl-pad-r) - var(--ctl-link-w) + 1px)', 'its room from the padding: the words do not move');
+  const v = rule(ROWS_CSS, ':root');
+  assert.deepStrictEqual([v['--ctl-fill-link'], v['--ctl-frame-link']], ['#3b4f64', '#d5dee7'], 'H1\'s fill and frame');
+  // as thick as the stripe opposite (a border too, so as long as it: the whole side of the border box)
+  const stripeTile = rule(ROWS_CSS, '.tlist .veh-tile[data-side]')['border-left'], stripeRow = /border-left:(\d+px) solid/.exec(/\.hit\{[^}]*\}/.exec(ROWS_CSS)[0])[1];
+  assert.ok(/^3px solid/.test(stripeTile) && stripeRow === '3px' && v['--ctl-link-w'] === '3px', 'the bar 3 px, the tile\'s and the row\'s stripes 3 px');
+  // each thing's own right padding is the one --ctl-pad-r the bar takes its room from
+  assert.ok(/--ctl-pad-r:4px; padding:1px var\(--ctl-pad-r\) 1px 4px;/.test(HTML) && /--ctl-pad-r:4px; padding:0 var\(--ctl-pad-r\) 0 4px;/.test(HTML));
+  assert.ok(rule(CSS, '.shots-panel .hit')['padding'] === '1px var(--ctl-pad-r) 1px 4px' && rule(CSS, '.shots-panel .hit')['--ctl-pad-r'] === '5px');
+  // orange, clearly apart from the gold of pressed / open / followed (and from the teams' red)
+  const hsl = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), mx = Math.max(r, g, b), mn = Math.min(r, g, b), dl = mx - mn;
+    let h = dl === 0 ? 0 : mx === r ? ((g - b) / dl) % 6 : mx === g ? (b - r) / dl + 2 : (r - g) / dl + 4; h = (h * 60 + 360) % 360;
+    const l = (mx + mn) / 2; return [h, dl === 0 ? 0 : dl / (1 - Math.abs(2 * l - 1))]; };
+  const gold = rule(ROWS_CSS, ':root')['--gold'] || /--gold:(#[0-9a-f]{6})/.exec(ROWS_CSS)[1], red = /--red:(#[0-9a-f]{6})/.exec(ROWS_CSS)[1];
+  const [ho, so] = hsl(v['--ctl-link']), [hg] = hsl(gold), [hr] = hsl(red);
+  assert.ok(ho >= 15 && ho <= 35 && so > 0.9, 'an orange ' + [ho, so]);
+  assert.ok(hg - ho >= 12 && ho - hr >= 12, 'apart from the gold (' + hg + ') and the red (' + hr + '): ' + ho);
+  // nothing else gives a linked look of its own
+  assert.ok(!/\.veh\.linked|\.veh-chip\.hot/.test(HTML.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\.veh-chip:hover, \.veh-chip\.hot \{ opacity:1; \}/, '')), 'playback.html: only the chip\'s opacity');
+  assert.ok(!/--ctl-fill-hover/.test(main[0].body));
+});
+ok('(8) no HP fill behind the tile; the stripe\'s bright part is as long as the share of HP left, the rest muted', () => {
+  const rl = takeFunction(PBSRC, 'renderList'), clean = HTML.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/className = 'fill'|row\.bar\b|bar: bar/.test(rl) && !/\.fill\s*\{|\.fill\b/.test(clean), 'no fill element, no fill rule');
+  const t = rule(ROWS_CSS, '.tlist .veh-tile[data-side]');
+  assert.strictEqual(t['background-size'], '3px calc(var(--hp,1)*100%),3px 100%', 'the bright layer as tall as --hp of the stripe');
+  assert.ok(/^linear-gradient\(var\(--side-on\),var\(--side-on\)\),linear-gradient\(var\(--side-off\),var\(--side-off\)\)$/.test(t['background-image']) && t['background-origin'] === 'border-box');
+  assert.ok(rule(ROWS_CSS, '.tlist .veh-tile[data-side=ally]')['--side-on'] === 'var(--mint)' && rule(ROWS_CSS, '.tlist .veh-tile[data-side=enemy]')['--side-on'] === 'var(--red)');
+  assert.ok(rule(ROWS_CSS, '.tlist .veh-tile[data-side=ally]')['--side-off'] === 'rgba(104,215,190,.35)' && rule(ROWS_CSS, '.tlist .veh-tile[data-side=enemy]')['--side-off'] === 'rgba(251,133,128,.35)', 'the muted part: the colour of a dead vehicle\'s stripe');
+  assert.strictEqual(rule(ROWS_CSS, '.tlist .veh.dead .veh-tile[data-side]')['--side-on'], 'var(--side-off)', 'destroyed: the whole stripe muted');
+  // run renderList's own expression: --hp follows the HP
+  const line = /row\.tile\.style\.setProperty\('--hp', ([^;]+)\);/.exec(rl);
+  assert.ok(line, 'renderList writes --hp on the tile');
+  const hpOf = new Function('hp', 'r', 'maxHp', 'return ' + line[1] + ';');
+  const mh = () => 2000;
+  assert.deepStrictEqual([hpOf(2000, {}, mh), hpOf(500, {}, mh), hpOf(0, {}, mh), hpOf(-30, {}, mh), hpOf(NaN, {}, mh), hpOf(100, {}, () => 0)], ['1.000', '0.250', '0.000', '0.000', '0.000', '0.000']);
 });
 
 // ---- part 2: two recorded battles -----------------------------------------------------------------------------------

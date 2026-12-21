@@ -17,9 +17,12 @@
      out-of-sight and dead team tiles keep their ratio to the live tile (.3 / .72 and .25 / .72 before). */
   /* 28.11 after 1.38: --panel-s is derived in web/rows.css (one rule with Bullba Hits' Settings > Panel opacity):
      --panel-k x --panel-a; this page's panels were .86 solid, so --panel-k .86 here (Hits: 1) */
+  /* 21.12 (the user on 1.65): the tile layer - a tile, a field or a button lying on a panel, and the tile layer of the things
+     alone over the scene (rows.css --solo-s) - wears its own strength --tile-s = the panel's --panel-s x Settings > tile
+     shading (--tile-k, 1 by default = the look before it); web/rows.css derives both */
   /* 29.11 after 1.44 (the user): the help's bubble (web/tooltips.js #page-tip, --tip-bg) is a panel too - it wears the
      tile's colour at the panel opacity; Hits sets no --tip-bg (its bubble stays solid) */
-  :root { color-scheme:dark; --panel-a:.55; --panel-k:.86; --bg:#14171a; --panel:rgba(20,24,28,var(--panel-s)); --tile:rgba(23,35,48,var(--panel-s)); --tip-bg:var(--tile); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
+  :root { color-scheme:dark; --panel-a:.55; --panel-k:.86; --bg:#14171a; --panel:rgba(20,24,28,var(--panel-s)); --tile:rgba(23,35,48,var(--tile-s)); --tip-bg:rgba(23,35,48,var(--panel-s)); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
   /* R6 (20.11, one type scale on the whole page): 12 px on a 16 px line - every text one reads (top line, settings, time bar,
      destruction list, team rows, shot rows, shot-view bar); 11 px on the same line - a small mark inside a row or a small
      button (tier, shot time, 'shots', the Hits link); 13 px - a heading standing alone (special-mode warning, loading) */
@@ -39,7 +42,10 @@
   #countdown-n { display:block; font-size:40px; line-height:44px; font-weight:600; font-variant-numeric:tabular-nums; }
   /* 28.11: every slider in Bullba Hits' gold (--gold, web/rows.css - the one owner both pages load) */
   input[type=range] { accent-color:var(--gold); }
-  button { background:#262c33; color:var(--text); border:1px solid #3a434c; border-radius:4px; padding:3px 8px; font:inherit; cursor:pointer; }
+  /* 21.12 (the user on 1.65: the fields and buttons of the panels were solid at any panel opacity): a button or a field
+     lies on a panel, so it wears the TILE layer over it - its colour at --tile-s (Settings > panel opacity x tile shading),
+     the four states of web/rows.css; pressed (.on) keeps its solid fill, as every pressed thing does */
+  button { background:rgba(38,44,51,var(--tile-s)); color:var(--text); border:1px solid #3a434c; border-radius:4px; padding:3px 8px; font:inherit; cursor:pointer; }
   button.on { background:#4a3e1c; border-color:var(--accent); color:#fff; }
   /* 28.11 after 1.38 (the user: take the best of the two viewers, a switch where it is taste): Settings > style, the class
      ui-hits on the root (playback.js uiStyle) - Bullba Hits' look of four things, the rules below; without the class this
@@ -51,14 +57,19 @@
        labels        Hits' --muted (style.css .settings-grid label)
        buttons       Hits' colours and radius (style.css button,select; button:hover; the pressed .swap-roles) */
   html.ui-hits { --accent:var(--gold); }
-  :where(.ui-hits) button { background:#172330; border-color:#35475a; border-radius:5px; }
-  :where(.ui-hits) button:where(:hover) { background:#263749; }
-  :where(.ui-hits) button.on { background:#302b23; border-color:var(--gold); color:var(--gold); }
+  :where(.ui-hits) button { background:var(--ctl-fill); border-color:var(--ctl-frame); border-radius:5px; }
+  :where(.ui-hits) button:where(:hover) { background:var(--ctl-fill-hover); }
+  :where(.ui-hits) button.on { background:var(--ctl-press); border-color:var(--ctl-frame-press); color:var(--gold); }
   :where(.ui-hits) input[type=checkbox] { accent-color:var(--gold); }
   :where(.ui-hits) label { color:var(--muted); }
   /* N9 (19.11, the user: the battle choice was white): every select dark, closed and open, in Bullba Hits' control colours
      (style.css button, select); the list a native select opens outside the game too (color-scheme, option) */
-  select { color:var(--text); background:#172330; border:1px solid #35475a; border-radius:4px; padding:2px 4px; font:inherit; }
+  /* 21.12 (the user on 1.65: the select fields stayed solid at any panel opacity): the field wears the tile layer over its
+     panel (--ctl-fill = --tile), the four states of web/rows.css - hover lighter, open (aria-expanded, host.js) the gold
+     frame. The list a native select opens outside the game is drawn by the browser as a window of its own, with nothing
+     of the page behind it: its options stay solid (#172330). In the game host.js draws that list as .choice-list (below) */
+  select { color:var(--text); background:var(--ctl-fill); border:1px solid var(--ctl-frame); border-radius:4px; padding:2px 4px; font:inherit; }
+  select:hover { background-color:var(--ctl-fill-hover); border-color:var(--ctl-frame-hover); }
   select option, select optgroup { color:var(--text); background:#172330; }
   :where(.ui-hits) select { border-radius:5px; }
   /* 28.11 after 1.38 (Bullba Hits' read-out, style.css .hatch-row output): the value beside a slider in a fixed width, its
@@ -106,13 +117,23 @@
   /* 30.11 after 1.45: a Map row kept apart for the surroundings switch off and on (playback.js surroundSets) */
   /* team lists as in the game's battle screen: own team down the left edge, the enemy down the right edge */
   /* Z16 (23.11): 160 px (was 200) - a row is two lines (vehicle, player), so it needs only the longer of the two */
-  /* --vt-col (29.11 after 1.44, the user: preview step "larger"): the width of the tier and class column - tier 23 + gap 3
-     + class 16 + gap 3 - the one owner of the player line's indent under the name (rows.css .vt-player) */
-  .tlist { position:absolute; top:8px; width:160px; overflow:auto; font-size:12px; line-height:16px; --vt-col:45px; }
-  /* R6: the tier numeral of a team row is a mark of its own size (rows.css keeps Bullba Hits' own 10 px); 29.11 after 1.44
-     the tier and the class icon larger (13 px, 16x16) */
-  .tlist .vehicle-tile.compact .vt-tier { min-width:23px; font-size:13px; line-height:16px; }
-  .tlist .vehicle-tile.compact .vt-class { width:16px; height:16px; }
+  /* THE TEAM TILE'S COLUMN (21.12, the user): at the tile's outer end (the own list's left, the enemy list's right) a
+     narrow column holds the tier and, under it, the class icon - stacked, one per line; the vehicle's name and the player
+     stand beside it in the second column (the compact tile's .vt-line is dissolved into the tile's grid, so hit-rows.js's
+     markup stays as it is). --vt-col: that column's width (the widest tier, VIII at 13 px, about 21 px), the one owner
+     of where the flag starts (shots-panel.css .tlist .veh-tile::before: after the column, so an emblem on the flag never
+     mixes with the tier). R6: the tier numeral of a team row is a mark of its own size (rows.css keeps Bullba Hits' own
+     10 px); 29.11 after 1.44 the tier and the class icon larger (13 px, 16x16) */
+  .tlist { position:absolute; top:8px; width:160px; overflow:auto; font-size:12px; line-height:16px; --vt-col:23px; }
+  .tlist .vehicle-tile.compact { display:grid; grid-template-columns:var(--vt-col) minmax(0,1fr); grid-template-rows:16px 16px; column-gap:4px; align-items:center; }
+  .tlist .vehicle-tile.compact .vt-line { display:contents; }
+  .tlist .vehicle-tile.compact .vt-tier { grid-column:1; grid-row:1; min-width:0; text-align:center; font-size:13px; line-height:16px; }
+  .tlist .vehicle-tile.compact .vt-class { grid-column:1; grid-row:2; justify-self:center; width:16px; height:16px; }
+  .tlist .vehicle-tile.compact .vt-name { grid-column:2; grid-row:1; min-width:0; }
+  .tlist .vehicle-tile.compact .vt-player { grid-column:2; grid-row:2; padding:0; }
+  .tlist.enemy .vehicle-tile.compact { grid-template-columns:minmax(0,1fr) var(--vt-col); }
+  .tlist.enemy .vehicle-tile.compact .vt-tier, .tlist.enemy .vehicle-tile.compact .vt-class { grid-column:2; }
+  .tlist.enemy .vehicle-tile.compact .vt-name, .tlist.enemy .vehicle-tile.compact .vt-player { grid-column:1; text-align:right; }
   /* the room a team list may take; the shots panel beside it (top at the list's top) is held to the same bottom */
   #list-own { left:8px; }
   #list-enemy { right:8px; }
@@ -120,8 +141,8 @@
      written by playback.js from the column's own size; 0 while both are off */
   #list-own, .shots-panel[data-side=own] { max-height:calc(100% - 72px); }
   #list-enemy, .shots-panel[data-side=enemy] { max-height:calc(100% - 112px - var(--br-h, 0px)); }
-  /* round 10: a row = the nickname and the vehicle at its two edges; the row's background is its HP bar (.fill, the
-     team's colour, half transparent, as wide as the HP left; from the outer edge in the mirrored enemy list) */
+  /* round 10: a row = the nickname and the vehicle at its two edges. 21.12 (BACKLOG 207, the user): no HP fill behind the
+     tile any more - the tile's team stripe is the HP gauge (rows.css .tlist .veh-tile[data-side], --hp from renderList) */
   /* N9, N10 (19.11): the row holds the vehicle's tile and, beside it, the 'shots' button; the tile is Bullba Hits' pressable
      tile (style.css .vehicle-row, rows.css .hit): a frame always, gold over a filled background while followed */
   /* Z16 (23.11): the tile is Hits' vehicle tile in two lines (rows.css .vehicle-tile.compact.two-line: tier, class, vehicle;
@@ -131,28 +152,24 @@
   /* 29.11 after 1.42 (the user: one look for every clickable thing, rows.css --ctl-*); 29.11 after 1.43 (the user: defined
      states, one look each - rows.css "the four states"): the frame on three sides (the side stripe kept); hover - the
      lighter frame, and the lighter background below (after the grey looks, which it covers); followed = pressed (the one
-     gold); 'linked' - the vehicle of the shots list's row under the pointer - the hover's background, its frame as it is
-     (1.43's gold frame rejected) */
-  .veh-tile { position:relative; isolation:isolate; flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:4px; padding:1px 4px; cursor:pointer; border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius); overflow:hidden; }
+     gold); 'linked' - the vehicles of the shot under the pointer - and the hover: shots-panel.css "THE LINKED LOOK"
+     (21.12; 1.43's gold frame rejected). --ctl-pad-r: the right padding that the linked look's thicker right edge takes
+     its room from, so nothing in the tile moves */
+  .veh-tile { position:relative; isolation:isolate; flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:4px; --ctl-pad-r:4px; padding:1px var(--ctl-pad-r) 1px 4px; cursor:pointer; border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius); overflow:hidden; }
   .veh-tile:hover { border-top-color:var(--ctl-frame-hover); border-right-color:var(--ctl-frame-hover); border-bottom-color:var(--ctl-frame-hover); }
   .veh.follow .veh-tile { border-top-color:var(--ctl-frame-press); border-right-color:var(--ctl-frame-press); border-bottom-color:var(--ctl-frame-press); background-color:var(--ctl-press); }
-  .veh .fill { position:absolute; top:0; bottom:0; left:0; width:100%; background:rgba(106,168,81,.32); pointer-events:none; }
-  .tlist.enemy .veh .fill { left:auto; right:0; background:rgba(192,86,74,.34); }
-  .veh.own .fill { background:rgba(208,170,82,.36); }
   .tlist.enemy .veh, .tlist.enemy .veh-tile { flex-direction:row-reverse; }
   .veh .nm { position:relative; flex:1 1 auto; min-width:0; text-shadow:0 1px 1px #000; }
   .veh .nm .vt-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-  .tlist.enemy .veh .nm .vt-line { flex-direction:row-reverse; }
-  .tlist.enemy .veh .nm .vt-tier { text-align:right; }
-  .tlist.enemy .veh .nm .vt-player { padding-left:0; padding-right:var(--vt-col); text-align:right; }
   /* THE TILE'S STATE MARK (29.11 after 1.42, the user; playback.js tileState/STATE_ICON): in the place the shot arrow had,
      at the tile's inner edge, its room kept always (nothing in the tile moves when it comes); a small drawing, its words in
-     its tooltip (outWhy): on the minimap only (spotted beyond the draw range), not spotted (no place), destroyed (a red
-     cross); a vehicle drawn in the world has none. The grey look (.out) and the dead look (.dead) come from the same state */
+     its tooltip (outWhy): on the minimap only (spotted beyond the draw range), not spotted (no place), destroyed (a
+     cross; 21.12, BACKLOG 207, the user's pick M2: a muted red at a stroke of 1.5, no longer glaring); a vehicle drawn in
+     the world has none. The grey look (.out) and the dead look (.dead) come from the same state */
   .veh-state { position:relative; flex:0 0 12px; width:12px; height:12px; align-self:center; color:#8a949e; cursor:help; }
   .veh-state svg { display:block; width:12px; height:12px; filter:drop-shadow(0 1px 1px #000); }
   .veh-state[data-state=minimap] { color:#9fb4c8; }
-  .veh-state[data-state=dead] { color:var(--red); }
+  .veh-state[data-state=dead] { color:#c0766e; }
   .veh-state::after { content:""; position:absolute; left:-3px; top:-3px; width:18px; height:18px; }
   .veh-state:not([data-state]), .veh-state[data-state=world] { cursor:inherit; pointer-events:none; }
   .veh.out .veh-tile { background-color:rgba(12,14,16,calc(.417*var(--solo-s))); }
@@ -160,10 +177,8 @@
   .veh.dead .veh-tile { background-color:rgba(12,14,16,calc(.347*var(--solo-s))); }
   .veh.dead .nm, .veh.dead .vt-player { color:var(--dim); }
   .veh.follow.out .veh-tile, .veh.follow.dead .veh-tile { background-color:var(--ctl-press); }
-  .veh:not(.follow) .veh-tile:hover, .veh.linked:not(.follow) .veh-tile { background-color:var(--ctl-fill-hover); }
-  /* 29.11 after 1.44 (the user): a linked tile (both vehicles of the shot under the pointer, playback.js pointShot) is linked
-     whole - its shots button takes the same background, unless its list is open (pressed) */
-  .veh.linked .sp-btn:not(.on) { background-color:var(--ctl-fill-hover); }
+  /* the hover and the linked look of a tile (and of its shots button while linked): playback/shots-panel.css "THE LINKED
+     LOOK", the one rule (21.12, BACKLOG 206) */
   /* THE SHOT CHIPS (29.11 after 1.42, the user; playback.js paintChips, the model shots-panel.js chips): a strip beside each
      team list on the scene's side (.tchips - a box of its own: the list scrolls and clips), one slot per row at its row's
      height (placeChips), the chips in a row in it, the newest nearest the tile; nothing of the strip but the chips takes the
@@ -175,12 +190,13 @@
   .tchips { position:absolute; z-index:2; width:200px; overflow:hidden; pointer-events:none; }
   .chip-row { position:absolute; left:0; right:0; display:flex; align-items:center; gap:2px; }
   .tchips.enemy .chip-row { flex-direction:row-reverse; }
-  .veh-chip { pointer-events:auto; display:flex; align-items:baseline; gap:2px; min-height:0; height:18px; padding:0 4px; font:inherit; font-size:11px; line-height:16px;
+  .veh-chip { pointer-events:auto; display:flex; align-items:baseline; gap:2px; min-height:0; height:18px; --ctl-pad-r:4px; padding:0 var(--ctl-pad-r) 0 4px; font:inherit; font-size:11px; line-height:16px;
     font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--text); background:var(--ctl-fill-solo); border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius);
     text-shadow:0 1px 1px #000; cursor:pointer; opacity:var(--fade, 1); transition:opacity .25s linear; }
   /* .hot (29.11 after 1.44, the user): the chip of the shot under the pointer beside both its vehicles' tiles - the full
-     hover look, as if the pointer were on each (playback.js pointShot, shots-panel.js chips' focus) */
-  .veh-chip:hover, .veh-chip.hot { background:var(--ctl-fill-hover); border-color:var(--ctl-frame-hover); opacity:1; }
+     hover look, as if the pointer were on each (playback.js pointShot, shots-panel.js chips' focus) - whole here, its
+     colours and edge bar from shots-panel.css "THE LINKED LOOK" (21.12, BACKLOG 206) */
+  .veh-chip:hover, .veh-chip.hot { opacity:1; }
   .veh-chip .chip-dir { font-size:12px; }
   .veh-chip .chip-fig { font-weight:600; }
   .veh-chip .chip-fig.none { font-weight:400; opacity:.8; }
@@ -203,6 +219,16 @@
   #replay-home[hidden] { display:none; }
   #follow-note { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:3px 10px; border-radius:4px; background:var(--panel); color:#f0d890; font-size:12px; pointer-events:none; z-index:5; }
   #follow-note[hidden] { display:none; }
+  /* 21.12 (BACKLOG 166): the sign of the first person from a vehicle - what the view is, and Leave (playback.js fpBar) */
+  #fp-bar { position:absolute; left:50%; top:72px; transform:translateX(-50%); display:flex; align-items:center; gap:10px; max-width:calc(100% - 520px); padding:3px 4px 3px 10px; border-radius:4px; background:var(--panel); color:#f0d890; font-size:12px; z-index:5; }
+  #fp-bar[hidden] { display:none; }
+  #fp-bar .fp-words { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #fp-bar button { flex:none; padding:2px 8px; }
+  /* 21.12: its button in the followed vehicle's row (playback.js fpButton) - the shots button's look (shots-panel.css
+     .sp-btn) with an eye for its picture; the other rows do not show it */
+  .veh:not(.follow) .fp-btn { display:none; }
+  .veh .fp-btn::before { -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M.8 6S2.9 2.4 6 2.4 11.2 6 11.2 6 9.1 9.6 6 9.6.8 6 .8 6z' fill='none' stroke='%23000' stroke-width='1.3'/%3E%3Ccircle cx='6' cy='6' r='1.8' fill='%23000'/%3E%3C/svg%3E") center/contain no-repeat;
+    mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M.8 6S2.9 2.4 6 2.4 11.2 6 11.2 6 9.1 9.6 6 9.6.8 6 .8 6z' fill='none' stroke='%23000' stroke-width='1.3'/%3E%3Ccircle cx='6' cy='6' r='1.8' fill='%23000'/%3E%3C/svg%3E") center/contain no-repeat; }
   /* Z10 (23.11): a star that cannot act now is aria-disabled, not disabled - a disabled button gets no pointer events, so its
      tooltip (why it is off) could not be shown; the look of viewer.css's :disabled */
   .battle-option-keep[aria-disabled=true] { color:var(--muted); cursor:default; }
@@ -211,9 +237,11 @@
   .settings-actions { display:flex; justify-content:flex-end; margin-top:16px; }
   .settings-actions button { min-height:34px; padding:7px 11px; }
   /* the game's browser: host.js draws a select's list as a DOM list (style.css .choice-list, in this page's colours) */
-  .choice-list { position:fixed; z-index:1000; display:flex; flex-direction:column; max-height:50vh; overflow:auto; background:#172330; border:1px solid #35475a; border-radius:6px; box-shadow:0 10px 30px #000a; padding:4px; }
-  .choice-item { flex:none; text-align:left; font:inherit; color:var(--text); background:transparent; border:0; border-radius:4px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
-  .choice-item:hover, .choice-item:focus-visible { background:#233446; outline:none; }
+  /* 21.12 (the user on 1.65): the list is a panel of its own over the page (--panel, panel opacity) and its items tiles on
+     it (--ctl-fill, tile shading), hover lighter - the four states of web/rows.css */
+  .choice-list { position:fixed; z-index:1000; display:flex; flex-direction:column; max-height:50vh; overflow:auto; background:var(--panel); border:1px solid var(--ctl-frame); border-radius:6px; box-shadow:0 10px 30px #000a; padding:4px; }
+  .choice-item { flex:none; text-align:left; font:inherit; color:var(--text); background:var(--ctl-fill); border:0; border-radius:4px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
+  .choice-item:hover, .choice-item:focus-visible { background:var(--ctl-fill-hover); outline:none; }
   .choice-item[aria-selected=true] { color:var(--gold); }
   select[aria-expanded=true] { border-color:var(--gold); }
   /* R4 (BACKLOG 112): the special-mode warning, in the middle over the view, above the lists and the panel */
@@ -232,12 +260,13 @@
 <div id="msg">Loading...</div>
 <div id="replay-home" role="listbox" aria-label="Battles" hidden></div>
 <div id="follow-note" hidden></div>
+<div id="fp-bar" hidden><span class="fp-words" title="First person&#10;The camera at the vehicle's gun, looking where the gun looks, as the battle plays.&#10;• Your own vehicle in the sniper view: the replay's own camera and zoom&#10;• Any other moment or vehicle: rebuilt from where the gun pointed - not what that player saw&#10;• Wheel: zoom&#10;• Drag, Esc or Leave: back to following the vehicle"></span><button type="button" id="fp-leave" title="Leave the first person&#10;Puts the camera back behind the vehicle, still following it.">Leave</button></div>
 <div id="countdown" hidden><span class="cd-words">The battle starts in</span><span id="countdown-n"></span></div>
 <!-- BACKLOG 171 (the user 12-13.12): the top line is ONE block in both pages, built by web/topline.js (playback.js
      buildTopLine). What stands here is this page's part of it: the quick-settings slot (the surroundings switch, foliage,
      team tint - each control with its id, stored value and handler as before), the keep-forever star beside the battle
      tile, the hidden battle select and the Settings content; the line takes them in at the start. -->
-<div id="tl-parts" hidden data-help-title="Help mode&#10;Click an element to get its help. Esc or this ? again leaves.&#10;&#10;Scene controls&#10;• Click a vehicle: follow it&#10;• Drag: orbit the camera&#10;• Right drag or Shift + drag: pan (stops following)&#10;• Wheel: zoom&#10;• W A S D: move the camera&#10;• R / F: raise / lower the camera&#10;• Space: play / pause&#10;• Click a team tile: follow its vehicle; again: stop&#10;• Click a tile's crosshair: its shots list, and follow it&#10;• Click a shot chip or a shots list row: its shot view; Esc leaves it&#10;• Wheel or arrows over a slider: one step" data-pick-title="Battle list&#10;Opens replay files, newest first, followed by Hits battles.&#10;• Stars manage replay retention here in Replays&#10;• Event gameplay asks for confirmation before opening" data-settings-title="Settings&#10;Opens or closes the settings, in blocks: Playback, Camera and shot view, Vehicles, Map, Surroundings, Panels, Replays.">
+<div id="tl-parts" hidden data-help-title="Help mode&#10;Click an element to get its help. Esc or this ? again leaves.&#10;&#10;Scene controls&#10;• Click a vehicle: follow it&#10;• Click the ground: turn the camera onto that point&#10;• Drag: orbit the camera&#10;• Right drag or Shift + drag: pan (stops following)&#10;• Wheel: zoom&#10;• W A S D: move the camera&#10;• R / F: raise / lower the camera&#10;• Space: play / pause&#10;• Click a team tile: follow its vehicle; again: stop&#10;• Double-click a vehicle or a team tile: first person from its gun; Esc leaves it&#10;• Click a tile's crosshair: its shots list, and follow it&#10;• Click a shot chip or a shots list row: its shot view; Esc leaves it&#10;• Wheel or arrows over a slider: one step" data-pick-title="Battle list&#10;Opens replay files, newest first, followed by Hits battles.&#10;• Stars manage replay retention here in Replays&#10;• Event gameplay asks for confirmation before opening" data-settings-title="Settings&#10;Opens or closes the settings, in blocks: Playback, Camera and shot view, Vehicles, Map, Surroundings, Panels, Replays.">
   <span class="tl-pair" id="tl-surround"><label title="Surroundings (experimental)&#10;Turns on or off everything drawn round the map, as the Surroundings block of Settings sets it.&#10;• off (default): the plain look - no sky, no fog, no far relief, the map fading into black&#10;• on: the sky, the fog and the far relief as chosen in Settings &gt; Surroundings&#10;• the Map settings marked ⇄ (haze, its reach and strength, outside, how far) are kept apart for off and on: a toggle brings back what was set in that state"><input type="checkbox" id="sw-surround"> surroundings</label></span>
   <span class="tl-pair" id="tl-foliage"><label title="Foliage&#10;Sets how much of the tree crowns and the bushes is drawn, to see vehicles inside them.&#10;• 1 (default): drawn whole; 0.75: a quarter of their pixels left out; 0: not drawn (far trees, flat pictures, go whole)&#10;• trunks and shadows stay as they are&#10;• the shot view draws at most 0.5 while it is open; the slider shows the value in force, and moving it there sets it">Foliage <input type="range" id="rng-foliage" min="0" max="1" step="0.05" value="1" style="width:56px"></label> <span id="foliage-v" class="dim val">1.00</span></span>
   <span class="tl-pair" id="tl-tint"><label title="Team tint&#10;Mixes each vehicle's colour toward its team's colour; its halo on the ground takes the same colour.&#10;• 0 (default): the vehicle colour alone, the team told by the marker over the vehicle and its row in the lists, as in the game&#10;• 1: the whole vehicle in its team's colour">team tint <input type="range" id="rng-tint" min="0" max="1" step="0.01" value="0" style="width:56px"></label> <span id="tint-v" class="dim val">0.00</span></span>
@@ -314,8 +343,11 @@
     </section>
     <section class="set-block" id="set-panels"><h3 class="set-title">Panels</h3>
       <div class="srow"><label title="Panel opacity&#10;How solid the backgrounds of all panels and tiles over the scene are, all alike: top line, settings, team lists, shots panel and its rows, shot bar, time bar, cost readout, destruction list, the follow note.&#10;• 55 % (default)&#10;• 100 %: solid, as before 1.30&#10;• lower: more of the view shows through; the text stays as it is">panel opacity <input type="range" id="rng-panel-a" min="0.2" max="1" step="0.05" value="0.55"></label> <span id="panel-a-v" class="dim val">55 %</span></div>
+      <!-- 21.12 (the user on 1.65): the shading a tile, a field or a button adds over its panel - its own strength against
+           the panel's (rows.css --tile-s = --panel-s x --tile-k); the things alone over the scene take it too (--solo-s) -->
+      <div class="srow sub"><label title="Tile shading&#10;How much darker the tiles, fields and buttons are than the panel they lie on: team tiles, shot rows and marks, battle menu rows, drop-down fields, buttons.&#10;• 100 % (default)&#10;• 0 %: only the panel's own shading&#10;• up to 200 %: twice the shading, at most solid&#10;• Panel opacity above sets the panels themselves">tile shading <input type="range" id="rng-tile-k" min="0" max="2" step="0.05" value="1"></label> <span id="tile-k-v" class="dim val">100 %</span></div>
       <!-- 29.11 after 1.44 (the user): the team tiles' nation flag, at the tiles' other look setting (panel opacity) -->
-      <div class="srow"><label title="Flag strength&#10;How strongly the nation flag shows behind the right part of each team tile.&#10;• 0: no flag; 1: the flag whole&#10;• 0.50 (default)&#10;• the vehicle, the player and the state mark stay over it">flag strength <input type="range" id="rng-flag-a" min="0" max="1" step="0.05" value="0.5"></label> <span id="flag-a-v" class="dim val">0.50</span></div>
+      <div class="srow"><label title="Flag strength&#10;How strongly the nation flag shows behind each team tile, at its outer end after the tier column.&#10;• 0: no flag; 1: the flag whole&#10;• 0.50 (default)&#10;• the vehicle, the player and the state mark stay over it">flag strength <input type="range" id="rng-flag-a" min="0" max="1" step="0.05" value="0.5"></label> <span id="flag-a-v" class="dim val">0.50</span></div>
       <div class="srow sub"><label title="Flag saturation&#10;How bright the colours of the team tiles' flags are.&#10;• 0: grey; 1: the flag's own colours&#10;• 0.50 (default)">saturation <input type="range" id="rng-flag-s" min="0" max="1" step="0.05" value="0.5"></label> <span id="flag-s-v" class="dim val">0.50</span></div>
       <!-- 28.11 after 1.38: the style switch - the hidden select holds the choice (remembered, restored and reset with the
            other settings, its handler playback.js uiStyle), the two buttons set it, as the speed buttons set #speed-value -->
@@ -405,6 +437,7 @@
 <script src="topline.js"></script>
 <script src="playback/shots-panel.js"></script>
 <script src="playback/shot-view.js"></script>
+<script src="playback/arenas.js"></script><script src="playback/map-list.js"></script>
 <script src="playback/playback.js"></script>
 <script src="tooltips.js"></script>
 </body>
