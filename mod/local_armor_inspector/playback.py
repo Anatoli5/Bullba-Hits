@@ -519,11 +519,13 @@ class Job(object):
 class MapJob(object):
     """The raw files of one map (map_raw.copy_steps into CFG/mapraw/<arena>/): the export thread's 'mapraw' job, asked for
     by the page when its IndexedDB lacks the map (Exporter.request_map_raw). `report` holds the copy's stage while it runs
-    (the page's progress line) and its counts after."""
+    (the page's progress line) and its counts after. `need`: only these resources of the set there, held back before
+    (map_raw.add_steps). No arena: the session's check of everything stored of the maps
+    (map_raw.check_steps, Exporter.queue_map_check). `times`: the work by the copy's stage."""
 
-    def __init__(self, folder, game, arena, held=None, resv=None, whole=False):
+    def __init__(self, folder, game, arena, held=None, resv=None, whole=False, sig=None, need=None):
         self.folder, self.game, self.arena = folder, game, arena
-        self.held, self.resv, self.whole = held, resv, whole
+        self.held, self.resv, self.whole, self.sig, self.need = held, resv, whole, sig, need
         self.name = arena
         self.began = TIMER()
         self.work = 0.0
@@ -536,20 +538,26 @@ class MapJob(object):
     def steps(self):
         started = TIMER()
         try:
-            for _ in map_raw.copy_steps(self.game, raw_root(self.folder), self.arena, self.report, self.held,
-                                            self.resv, self.whole):
-                self.lap('map', started)
+            for _ in (map_raw.check_steps(self.game, self.folder, self.sig, self.report) if not self.arena
+                      else map_raw.add_steps(self.game, raw_root(self.folder), self.arena, self.report, self.need, self.sig) if self.need
+                      else map_raw.copy_steps(self.game, raw_root(self.folder), self.arena, self.report, self.held,
+                                              self.resv, self.whole, self.sig)):
+                self.lap(self.report.get('stage'), started)
                 yield
                 started = TIMER()
-            self.lap('map', started)
-            self.outcome = 'made'
+            self.lap('writing', started)
+            self.outcome = 'checked' if not self.arena else 'added' if self.need else 'still the game\'s files, kept' if self.report.get('kept') else 'made'
         except Exception as error:
-            LOG.exception('Map raw files of %s not copied', self.arena)
+            LOG.exception('Map raw files of %s not copied', self.arena or '(the check of the stored maps)')
             self.error = W_MAP % ('%s: %s' % (type(error).__name__, error))
             self.outcome = 'failed'
 
     def lap(self, key, started):
         self.times[key] = self.times.get(key, 0.0) + (TIMER() - started)
+
+
+# The copy's stages (map_raw's report 'stage') as the log names them.
+MAP_STAGES = (('index', 'package table'), ('terrain', 'terrain'), ('objects', 'objects'), ('writing', 'writing'))
 
 
 class Unplayable(Exception):

@@ -953,7 +953,10 @@
   // opts: { gameplay, minimapFit: bool, cache: {get(key), put(key, value)} (per-resource products),
   //         have: {arena: record|null, relief: Float32Array|null, fit: cells|null}, keepLogL,
   //         maxTexture: the renderer's gl MAX_TEXTURE_SIZE (23.11; 4096 when absent) - the objects' atlas fits it,
-  //         extent: 'chunks' (29.11, BACKLOG 148: terrain, objects and plants to the chunks' end; keys MB.keys(.., extent)) }
+  //         extent: 'chunks' (29.11, BACKLOG 148: terrain, objects and plants to the chunks' end; keys MB.keys(.., extent)),
+  //         more(paths) -> Promise<manifest> (21.12, BACKLOG 225): the resources held back or copied in part that the build
+  //         needs after all, whole; the objects are then gone through again over the products made so far }
+  var MORE_MOST = 8;   // times: past them the build fails as without `more` (the page takes the whole set)
   // Round 9: the objects, plants and lookup are built here too (mapbuild9.js); the light map's footprints and the
   // minimap white balance read their placements from them.
   MB.build = async function (raw, opts) {
@@ -978,7 +981,14 @@
     t = now();
     var vb = visibilityBit(raw, opts.gameplay), md = mode(raw, A.modeHeights, opts.gameplay, vb.bit, arena, root);
     times.mode = now() - t;
-    var O = MB.buildObjects(raw, opts, box, bb, vb.bit, times), PL = O.placements;
+    for (var O = null, asked = 0; !O; asked++) {
+      try { O = MB.buildObjects(raw, opts, box, bb, vb.bit, times); } catch (e) {
+        if (!e.heldMissing || !opts.more || asked >= MORE_MOST) throw e;
+        var lack = MB.lacking(raw, opts.cache, e.heldMissing);
+        try { raw.extend(await opts.more(lack), lack); } catch (x) { throw e; }
+      }
+    }
+    var PL = O.placements;
     var mapRec = { arena: arena, gameplay: opts.gameplay, visibilityBit: vb.bit, visibilityBitSource: vb.source, mode: md, version: MB.VERSION,
       objects: O.objects, visual: O.visual, atlas: O.atlas, visualStats: O.visualStats, trees: O.trees, lookup: O.lookup };
     t = now(); var M = masks(PL, LG); times.masks = now() - t;

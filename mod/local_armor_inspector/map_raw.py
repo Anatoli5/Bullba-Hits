@@ -10,17 +10,18 @@ of global_am.dds and of the textures - a stored texture is read from its first w
 member of each terrain chunk). Written under CFG/mapraw/:
   <arena>/part-NNN.js + manifest.js   the arena's own inputs and every resource its objects and plants read (plant, visual
                                       model, havok, texture), PART_BYTES of raw bytes a part (MapRaw.put(name, base64)),
-                                      the manifest last (MapRaw.manifest); made in <arena>.tmp/ and renamed at the end
+                                      the manifest last (MapRaw.manifest; `sig`: the packages it is of); made in <arena>.tmp/ and renamed at the end
   index/                              the packages' directories as one sorted table (entries.bin: path hashes and
                                       the zip entries, Index), the terrain chunks' names (chunks.txt) and the references
-                                      found in resources (deps.json); made again only when a package's size or mtime
-                                      changed (a client update)
+                                      found in resources (deps3.txt, References); the table made again only when a
+                                      package's size or mtime changed (a client update)
 19.11 profile under the client's python27 on the stand: the per-resource files (two of them each) and the per-package text
 index were most of the 8-19 s the game spent; one table and few large parts replace them.
 """
 from __future__ import absolute_import
-import array, bisect, io, json, math, os, re, shutil, struct, sys, time, zlib, base64, binascii
+import array, bisect, io, json, logging, math, os, re, shutil, struct, sys, threading, time, zlib, base64, binascii
 
+LOG = logging.getLogger('local.armor_inspector')
 PART_BYTES = 8 << 20       # raw bytes per part script (~11 MB of base64 text)
 INDEX_VERSION = 3
 MANIFEST_VERSION = 7       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
@@ -34,6 +35,11 @@ SORT_BITS = 6              # the table sorted in 2**SORT_BITS runs, a run a step
 # Arenas whose minimap is a rendered top view: the page balances the global colour map on it (the trial's
 # mapbuild9.MINIMAP_RENDERED, one table on each side: web/playback/mapbuild9.js has the same).
 MINIMAP_RENDERED = ('05_prohorovka',)
+# 21.12 (BACKLOG 225): a member's zip header, its data and what of it is wanted come in ONE read of the package when they lie
+# within READ_AT_ONCE. In the game every file call gives the interpreter away and waits to get it back from the game's
+# thread, so the number of calls costs there what no stand shows (Westwall: 21 000 calls before, about 5 000 now).
+READ_AT_ONCE = 256 << 10
+RECENT_BYTES = 16 << 20    # of the resources read last, kept for their next use (Resources.bytes)
 COUNT = {'packages scanned (central directory read)': 0, 'index read': 0,
          'package files opened for reading': 0, 'members read': 0, 'bytes read from packages': 0}
 if sys.version_info[0] >= 3:
@@ -104,6 +110,8 @@ class Packages(object):
         self.cols = None
         self.chunk_names = None
         self.files = {}
+        self.starts = {}        # (package, local header offset) -> where the member's data starts, once read
+        self.lookups = None     # a dict: every path looked up from then on -> its CRC, None when no package has it
         if build:
             for _ in self.scan_steps(): pass
 
@@ -199,6 +207,11 @@ class Packages(object):
         """(package, entry) of a client path; entry = (lower path, local header offset, method, compressed size,
         size, crc32), or (None, None)."""
         low = path.lower()
+        found = self._find(low)
+        if self.lookups is not None: self.lookups[low] = found[1][5] if found[1] is not None else None
+        return found
+
+    def _find(self, low):
         key = path_key(low)
         h, l = key >> 32, key & 0xffffffff
         c = self.cols
@@ -230,19 +243,24 @@ class Packages(object):
         """Bytes [start, start + length) of a member (a stored member: read by offset; deflated: inflated whole)."""
         name, lho, method, csize, usize, crc = entry
         f = self._file(pkg)
-        f.seek(lho)
-        h = f.read(30)
-        nl, xl = struct.unpack_from('<HH', h, 26)
-        data_at = lho + 30 + nl + xl
         COUNT['members read'] += 1
-        if method == 0:
-            if length is None:
-                length = usize - start
-            f.seek(data_at + start)
-            b = f.read(length)
-        else:
-            f.seek(data_at)
-            b = zlib.decompressobj(-15).decompress(f.read(csize))
+        first = 0 if method else start
+        size = csize if method else usize - start if length is None else length
+        at, b = self.starts.get((pkg, lho)), None
+        if at is None:
+            # the header with the data after it; its extra field's length is known only from the header itself
+            near = first <= READ_AT_ONCE
+            f.seek(lho)
+            h = f.read(30 + len(name) + 64 + first + size if near else 30)
+            nl, xl = struct.unpack_from('<HH', h, 26)
+            at = self.starts[(pkg, lho)] = lho + 30 + nl + xl
+            lo = at - lho + first
+            if near and len(h) >= lo + size: b = h[lo:lo + size]
+        if b is None:
+            f.seek(at + first)
+            b = f.read(size)
+        if method:
+            b = zlib.decompressobj(-15).decompress(b)
             b = b[start:start + length] if length is not None else b[start:]
         COUNT['bytes read from packages'] += len(b)
         return b
@@ -257,15 +275,15 @@ class Parts(object):
     """The part scripts of one arena: a resource or an arena input goes into the current part, a part is written when
     the next would pass PART_BYTES. -> the part's number of each."""
 
-    def __init__(self, out_dir):
-        self.dir, self.cur, self.n, self.names, self.written = out_dir, [], 0, [], 0
+    def __init__(self, out_dir, names=()):
+        self.dir, self.cur, self.n, self.names, self.written = out_dir, [], 0, list(names), 0   # names: the parts there (add_steps)
         if not os.path.isdir(out_dir):
             os.makedirs(out_dir)
 
     def put(self, name, b):
         if self.cur and self.n + len(b) > PART_BYTES:
             self.flush()
-        self.cur.append(b'MapRaw.put(' + json.dumps(name).encode('ascii') + b',"' + base64.b64encode(b) + b'");\n')
+        self.cur += [b'MapRaw.put(' + json.dumps(name).encode('ascii') + b',"', binascii.b2a_base64(b)[:-1], b'");\n']
         self.n += len(b)
         return len(self.names)
 
@@ -287,16 +305,17 @@ def inner_member(pk, pkg, entry, member):
     tail = pk.read(pkg, entry, max(0, size - 4096), min(size, 4096))
     e = tail.rfind(b'PK\x05\x06')
     n, cd_size, cd_off = struct.unpack_from('<HII', tail, e + 10)
-    cd = pk.read(pkg, entry, cd_off, cd_size)
+    cd = tail[cd_off - size:e] if size - len(tail) <= cd_off else pk.read(pkg, entry, cd_off, cd_size)
     p = 0
     for _ in range(n):
         method, crc, csize, usize, nl, xl, cl = struct.unpack_from('<10xH4xIIIHHH', cd, p)
         lho = struct.unpack_from('<I', cd, p + 42)[0]
         name = cd[p + 46:p + 46 + nl].decode('utf-8')
         if name == member:
-            h = pk.read(pkg, entry, lho, 30)
+            h = pk.read(pkg, entry, lho, min(size - lho, 30 + nl + 64 + csize))
             hn, hx = struct.unpack_from('<HH', h, 26)
-            b = pk.read(pkg, entry, lho + 30 + hn + hx, csize)
+            b = h[30 + hn + hx:30 + hn + hx + csize]
+            if len(b) < csize: b = pk.read(pkg, entry, lho + 30 + hn + hx, csize)
             if method == 8:
                 b = zlib.decompressobj(-15).decompress(b)
             return b, crc
@@ -362,17 +381,22 @@ class Node(object):
                 yield e
 
 
+PARSED = [None, None]      # the file parsed last and its tree: a visual's three finders ask one after the other
+
+
 def packed_xml(data):
     """A BigWorld packed XML as Node tree; only string values are kept as text (the references are strings)."""
+    if PARSED[0] is not data: PARSED[:] = [data, packed_tree(data)]
+    return PARSED[1]
+
+
+def packed_tree(data):
     if not data.startswith(b'EN\xa1b\x00'):
         return None
-    names, pos = [], 5
-    while True:
-        end = data.index(b'\x00', pos)
-        if end == pos:
-            pos += 1
-            break
-        names.append(data[pos:end].decode('utf-8')); pos = end + 1
+    if data[5:6] == b'\x00': names, pos = [], 6
+    else:
+        end = data.index(b'\x00\x00', 5)
+        names, pos = data[5:end].decode('utf-8').split(u'\0'), end + 2
 
     def value(el, kind, a, b):
         if kind == 0:
@@ -638,11 +662,45 @@ KIND_V = 2             # the plant kind product's version in its key (mapbuild9.
 VIS_TEX_MAX = 512      # the visual models' textures (23.11, NOTEBOOK A6): atlas tiles sized to one texel density, up to 512 px (mapbuild9.js TILE_MAX)
 
 
+class References(object):
+    """The references found in the game's resources (index/deps3.txt: a line per resource, its key - path + zip crc -, a tab,
+    the value as JSON), for every map. A line is read as JSON when it is asked for and new ones are written after the old
+    (21.12, BACKLOG 225: one JSON of 15 MB was read whole at every copy and written whole at every copy that found one
+    reference - 0.47 s of 1.5 s on the stand, one step of 2.06 s in the game). A line cut short by a crash is passed over."""
+
+    def __init__(self, index_dir):
+        self.path = os.path.join(index_dir, 'deps3.txt')
+        try:
+            with open(self.path, 'rb') as f: raw = f.read()
+        except (IOError, OSError): raw = b''
+        self.whole = not raw or raw.endswith(b'\n')
+        lines = (raw if str is bytes else raw.decode('utf-8', 'replace')).split('\n')
+        self.kept = dict(line.split('\t', 1) for line in lines[:-1] if '\t' in line)
+        self.known, self.new = {}, []
+
+    def get(self, key):
+        got = self.known.get(key)
+        if got is None and key in self.kept:
+            try: got = self.known[key] = json.loads(self.kept[key])
+            except ValueError: del self.kept[key]
+        return got
+
+    def put(self, key, value):
+        self.known[key] = value
+        self.new.append(key)
+
+    def save(self):
+        if not self.new: return
+        text = u''.join(u'%s\t%s\n' % (key, json.dumps(self.known[key], separators=(',', ':'))) for key in self.new)
+        with open(self.path, 'ab') as f: f.write((b'' if self.whole else b'\n') + text.encode('utf-8'))
+        self.new = []
+
+
 class Resources(object):
     """The resources of one map (plants, visual models, havok, textures), each copied once into the arena's parts
     (Parts) under the name 'res:<path>' ('res:<path>@<px>' for a texture cut at another level than TEX_MAX); a
     resource's references (model parent and visual, a visual's textures, an atlas's first tile, a plant's textures) are
-    found once and kept in the index folder (deps.json, keyed by path + zip crc).
+    found once and kept in the index folder (References).
     `held`: the page's word on what its IndexedDB holds (19.11) - the FNV-1a hashes of its builder's product keys
     (mapbuild9.js Products.key: '<type>|<path>|<zip crc>[|<extra>]|<resv>'); a resource whose every product the builder
     would read is held is listed in the manifest (path, crc, held) but not copied. The rock shader's inputs are read raw
@@ -651,15 +709,11 @@ class Resources(object):
     def __init__(self, pk, parts, index_dir, held=None, resv=None, whole_only=False):
         self.pk, self.parts, self.whole_only = pk, parts, whole_only
         self.held, self.resv = held or set(), resv
-        self.deps_path = os.path.join(index_dir, 'deps2.json')   # 2: packed XML kinds 4, 5 read (19.11)
-        self.deps = {}
-        if os.path.isfile(self.deps_path):
-            try: self.deps = json.loads(read_text(self.deps_path))
-            except ValueError: self.deps = {}
-        self.deps_changed = False
+        self.deps = References(index_dir)
         self.entries = {}       # lower path -> manifest entry
         self.found = {}         # lower path -> (package, entry)
-        self.last = (None, None)  # the last whole resource read: its references are found on the same bytes
+        self.recent, self.order, self.kept = {}, [], 0   # the whole resources read last (RECENT_BYTES): lower path -> bytes
+        self.told = {}          # a product key -> does the page hold it
         self.count = dict(resources=0, bytesRead=0, bytesRaw=0, depsFromCache=0, depsFound=0, texturesCut=0, held=0,
                           heldSourceBytes=0)
 
@@ -676,9 +730,14 @@ class Resources(object):
             return False
         for k in cover:
             alts = k if isinstance(k, tuple) else (k,)
-            if not any(a is not None and fnv(a) in self.held for a in alts):
+            if not any(a is not None and self.holds(a) for a in alts):
                 return False
         return True
+
+    def holds(self, key):
+        got = self.told.get(key)
+        if got is None: got = self.told[key] = fnv(key) in self.held
+        return got
 
     def lod_cover(self, vs):
         """The products of one visual LOD (mapbuild9.js lodInfo, lodGeometry): its groups and its geometry."""
@@ -699,19 +758,24 @@ class Resources(object):
 
     def bytes(self, path):
         low = path.lower()
-        if self.last[0] == low:
-            return self.last[1]
+        b = self.recent.get(low)
+        if b is not None:
+            return b
         pkg, e = self.entry(path)
         b = self.pk.read(pkg, e)
         self.count['bytesRead'] += len(b)
-        self.last = (low, b)
+        self.recent[low] = b
+        self.order.append(low)
+        self.kept += len(b)
+        while self.kept > RECENT_BYTES and len(self.order) > 1:
+            self.kept -= len(self.recent.pop(self.order.pop(0)))
         return b
 
     def texture(self, path, size):
         """A texture's levels from the first no larger than `size` px down (dds_slice): a stored member is read from
-        that level on, its header first; a deflated one whole."""
+        that level on, its header first; a deflated or a small one whole."""
         pkg, e = self.entry(path)
-        if e[2] == 0:
+        if e[2] == 0 and e[4] > READ_AT_ONCE:
             head = self.pk.read(pkg, e, 0, min(e[4], 148))
             cut = dds_cut(head, size)
             if cut is not None:
@@ -727,13 +791,15 @@ class Resources(object):
         mip levels from TEX_MAX px down) or the largest level wanted in px (19.11, the rock stage: a cell of an atlas at
         ROCK_SIZE); a texture already added with smaller levels is copied again with the larger ones (another name).
         `cover`: the builder's products made of it (covered); when the page holds them all, it is listed, not copied - a
-        later use the page does not hold copies it after all."""
+        later use the page does not hold copies it after all, and one it does hold leaves a copy made for another use
+        (21.12, BACKLOG 225: a rock's atlas, copied for the rock shader that reads its bytes, was turned into a held one by
+        the next model with the same texture as its colour - the build then asked for the whole map again)."""
         low = path.lower()
         size = (TEX_MAX if texture is True else int(texture)) if texture else None
         held = self.covered(cover)
         if low in self.entries:
             old = self.entries[low]
-            if old is None or (old.get('held') and held):
+            if old is None or held:
                 return old
             if not old.get('held') and not old.get('sparse') and (size is None or old.get('slice', TEX_MAX) >= size):
                 return old
@@ -792,7 +858,7 @@ class Resources(object):
             self.count['held'] += 1
             self.count['heldSourceBytes'] += e[4]
             return ent
-        whole = None if e[2] == 0 else self.bytes(path)
+        whole = self.small(path)
         b = b''.join(self.pk.read(pkg, e, o, n) if whole is None else whole[o:o + n] for o, n in ranges)
         name = 'res:' + low
         ent = dict(path=low, crc=e[5], name=name, part=self.parts.put(name, b), size=len(b), sourceSize=e[4],
@@ -805,6 +871,11 @@ class Resources(object):
         self.entries[low] = ent
         return ent
 
+    def small(self, path):
+        """A resource of which only pieces are wanted, whole: a deflated one, or one a single read brings; else None."""
+        e = self.entry(path)[1]
+        return self.bytes(path) if e[2] or e[4] <= READ_AT_ONCE else None
+
     def refs(self, path, find, kind=None, cover=None):
         """Cached references of a resource (find(bytes) -> [paths]); the resource itself is added first (`cover` as
         add's). `kind` names another finder of the same resource (its own cache entry)."""
@@ -812,25 +883,27 @@ class Resources(object):
         if ent is None:
             return []
         key = '%s|%08x' % (ent['path'], ent['crc']) + ('|' + kind if kind else '')
-        if key in self.deps:
+        out = self.deps.get(key)
+        if out is not None:
             self.count['depsFromCache'] += 1
-            return self.deps[key]
+            return out
         out = find(self.bytes(path))
-        self.deps[key] = out
-        self.deps_changed = True
+        self.deps.put(key, out)
         self.count['depsFound'] += 1
         return out
 
     def save(self):
-        if self.deps_changed:
-            write_text(self.deps_path, json.dumps(self.deps, sort_keys=True))
+        self.deps.save()
+        PARSED[:] = [None, None]
 
 
 def fnv(text):
     """FNV-1a 32 of a text's characters (mapbuild.js MB.fnv, the page's digest of its product keys)."""
     h = 0x811c9dc5
-    for c in text:
-        h = ((h ^ ord(c)) * 0x01000193) & 0xffffffff
+    try: codes = bytearray(text.encode('ascii') if not isinstance(text, bytes) else text)
+    except UnicodeError: codes = [ord(c) for c in text]
+    for c in codes:
+        h = ((h ^ c) * 0x01000193) & 0xffffffff
     return h
 
 
@@ -1042,7 +1115,7 @@ def visual_groups(b):
 
 def lod_info(R, vs):
     """(textured triangles, ranges of the primitives file lodInfo reads) of one visual LOD, or None when it has no visual
-    or no primitives (lodInfo: null). Kept in deps.json by both files' CRCs."""
+    or no primitives (lodInfo: null). Kept with the references by both files' CRCs."""
     pkg, pe = R.entry(vs + '.primitives_processed')
     ve = R.entry(vs + '.visual_processed')[1]
     if pe is None or ve is None:
@@ -1052,7 +1125,7 @@ def lod_info(R, vs):
     if got is None:
         groups = R.refs(vs + '.visual_processed', visual_groups, 'groups', cover=[R.key('lod', vs + '.visual_processed', pe[5])])
         size = pe[4]
-        whole = None if pe[2] == 0 else R.bytes(vs + '.primitives_processed')
+        whole = R.small(vs + '.primitives_processed')
 
         def read(o, n):
             return R.pk.read(pkg, pe, o, n) if whole is None else whole[o:o + n]
@@ -1085,8 +1158,8 @@ def lod_info(R, vs):
             n, ig = heads[pname]
             ntri.append([[gi, (max(0, min(n, ig[gi][0] + ig[gi][1] * 3) - ig[gi][0]) // 3) if gi < len(ig) else None]
                          for gi, _, _ in gl])
-        got = R.deps[key] = dict(ntri=ntri, ranges=sorted(set(tuple(r) for r in ranges)))
-        R.deps_changed = True
+        got = dict(ntri=ntri, ranges=sorted(set(tuple(r) for r in ranges)))
+        R.deps.put(key, got)
     groups = R.refs(vs + '.visual_processed', visual_groups, 'groups', cover=[R.key('lod', vs + '.visual_processed', pe[5])])
     total, used = 0, set()
     for (vname, pname, gl), counts in zip(groups, got['ntri']):
@@ -1462,25 +1535,96 @@ def manifest_path(root, arena):
     return os.path.join(root, arena, 'manifest.js')
 
 
-def manifest_current(root, arena):
-    """True when the arena's raw set is there in this module's format (its manifest's first bytes say so)."""
+def manifest_head(arena, sig=None):
+    """The manifest's first text; `sig` (21.12, backlog 223): the packages' signature the set was made or checked under."""
+    return ('MapRaw.manifest({"arena":%s,"version":%d,' % (json.dumps(arena), MANIFEST_VERSION)
+            + ('"sig":%s,' % json.dumps(sig) if sig else ''))
+
+
+def manifest_text(arena, sig, manifest):
+    # not sort_keys: Python 2 then writes it by its Python encoder, ten times the time of the C one
+    return (manifest_head(arena, sig) + json.dumps(manifest, separators=(',', ':'))[1:] + ');\n').encode('utf-8')
+
+
+def manifest_current(root, arena, sig=None):
+    """True when the arena's raw set is there in this module's format (its manifest's first bytes say so) and, with `sig`
+    given, was made or checked under those packages."""
     path = manifest_path(root, arena)
     try:
-        with open(path, 'rb') as f: head = f.read(64)
+        with open(path, 'rb') as f: head = f.read(256)
     except (IOError, OSError):
         return False
-    return head.startswith(b'MapRaw.manifest({"arena":') and (b'"version":%d' % MANIFEST_VERSION) in head
+    if sig: return head.startswith(manifest_head(arena, sig).encode('ascii'))
+    return head.startswith(b'MapRaw.manifest({"arena":') and (b'"version":%d,' % MANIFEST_VERSION) in head
+
+
+CHUNK_FILE = re.compile(r'^spaces/[^/]+/[0-9a-f]{8}o\.cdata_processed\Z')
+
+
+def chunk_list(paths):
+    """A recipe's '?chunks/<arena>' value: the terrain chunks among `paths` (map-store.js chunkList, the same text)."""
+    return u'|'.join(sorted(p for p in (q.lower() for q in paths) if CHUNK_FILE.match(p)))
+
+
+def recipe_of(man):
+    """What a raw set was copied from: {client path: CRC, or None for one looked for and not there}, with its terrain
+    chunks' list (map-store.js recipe, the same). scenario.json has no package: it is made from space.bin and the prefabs
+    `lookups` names (21.12; a set copied before has none)."""
+    out = dict((e['path'].lower(), e['crc']) for e in man.get('files') or [] if e.get('pkg'))
+    out.update((e['path'].lower(), e['crc']) for e in man.get('res') or [])
+    if not out: return {}
+    out['?chunks/' + man['arena']] = chunk_list(out)
+    out.update(man.get('lookups') or {})
+    return out
+
+
+def recipe_matches(pk, arena, recipe):
+    """THE rule of what is stored of a map - its raw set and its built map in the shared store alike (21.12, backlog 221;
+    the page's: map-store.js fresh): True when every file of `recipe` ({path: CRC or None} or its pairs) is what the
+    packages hold now and the arena has the same terrain chunks."""
+    want = dict(recipe or ())
+    if not want: return False
+    chunks = want.pop('?chunks/' + arena, None)
+    if chunks is None: chunks = chunk_list(want)
+    if chunks != chunk_list(pk.chunks(arena)): return False
+    for path, crc in want.items():
+        found = pk.find(path)[1]
+        if (found[5] if found is not None else None) != crc: return False
+    return True
+
+
+def argument(text):
+    """The value a data script hands its function: Name.call({...});"""
+    return json.loads(text[text.index('(') + 1:text.rindex(')')])
+
+
+def set_matches(pk, root, arena):
+    """True when every file the arena's raw set was copied from (the held ones too) is what the packages hold now
+    (recipe_matches)."""
+    if not manifest_current(root, arena): return False
+    try: man = argument(read_text(manifest_path(root, arena)))
+    except ValueError: return False
+    return recipe_matches(pk, arena, recipe_of(man))
+
+
+def stamp_set(root, arena, sig):
+    """The checked set's manifest marked with the packages' signature."""
+    path = manifest_path(root, arena)
+    text = read_text(path)
+    write_text(path, re.sub(r'^MapRaw\.manifest\(\{"arena":"[^"]*","version":\d+,(?:"sig":"[^"]*",)?',
+                            lambda m: manifest_head(arena, sig), text, count=1))
 
 
 OLD_RES = 'res'                         # 1.11's per-resource files (<hash>-<name>.js + .size): parts replaced them in 1.12
-OLD_INDEX = ('.pkg.idx', 'deps.json')   # in index/: 1.11's per-package text index and its references (deps2.json now)
+# in index/: 1.11's per-package text index, and the references as they were kept before deps3.txt (21.12)
+OLD_INDEX = ('.pkg.idx', 'deps.json', 'deps2.json')
 
 
 def stale_sets(root):
     """What under `root` (CFG/mapraw) is never read again, as paths relative to it: the arenas whose raw set has a
     manifest of another format (a request copies the set anew), and the leftovers of 1.11's format (21.12, BACKLOG 140):
-    the whole res/ folder and, in index/, the per-package <pkg>.pkg.idx files and deps.json - index/'s own files
-    (entries.bin, packages.json, chunks.txt, deps2.json) are today's package table and stay."""
+    the whole res/ folder and, in index/, the per-package <pkg>.pkg.idx files, deps.json and deps2.json - index/'s own
+    files (entries.bin, packages.json, chunks.txt, deps3.txt) are today's package table and references and stay."""
     try: names = os.listdir(root)
     except OSError: return []
     out = [n for n in names if n not in (OLD_RES, 'index') and not n.endswith('.tmp')
@@ -1488,32 +1632,67 @@ def stale_sets(root):
     if os.path.isdir(os.path.join(root, OLD_RES)): out.append(OLD_RES)
     try: old = os.listdir(os.path.join(root, 'index'))
     except OSError: old = []
-    out.extend(os.path.join('index', n) for n in old if n.endswith(OLD_INDEX[0]) or n == OLD_INDEX[1])
+    out.extend(os.path.join('index', n) for n in old if n.endswith(OLD_INDEX[0]) or n in OLD_INDEX[1:])
     return sorted(out)
 
 
+OWN_FOLDERS = ('mapraw', 'mapstore')    # CFG/<these>: the only folders anything of a map is deleted in
+
+
+def remove_inside(root, path):
+    """One file under `root` (CFG/mapraw or CFG/mapstore) deleted for good -> its bytes (the user's word 21.12: files of
+    maps that will never be used are not kept in recycle/). Raises ValueError, nothing deleted, for another root, a path
+    that is not a file, or one that resolves outside `root` ('..', a link)."""
+    root, full = os.path.abspath(root), os.path.abspath(path)
+    base, real = os.path.normcase(os.path.realpath(root)), os.path.normcase(os.path.realpath(full))
+    if (os.path.basename(root) not in OWN_FOLDERS or not os.path.isfile(full) or not real.startswith(base + os.sep)
+            or not os.path.normcase(full).startswith(os.path.normcase(root) + os.sep)):
+        raise ValueError('not a file of the stored maps: %s' % path)
+    size = os.path.getsize(full)
+    os.remove(full)
+    return size
+
+
+SET_FILE = re.compile(r'^(manifest\.js|part-\d+\.js|[0-9a-f]{8}-[0-9a-f]{8}-.+\.js(\.size)?)(\.tmp)?\Z')
+
+
 def remove_set(root, arena):
-    """The arena's raw set removed (the page holds the map built from it). True when there was one."""
+    """The arena's raw set (or 1.11's res/) deleted for good: the files the mod writes there, one folder deep and no
+    deeper, then the folder; anything else in it stays, with its folder. -> bytes, 0 when there was none."""
     path = os.path.join(root, arena)
-    if not os.path.isdir(path): return False
-    shutil.rmtree(path)
-    return True
+    if not os.path.isdir(path): return 0
+    size, names = 0, os.listdir(path)
+    # the manifest first: a deletion stopped half way leaves no set that looks whole
+    for name in sorted(names, key=lambda n: (n != 'manifest.js', n)):
+        if SET_FILE.match(name): size += remove_inside(root, os.path.join(path, name))
+    if os.listdir(path): LOG.warning('Map raw files: %s keeps files that are not the mod\'s', path)
+    else: os.rmdir(path)
+    return size
 
 
-def copy_steps(client, root, arena, report, held=None, resv=None, whole=False):
+def copy_steps(client, root, arena, report, held=None, resv=None, whole=False, sig=None):
     """The whole copy of one arena into `root` (CFG/mapraw): the package table, the arena's own inputs, the resources of
     its objects and plants the page does not hold (`held`, `resv`: Resources), the parts and the manifest. A generator
     (the export thread's slices); `report` gets the counts, and while it runs 'stage' with 'done' and 'total' (the
     page's progress line). `whole`: every resource whole and none held back (the page's second asking, after its build
-    needed one of them: MB.HeldMissing)."""
+    needed one of them: MB.HeldMissing). `sig`: the packages' signature (store_signature) - a set already there whose files
+    are still the packages' is kept and marked with it (report 'kept'), not copied (not `whole`)."""
     started = time.time()
     for key in COUNT: COUNT[key] = 0
     index_dir = os.path.join(root, 'index')
     target = os.path.join(root, arena)
     temp = target + '.tmp'
-    if os.path.isdir(temp): shutil.rmtree(temp)
+    remove_set(root, arena + '.tmp')
     report.update(stage='index', done=0, total=0)
     pk = Packages(client, index_dir, build=False)
+    if not whole and manifest_current(root, arena):
+        for _ in pk.scan_steps(): yield
+        if set_matches(pk, root, arena):
+            yield
+            if sig: stamp_set(root, arena, sig)
+            report.update(stage='ready', arena=arena, seconds=round(time.time() - started, 3), kept=True)
+            return
+        yield
     parts = Parts(temp)
     files = []
 
@@ -1522,8 +1701,10 @@ def copy_steps(client, root, arena, report, held=None, resv=None, whole=False):
         m.update(src)
         files.append(m)
     try:
-        for _ in pk.scan_steps(): yield
-        found = {}
+        if pk.cols is None:
+            for _ in pk.scan_steps(): yield
+            yield
+        found, pk.lookups = {}, {}
         report.update(stage='terrain')
         for _ in collect(pk, arena, arena in MINIMAP_RENDERED, put, found): yield
         R = Resources(pk, parts, index_dir, None if whole else held, resv, whole_only=whole)
@@ -1539,14 +1720,58 @@ def copy_steps(client, root, arena, report, held=None, resv=None, whole=False):
     yield
     manifest = dict(files=files, parts=parts.names,
                     res=[e for k, e in sorted(R.entries.items()) if e], made=time.strftime('%Y-%m-%d %H:%M:%S'))
-    js = ('MapRaw.manifest({"arena":%s,"version":%d,' % (json.dumps(arena), MANIFEST_VERSION)
-          + json.dumps(manifest, separators=(',', ':'), sort_keys=True)[1:] + ');\n')
-    write_bytes(os.path.join(temp, 'manifest.js'), js.encode('utf-8'))
-    if os.path.isdir(target): shutil.rmtree(target)
-    os.rename(temp, target)
+    # what was looked up besides: files not there, the scenarios' prefabs - a change in them is the map's too
+    known = recipe_of(dict(manifest, arena=arena))
+    manifest['lookups'] = dict((p, crc) for p, crc in pk.lookups.items() if p not in known)
+    yield
+    js = manifest_text(arena, sig, manifest)
+    write_bytes(os.path.join(temp, 'manifest.js'), js)
+    yield
+    remove_set(root, arena)
+    if os.path.isdir(target):   # something in it is not the mod's: the set goes in beside it, its manifest last
+        for name in sorted(os.listdir(temp), key=lambda n: (n == 'manifest.js', n)):
+            replace_file(os.path.join(temp, name), os.path.join(target, name))
+        os.rmdir(temp)
+    else: os.rename(temp, target)
     report.update(stage='ready', arena=arena, seconds=round(time.time() - started, 3), files=len(files),
                   parts=len(parts.names), written=parts.written + len(js), resources=dict(R.count),
                   rawBytes=sum(f['size'] for f in files), counts=dict(COUNT), scenarios=found.get('scenarios') or {})
+
+
+def add_steps(client, root, arena, report, paths, sig):
+    """The resources `paths` of the arena's set, held back or copied in part, copied whole after all: into parts after the
+    set's own, the manifest replaced last (21.12, BACKLOG 225: the page's build needed them - only they are asked for, not
+    the whole map again). Raises ValueError when the set is not of these packages or names no such resource: the page then
+    asks for the whole. A texture gets every level the builder could read of it (VIS_TEX_MAX)."""
+    started = time.time()
+    if not manifest_current(root, arena, sig): raise ValueError('no map files of these packages to add to')
+    man = argument(read_text(manifest_path(root, arena)))
+    entries = dict((e['path'], e) for e in man['res'])
+    report.update(stage='objects', done=0, total=len(paths))
+    pk = Packages(client, os.path.join(root, 'index'), build=False)
+    try:
+        for _ in pk.scan_steps(): yield
+        parts = Parts(os.path.join(root, arena), man['parts'])
+        R = Resources(pk, parts, os.path.join(root, 'index'), whole_only=True)
+        yield
+        for path in paths:
+            old = entries.get(path.lower())
+            new = R.add(path, texture=VIS_TEX_MAX if path.lower().endswith('.dds') else False) if old else None
+            if new is None or new['crc'] != old['crc']: raise ValueError('not a resource of the set: %s' % path)
+            old.clear()
+            old.update(new)
+            report['done'] += 1
+            yield
+    finally:
+        pk.close()
+    report.update(stage='writing')
+    parts.flush()
+    man['parts'] = parts.names
+    for key in ('arena', 'version', 'sig'): man.pop(key, None)
+    js = manifest_text(arena, sig, man)
+    write_bytes(manifest_path(root, arena), js)
+    report.update(stage='ready', arena=arena, seconds=round(time.time() - started, 3), added=len(paths),
+                  parts=len(parts.names), written=parts.written + len(js), resources=dict(R.count), counts=dict(COUNT))
 
 
 # ---- the shared store of prepared maps (18.12.2026, web/map-store.js; outputs/shared-map-store-design-2026-12-18.md) ----
@@ -1576,18 +1801,132 @@ def store_signature(client):
     return '%08x%08x' % (_fnv(text, 0x811c9dc5), _fnv(text, 0x1234567))
 
 
-def write_store_packages(client, cfg, version=None):
-    """CFG/mapstore/packages.js: MapStore.packages({sig, client, at}) - how the game's page tells a stored map made under
-    these packages (the page cannot read the packages itself). Written once a game session, off the game thread."""
-    sig = store_signature(client)
+# The store's documents and packages.js are written by two threads of the mod (page_upload's own, the export thread).
+STORE_LOCK = threading.RLock()
+
+
+def write_packages(cfg, **more):
+    """CFG/mapstore/packages.js: MapStore.packages({sig, client, at, maps, checked}) - `sig` the packages' signature, by
+    which the game's page tells a stored map of these packages (it cannot read them); `maps` the arenas with a document
+    (the page cannot list the folder either); `checked` the signature check_steps went through everything under. `more`
+    over what the file says already."""
     folder = os.path.join(cfg, STORE_FOLDER)
-    if not os.path.isdir(folder): os.makedirs(folder)
-    text = 'MapStore.packages(%s);\n' % json.dumps({'sig': sig, 'client': version, 'at': int(time.time())}, sort_keys=True)
     path = os.path.join(folder, 'packages.js')
-    temp = path + '.tmp'
-    with open(temp, 'wb') as f: f.write(text.encode('ascii'))
-    replace_file(temp, path)
+    with STORE_LOCK:
+        if not os.path.isdir(folder): os.makedirs(folder)
+        try: info = argument(read_text(path))
+        except (IOError, OSError, ValueError): info = {}
+        info.update(more, at=int(time.time()), maps=stored_maps(cfg))
+        temp = path + '.tmp'
+        with open(temp, 'wb') as f: f.write(('MapStore.packages(%s);\n' % json.dumps(info, sort_keys=True)).encode('ascii'))
+        replace_file(temp, path)
+
+
+def stored_maps(cfg):
+    """The arenas that have a document in the shared store."""
+    try: names = os.listdir(os.path.join(cfg, STORE_FOLDER, 'maps'))
+    except OSError: return []
+    return sorted(n[:-3] for n in names if re.match(r'^[0-9a-z_]{1,80}\.js\Z', n))
+
+
+def write_store_packages(client, cfg, version=None):
+    """packages.js of this game session (write_packages), off the game thread -> the packages' signature."""
+    sig = store_signature(client)
+    write_packages(cfg, sig=sig, client=version)
     return sig
+
+
+def check_due(cfg, sig):
+    """Has check_steps something to do: the packages are not those it last went through everything under, or a set of an
+    older format lies there. An ordinary start has nothing: what was stored since was made or checked under `sig`."""
+    try: checked = argument(read_text(os.path.join(cfg, STORE_FOLDER, 'packages.js'))).get('checked')
+    except (IOError, OSError, ValueError): checked = None
+    return checked != sig or bool(stale_sets(os.path.join(cfg, 'mapraw')))
+
+
+def doc_path(cfg, arena):
+    return os.path.join(cfg, STORE_FOLDER, 'maps', arena + '.js')
+
+
+def check_document(pk, cfg, arena, sig):
+    """One stored map against the packages (recipe_matches): a variant whose files are still the game's is marked with
+    `sig` - the page's mark and an opening both go by it (map-store.js fresh) -, one whose files changed, or whose pack is
+    gone, leaves the document with the packs only it needs; a document with none left is deleted. -> (variants marked,
+    variants taken out)"""
+    path = doc_path(cfg, arena)
+    with STORE_LOCK:
+        doc = argument(read_text(path))
+        packs, variants, recipes = doc.get('packs') or {}, doc.get('variants') or {}, doc.get('recipes') or {}
+        for pid in list(packs):
+            if not os.path.isfile(os.path.join(cfg, STORE_FOLDER, 'packs', pid + '.js')): del packs[pid]
+        held = set(k for p in packs.values() for k in p['keys'])
+        matched, marked, out, need = {}, 0, 0, set()
+        for name, v in list(variants.items()):
+            whole = [k for k in (v['keys'].get('arena'), v['keys'].get('map'), v['keys'].get('fit')) if k] + (v.get('kinds') or [])
+            ok = all(k in held for k in whole)
+            if ok and v.get('sig') != sig:
+                rid = v.get('recipe')
+                if not isinstance(rid, list): rid, recipe = rid, recipes.get(rid)
+                else: rid, recipe = name, rid
+                if rid not in matched: matched[rid] = recipe_matches(pk, arena, recipe)
+                ok = matched[rid]
+                if ok: v['sig'] = sig; marked += 1
+            if ok: need.update(whole + (v.get('res') or []))
+            else: del variants[name]; out += 1
+        if not variants: remove_inside(os.path.join(cfg, STORE_FOLDER), path)
+        elif marked or out:
+            for pid in list(packs):
+                if not need.intersection(packs[pid]['keys']): del packs[pid]
+            for rid in list(recipes):
+                if not any(v.get('recipe') == rid for v in variants.values()): del recipes[rid]
+            doc['gen'] = (doc.get('gen') or 0) + 1
+            temp = path + '.tmp'
+            write_bytes(temp, ('MapStore.arena(%s);\n' % json.dumps(doc, separators=(',', ':'))).encode('ascii'))
+            replace_file(temp, path)
+    return marked, out
+
+
+def check_steps(client, cfg, sig, report):
+    """Everything stored of the maps against the game's files, once a session (21.12, backlog 221): each document of the
+    shared store (check_document) and each raw set (set_matches: marked or deleted), the sets of an older format
+    (stale_sets) deleted, then the packs no document names (page_upload.sweep_packs). Nothing stored of a map whose files
+    changed is kept: no page would take it. A generator (a map or a set a step); `report` gets the counts."""
+    from .page_upload import sweep_packs
+    root = os.path.join(cfg, 'mapraw')
+    report.update(stage='check', marked=0, removed=[], bytes=0, packs=0)
+    for name in stale_sets(root):
+        path = os.path.join(root, name)
+        report['bytes'] += remove_set(root, name) if os.path.isdir(path) else remove_inside(root, path)
+        report['removed'].append(name.replace(os.sep, '/'))
+        yield
+    pk = Packages(client, os.path.join(root, 'index'), build=False)
+    try:
+        for _ in pk.scan_steps(): yield
+        for arena in stored_maps(cfg):
+            try:
+                marked, out = check_document(pk, cfg, arena, sig)
+                report['marked'] += marked
+                if out: report['removed'].append('%s (built, %d)' % (arena, out))
+            except Exception:
+                LOG.warning('Map store: the document of %s not checked; left as it is', arena, exc_info=True)
+            yield
+        for arena in sorted(os.listdir(root)):
+            if not manifest_current(root, arena) or manifest_current(root, arena, sig): continue
+            if set_matches(pk, root, arena):
+                yield
+                stamp_set(root, arena, sig)
+                report['marked'] += 1
+            else:
+                report['bytes'] += remove_set(root, arena)
+                report['removed'].append(arena + ' (files)')
+            yield
+    finally:
+        pk.close()
+    packs, size = sweep_packs(os.path.join(cfg, STORE_FOLDER))
+    report['packs'] = packs
+    report['bytes'] += size
+    write_packages(cfg, checked=sig)
+    report.update(stage='ready')
 
 
 def replace_file(temp, path):

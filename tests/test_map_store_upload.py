@@ -81,22 +81,22 @@ class MapStoreUploadTests(unittest.TestCase):
         self.assertEqual(self.send('../../evil.js', b'x')['state'], 'failed')
         self.assertFalse(os.path.exists(os.path.join(self.cfg, 'evil.js')))
 
-    def test_packs_no_document_names_go_to_recycle_never_deleted(self):
+    def test_packs_no_document_names_are_deleted(self):
         packs = self.store('packs')
         os.makedirs(packs)
         for pid, age in (('aaaaaaaa1', 3600), ('bbbbbbbb1', 3600), ('cccccccc1', 10)):
             path = os.path.join(packs, pid + '.js')
             with open(path, 'wb') as f: f.write(b'p' * 1000)
             os.utime(path, (self.now[0] - age, self.now[0] - age))
-        # another arena's document names a: it stays; b is named by nobody and old: recycled; c is young: left
+        # another arena's document names a: it stays; b is named by nobody and old: deleted; c is young: left
         os.makedirs(self.store('maps'))
         with open(self.store('maps', 'other.js'), 'w') as f:
             f.write('MapStore.arena(%s);\n' % json.dumps({'v': 1, 'arena': 'other', 'packs': {'aaaaaaaa1': {'keys': ['x']}}}))
         self.assertEqual(self.uploads.sweep(now=self.now[0]), (1, 1000))
         self.assertEqual(sorted(os.listdir(packs)), ['aaaaaaaa1.js', 'cccccccc1.js'])
-        self.assertTrue(os.path.isfile(os.path.join(self.cfg, 'recycle', 'mapstore', 'packs', 'bbbbbbbb1.js')))
-        self.assertIn('1 packs no map names any more moved to recycle (0.0 MB)', self.lines[-1])
-        # a document that cannot be read: nothing moved
+        self.assertFalse(os.path.exists(os.path.join(self.cfg, 'recycle')))
+        self.assertIn('1 packs no map names any more deleted (0.0 MB)', self.lines[-1])
+        # a document that cannot be read: nothing deleted
         with open(self.store('maps', 'broken.js'), 'w') as f: f.write('MapStore.arena({not json')
         os.utime(os.path.join(packs, 'cccccccc1.js'), (self.now[0] - 3600, self.now[0] - 3600))
         self.assertEqual(self.uploads.sweep(now=self.now[0]), (0, 0))
@@ -110,7 +110,8 @@ class MapStoreUploadTests(unittest.TestCase):
         doc = {'v': 1, 'arena': 'b', 'gen': 1, 'packs': {}, 'variants': {}}
         self.assertEqual(self.send('maps/b.js', ('MapStore.arena(%s);\n' % json.dumps(doc)).encode('ascii'))['state'], 'done')
         self.assertFalse(os.path.exists(old))
-        self.assertTrue(os.path.isfile(os.path.join(self.cfg, 'recycle', 'mapstore', 'packs', 'dddddddd1.js')))
+        self.assertFalse(os.path.exists(os.path.join(self.cfg, 'recycle')))
+        with open(self.store('packages.js')) as f: self.assertIn('"maps": ["b"]', f.read(), 'the page is told which maps are stored')
 
     def test_the_signature_is_the_pages(self):
         game = os.path.join(self.temp.name, 'game')

@@ -445,7 +445,7 @@ def _handle_web_command(command, ctx):
     'replayLimit' is the replay limit's mode: on or off ('on') and how many replays ('limit', BACKLOG 107);
     'replayRetire' answers for a game mode the client update removed ('transition', 'group', 'answer' move / keep / later,
     'includeKept'; 18.12, mode_retirement);
-    'mapRaw' asks for a map's raw files ('arena', 'held', 'resv', 'whole') and 'playbackReport' brings the player's
+    'mapRaw' asks for a map's raw files ('arena', 'held', 'resv', 'need', 'whole') and 'playbackReport' brings the player's
     report of an opening ('report') - both the 3D replay player's (19.11), answered through notify_page.
     None of them may cost the game thread more than a flag (a resize goes out on the next tick).
     """
@@ -518,7 +518,8 @@ def _handle_web_command(command, ctx):
                     _warn_once('map-arena', 'Bullba Hits page command: no arena in %r', arena)
                     return
                 _player_request('mapraw', {'arena': str(arena), 'held': str(held) if held else None,
-                                           'resv': str(resv)[:16] if resv else None, 'whole': getattr(command, 'whole', None) is True})
+                                           'resv': str(resv)[:16] if resv else None, 'whole': getattr(command, 'whole', None) is True,
+                                           'need': getattr(command, 'need', None)})
                 return
             report = getattr(command, 'report', None)
             if not isinstance(report, dict):
@@ -722,11 +723,13 @@ def web_handlers():
             answer = Field(type=basestring)
             includeKept = Field(type=bool)
             # 'mapRaw' (19.11): the map whose raw files the player's builder needs, the FNV-1a hashes of the products its
-            # IndexedDB holds (base64 of u32 LE) and their version, whether to copy all of it; 'playbackReport': the
+            # IndexedDB holds (base64 of u32 LE) and their version, the resources its build
+            # needed after all, whether to copy all of it; 'playbackReport': the
             # page's one report of an opening (an object of plain values).
             arena = Field(type=basestring)
             held = Field(type=basestring)
             resv = Field(type=basestring)
+            need = Field(type=list)
             whole = Field(type=bool)
             report = Field(type=dict)
             # 'playbackVehicles' (19.11): [{type, descr}] - the battle's types with no vehicle file and their descriptors.

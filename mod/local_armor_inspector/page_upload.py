@@ -43,7 +43,7 @@ STALE = 60.0
 REPORT_KEYS = ('chunkChars', 'sentChunks', 'sendMs', 'ackMedian', 'ackMax', 'ackTimeouts', 'replies', 'replyVia',
                'replyMedian', 'state', 'statusMs', 'listen', 'error', 'compression', 'next')
 REPORT_TEXT = 160
-# A map store pack no document names is moved to recycle only when it is at least this old (seconds).
+# A map store pack no document names is deleted only when it is at least this old (seconds).
 SWEEP_AGE = 600.0
 # A map store file's last line: its name in the store (web/map-store.js uploadTo).
 MAPSTORE_NAME = re.compile(r'/\*mapstore:(packs/[0-9a-f]{9,24}\.js|maps/([0-9a-z_]{1,80})\.js)\*/\s*\Z')
@@ -65,6 +65,40 @@ def valid_chunk(chunk):
     if not digest or not DIGEST.match(str(digest)): return 'no digest'
     if not isinstance(data, (type(u''), type(b''), str)) or len(data) > MAX_CHUNK_CHARS: return 'no data'
     return None
+
+
+def sweep_packs(store, now=None, emit=None):
+    """The packs of `store` (CFG/mapstore) NO arena's document names any more (a map whose files changed, a variant
+    replaced, an interrupted publication's leftovers) deleted for good (map_raw.remove_inside; the user's word 21.12: not
+    kept in recycle); a pack younger than SWEEP_AGE is left (a browser outside the game may be publishing its document
+    still). Any document that cannot be read stops the sweep: nothing deleted. -> (files, bytes) deleted."""
+    from .map_raw import STORE_LOCK, argument, read_text, remove_inside
+    maps, packs = os.path.join(store, 'maps'), os.path.join(store, 'packs')
+    if not os.path.isdir(packs): return 0, 0
+    moved = size = 0
+    with STORE_LOCK:
+        named = set()
+        try:
+            for name in os.listdir(maps) if os.path.isdir(maps) else ():
+                if name.endswith('.js'): named.update((argument(read_text(os.path.join(maps, name))).get('packs') or {}).keys())
+            names = os.listdir(packs)
+        except Exception:
+            LOG.warning('Bullba Hits map store: the documents not all readable; no pack deleted', exc_info=True)
+            return 0, 0
+        now = time.time() if now is None else now
+        for name in sorted(names):
+            path = os.path.join(packs, name)
+            if not name.endswith('.js') or name[:-3] in named: continue
+            try:
+                if now - os.path.getmtime(path) < SWEEP_AGE: continue
+                size += remove_inside(store, path)
+                moved += 1
+            except Exception:
+                LOG.warning('Bullba Hits map store: pack %s not deleted', name, exc_info=True)
+    if moved:
+        (emit or (lambda line: LOG.info('%s', line)))(
+            'Bullba Hits map store: %d packs no map names any more deleted (%.1f MB)' % (moved, size / 1e6))
+    return moved, size
 
 
 def _median(values):
@@ -190,7 +224,7 @@ class Uploads(object):
     def store_file(self, item, path):
         """A map store file into place by the name its last line gives (MAPSTORE_NAME). Raises on a refusal (the upload
         then fails with the reason)."""
-        from .map_raw import replace_file
+        from .map_raw import STORE_LOCK, replace_file, write_packages
         with open(path, 'rb') as f:
             f.seek(max(0, item['size'] - 160))
             tail = f.read().decode('ascii', 'replace')
@@ -220,9 +254,11 @@ class Uploads(object):
         doc = json.loads(text[text.index('(') + 1:text.rindex(')')])
         arena = m.group(2)
         if doc.get('arena') != arena: raise ValueError('the document of %r named %s' % (doc.get('arena'), name))
-        lost = [pid for pid in (doc.get('packs') or {}) if not os.path.isfile(os.path.join(self.store, 'packs', pid + '.js'))]
-        if lost: raise ValueError('%d of its packs are not in the store (%s)' % (len(lost), ', '.join(sorted(lost)[:3])))
-        replace_file(path, target)
+        with STORE_LOCK:
+            lost = [pid for pid in (doc.get('packs') or {}) if not os.path.isfile(os.path.join(self.store, 'packs', pid + '.js'))]
+            if lost: raise ValueError('%d of its packs are not in the store (%s)' % (len(lost), ', '.join(sorted(lost)[:3])))
+            replace_file(path, target)
+            write_packages(os.path.dirname(self.store))
         run['closed'] = True
         self.emit('Bullba Hits map store: %s published from the game\'s page - %d files, %.1f MB, %d chunks in %.1f s from '
                   'the first chunk to the document (%d packs already there); the longest chunk: written in %s ms, %s ms '
@@ -232,36 +268,7 @@ class Uploads(object):
         self.sweep()
 
     def sweep(self, now=None):
-        """The packs NO arena's document names any more (a variant replaced after a client update, an interrupted
-        publication's leftovers) to CFG/recycle/mapstore/packs/ (battle_store.recycle: moved, never deleted); a pack
-        younger than SWEEP_AGE is left (a browser outside the game may be publishing its document still). Any document
-        that cannot be read stops the sweep: nothing moved. -> (files, bytes) moved."""
-        from .battle_store import recycle
-        maps, packs = os.path.join(self.store, 'maps'), os.path.join(self.store, 'packs')
-        named = set()
-        try:
-            for name in os.listdir(maps):
-                if not name.endswith('.js'): continue
-                with open(os.path.join(maps, name), 'rb') as f: text = f.read().decode('utf-8')
-                named.update((json.loads(text[text.index('(') + 1:text.rindex(')')]).get('packs') or {}).keys())
-            names = os.listdir(packs)
-        except Exception:
-            LOG.warning('Bullba Hits map store: the documents not all readable; no pack moved', exc_info=True)
-            return 0, 0
-        now = time.time() if now is None else now
-        moved = size = 0
-        for name in sorted(names):
-            path = os.path.join(packs, name)
-            if not name.endswith('.js') or name[:-3] in named: continue
-            try:
-                if now - os.path.getmtime(path) < SWEEP_AGE: continue
-                size += recycle(os.path.dirname(self.store), path)
-                moved += 1
-            except Exception:
-                LOG.warning('Bullba Hits map store: pack %s not moved to recycle', name, exc_info=True)
-        if moved:
-            self.emit('Bullba Hits map store: %d packs no map names any more moved to recycle (%.1f MB)' % (moved, size / 1e6))
-        return moved, size
+        return sweep_packs(self.store, now, self.emit)
 
     def report(self, upload, page):
         """The page's report of one upload: the line, and the upload is forgotten."""

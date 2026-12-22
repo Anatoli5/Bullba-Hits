@@ -122,6 +122,8 @@
       if (dirs.has(path)) return dirs.get(path);
       var pn = parent(path), q = dir(pn[0], p).then(function (d) { return d ? find(pn[0], d, pn[1], 'directory', p) : null; });
       dirs.set(path, q);
+      // a folder not there is not remembered: the page's first saved map makes it (21.12, backlog 198)
+      q.then(function (d) { if (!d && dirs.get(path) === q) dirs.delete(path); }, function () { dirs.delete(path); });
       return q;
     }
     function fileHandle(path, p) {

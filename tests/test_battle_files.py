@@ -15,7 +15,6 @@ import unittest
 
 from mod.local_armor_inspector import battle_store as B
 from mod.local_armor_inspector import hit_archive as H
-from mod.local_armor_inspector import map_raw
 from mod.local_armor_inspector.exporter import Exporter, read_data_file, write_data
 from mod.local_armor_inspector.replay_library import Library
 
@@ -29,7 +28,6 @@ STARRED = '300-ffffffffffff'    # an old battle whose replay was kept forever: s
 RECENT = '900-111111111111'     # no replay (its copy failed) but newer than the oldest replay: stays
 FILE = 'f-0123456789abcdef'     # a replay file's battle (no recorder battle), its file gone, old, archived: goes
 
-CURRENT_INDEX = ('entries.bin', 'packages.json', 'chunks.txt', 'deps2.json')   # today's package table (map_raw.Packages)
 
 STARTS = {INSIDE: T + 100, NEWER: T + 200, CUT: T - 100, OLD: T - 90 * 86400, UNARCHIVED: T - 80 * 86400,
           STARRED: T - 70 * 86400, RECENT: T + 150, FILE: T - 60 * 86400}
@@ -53,17 +51,6 @@ class BattleFilesFollowTheReplay(unittest.TestCase):
             for path in B.battle_files(self.cfg, name, every=True):
                 if '.wotstream' in path: continue
                 put(path)
-        # Map raw sets: one of today's manifest, one of an old format (02_malinovka, version 3).
-        put(map_raw.manifest_path(os.path.join(self.cfg, 'mapraw'), '01_karelia'),
-            ('MapRaw.manifest({"arena":"01_karelia","version":%d,"files":[]});\n' % map_raw.MANIFEST_VERSION).encode())
-        put(map_raw.manifest_path(os.path.join(self.cfg, 'mapraw'), '02_malinovka'),
-            b'MapRaw.manifest({"arena":"02_malinovka","version":3,"files":[]});\n')
-        put(os.path.join(self.cfg, 'mapraw', '02_malinovka', 'part-0.bin'))
-        # 1.11's leftovers (21.12): res/ and, in index/, the per-package .pkg.idx and deps.json; index/'s own files stay.
-        put(os.path.join(self.cfg, 'mapraw', 'res', '0027c190-a4df2886-Basket_01.model.js'))
-        put(os.path.join(self.cfg, 'mapraw', 'res', '0027c190-a4df2886-Basket_01.model.js.size'))
-        for name in ('01_karelia.pkg.idx', 'shared_content.pkg.idx', 'deps.json') + CURRENT_INDEX:
-            put(os.path.join(self.cfg, 'mapraw', 'index', name))
         # The replays: three marked files under a limit of 2 (CUT the oldest), the starred one unmarked.
         files = {CUT: 'bh_cut.wotreplay', INSIDE: 'bh_inside.wotreplay', NEWER: 'bh_newer.wotreplay'}
         for name, file in files.items():
@@ -127,27 +114,13 @@ class BattleFilesFollowTheReplay(unittest.TestCase):
             self.assertEqual(set(json.loads(handle.read().decode())['battles']), stay)
         with open(os.path.join(self.cfg, 'replay', 'index.json'), 'rb') as handle:
             self.assertEqual(set(json.loads(handle.read().decode())['battles']), stay)
-        # The old-format map set to recycle, today's stays.
-        self.assertFalse(os.path.exists(os.path.join(self.cfg, 'mapraw', '02_malinovka')))
-        self.assertTrue(os.path.isfile(os.path.join(self.cfg, 'recycle', 'mapraw', '02_malinovka', 'part-0.bin')))
-        self.assertTrue(map_raw.manifest_current(os.path.join(self.cfg, 'mapraw'), '01_karelia'))
-        # 1.11's leftovers to recycle; today's package table stays.
-        mapraw, recycled = os.path.join(self.cfg, 'mapraw'), os.path.join(self.cfg, 'recycle', 'mapraw')
-        self.assertFalse(os.path.exists(os.path.join(mapraw, 'res')))
-        self.assertTrue(os.path.isfile(os.path.join(recycled, 'res', '0027c190-a4df2886-Basket_01.model.js.size')))
-        self.assertEqual(sorted(os.listdir(os.path.join(mapraw, 'index'))), sorted(CURRENT_INDEX))
-        self.assertEqual(sorted(os.listdir(os.path.join(recycled, 'index'))),
-                         ['01_karelia.pkg.idx', 'deps.json', 'shared_content.pkg.idx'])
-        self.assertTrue(any('res, index/ old files: 3' in line for line in logs), logs)
         # One line with the counts and megabytes.
         self.assertTrue(any('Battle files: 3 battles' in line and 'MB' in line for line in logs), logs)
         # The hit archive is never touched.
         self.assertEqual(len(H.Archive(os.path.join(self.cfg, 'archive')).battle_ids), len(STARTS) - 1)
-        # Again: nothing more to move, and the map check of a new session finds nothing either.
+        # Again: nothing more to move.
         self.exporter.queue_battle_files()
         self.assertFalse(self.exporter.run_battle_files_job())
-        self.assertEqual(map_raw.stale_sets(mapraw), [])
-        self.assertEqual(map_raw.stale_sets(os.path.join(self.temp.name, 'absent')), [])
 
     def test_nothing_moves_with_the_limit_off(self):
         Library(self.replays, self.cfg).set_mode(False)

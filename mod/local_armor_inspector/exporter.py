@@ -45,7 +45,10 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.67'
+VERSION = '1.68'
+# A resource the page's map build asks for by name (request_map_raw 'need'), and the most of them in one asking.
+MAP_RESOURCE = re.compile(r'^[0-9a-z_][0-9a-z_ .()&+\'/-]{1,250}\Z')
+MAP_NEED_MOST = 2000
 RESOURCE = re.compile(r'^(?:[A-Za-z0-9_-]+/)?vehicles/[A-Za-z0-9_/-]+\.(?:model|havok)\Z')
 IDENTIFIER = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
 # The interface icons of the aim configuration (equipment, perks, shells) ship with the page in web/icons
@@ -251,6 +254,13 @@ REPLAY_PUBLISHED = 4
 # the slice ends early for a battle, a drag, a command of the page or the mod closing; after it the game gets its share
 # (SWEEP_SHARE) of the time the slice took, with no cap.
 BATTLE_SLICE = 0.1
+MAP_STEPS_KNOWN = 8    # a slice of the map's copy takes another step when it can last as long as the longest of these last ones
+# The stages of an opening the page reports (playback.js report), as its log line names them, in the order they run.
+OPENING_STAGES = (('waitMod', 'waiting for the mod'), ('copy', 'of it the map\'s files copied'), ('copyAgain', 'copied again'),
+                  ('loadRaw', 'map files read'), ('buildMap', 'map built'), ('keepMap', 'map kept by the page'),
+                  ('storeRead', 'map read from the store'), ('idbRead', 'map read from IndexedDB'), ('buildBattle', 'battle built'),
+                  ('sceneBuild', 'scene built'), ('impostors', 'plant pictures'), ('total', 'ready after'),
+                  ('publish', 'then published into the store'))
 MAP_NOTE_EVERY = 0.5   # seconds between two progress notes of a map's copy to the player page (run_map_job)
 # What the game's own thread felt while a page's job ran (GameStall): its tick every STALL_TICK s, kept going STALL_GRACE s
 # after the page's request until the export thread takes the job.
@@ -4307,6 +4317,7 @@ class Exporter(object):
         # gets the copy's stage at most every MAP_NOTE_EVERY seconds.
         self.map_work = None
         self.map_noted = 0.0
+        self.packages_sig = None       # packages_signature: the packages do not change while the game runs
         # What the game's own thread felt while those two jobs ran (GameStall): their closing lines say it.
         self.stall = GameStall(lambda: self.ttx_stopped)
         # What the mod tells the open player page (notify_page: the battle file or a map's raw set made, a copy's stage):
@@ -4393,6 +4404,8 @@ class Exporter(object):
         except Exception: LOG.exception('Hit archive backfill not started this session')
         # The shared map store's packages signature (18.12, web/map-store.js): CFG/mapstore/packages.js, once a session.
         self.write_store_signature()
+        # And what is stored of the maps against the game's files, in the background (21.12, backlog 221).
+        self.queue_map_check()
         # A game mode the client update removed (18.12, mode_retirement): judged once per client change; nothing moves
         # without the player's word - a hangar message and Replays' Settings ask.
         try: self.mode_review()
@@ -5278,23 +5291,6 @@ class Exporter(object):
             store = self.hit_archive_store()
             library = self.replay_library()
             holdings = library.holdings()
-            maps = []
-            if not getattr(self, 'map_sets_checked', False):
-                # A raw map set of an older manifest can never be read again (a request copies it anew): to recycle;
-                # so do 1.11's leftovers (mapraw/res/, the old files in mapraw/index/: map_raw.stale_sets).
-                self.map_sets_checked = True
-                from .map_raw import stale_sets
-                from .playback import raw_root
-                root = raw_root(self.folder)
-                for arena in stale_sets(root):
-                    if ('mapraw', arena) in self.job_index: continue
-                    try: maps.append((arena, recycle(self.folder, os.path.join(root, arena))))
-                    except Exception: LOG.warning('Map raw set %s of an older format not moved to recycle', arena, exc_info=True)
-                if maps:
-                    named = [a for a, _ in maps if os.path.dirname(a) != 'index']
-                    if len(named) < len(maps): named.append('index/ old files: %d' % (len(maps) - len(named)))
-                    LOG.info('Map raw sets of an older format moved to recycle: %s (%.1f MB)', ', '.join(named),
-                             sum(s for _, s in maps) / 1e6)
             if store is None or not holdings['active']: return False
             names = battle_names(self.folder)
             busy = self.battle_files_busy()
@@ -5939,25 +5935,38 @@ class Exporter(object):
     def request_map_raw(self, payload):
         """The player page's 'mapRaw' (19.11): its IndexedDB lacks the map of `arena`, so it wants the map's raw files
         (CFG/mapraw/<arena>/). `held`: base64 of the FNV-1a hashes (u32 LE) of the builder's products its IndexedDB holds,
-        `resv` their version - the resources those cover are not copied; `whole`: copy everything (the page's second
-        asking, after its build needed a resource held back or a LOD copied in part). A raw set of this format already
-        there (not `whole`): the page is told at once. True when queued."""
+        `resv` their version - the resources those cover are not copied; `need`: paths of the set there, held back or
+        copied in part, that its build needed after all - only they are copied, into the same set (map_raw.add_steps);
+        `whole`: copy everything (when that could not be done). A raw set already
+        there, made or checked under this session's packages (not `whole`): the page is told at once; one of this format
+        from before is checked by the job (21.12, backlog 223: map_raw.set_matches). True when queued."""
         from . import map_raw
         from .playback import raw_root
         payload = payload or {}
         arena = str(payload.get('arena') or '')
         if not re.match(r'^[0-9a-z_]{1,80}\Z', arena): return False
         whole = payload.get('whole') is True
-        if not whole and map_raw.manifest_current(raw_root(self.folder), arena):
+        need = payload.get('need')
+        need = [str(p) for p in need[:MAP_NEED_MOST] if isinstance(p, basestring_type)
+                and MAP_RESOURCE.match(p)] if isinstance(need, list) else []
+        if not whole and not need and map_raw.manifest_current(raw_root(self.folder), arena, self.packages_signature()):
             self.notify_page({'kind': 'map', 'arena': arena, 'state': 'ready'})
             return False
         if job_key('mapraw', {'arena': arena}) in self.job_index or (self.map_work is not None and self.map_work.arena == arena):
             return False
         self.queue_job(JOB_PAGE, 'mapraw', {'arena': arena, 'held': payload.get('held'), 'resv': payload.get('resv'),
-                                             'whole': whole})
+                                             'whole': whole, 'need': need})
         self.notify_page({'kind': 'map', 'arena': arena, 'state': 'queued'})
-        LOG.info('Map raw files of %s asked for by the page: copied now%s', arena, ' (whole)' if whole else '')
+        LOG.info('Map raw files of %s asked for by the page: checked or copied now%s', arena, ' (whole)' if whole else
+                 ' (its build needed %s)' % ', '.join(need[:3] + ['%d more' % (len(need) - 3)] * (len(need) > 3)) if need else '')
         return True
+
+    def packages_signature(self):
+        """The packages' signature of this session (map_raw.store_signature), the one packages.js gives the page."""
+        if self.packages_sig is None:
+            from . import map_raw
+            self.packages_sig = map_raw.store_signature(self.game)
+        return self.packages_sig
 
     def write_store_signature(self):
         """CFG/mapstore/packages.js (map_raw.write_store_packages: the packages' signature for the game's page,
@@ -5968,16 +5977,26 @@ class Exporter(object):
         try:
             from . import map_raw
             started = time.time()
-            sig = map_raw.write_store_packages(self.game, self.folder)
+            sig = self.packages_sig = map_raw.write_store_packages(self.game, self.folder)
             LOG.info('Map store: the packages\' signature %s written in %.3f s', sig, time.time() - started)
         except Exception:
             LOG.warning('Map store: the packages\' signature not written; the game\'s page builds maps itself',
                         exc_info=True)
 
+    def queue_map_check(self):
+        """What is stored of the maps against the game's files, at the first start under other packages (21.12, backlog
+        221; map_raw.check_due, check_steps):
+        the 'mapraw' job that names no arena, so it and a map's copy never run at once. Background work with the rests
+        between its slices; an open page reads `checked` in packages.js."""
+        from . import map_raw
+        if not os.path.isdir(os.path.join(self.game, 'res', 'packages')): return
+        if map_raw.check_due(self.folder, self.packages_signature()):
+            self.queue_job(JOB_OTHER, 'mapraw', {'arena': ''})
+
     def run_map_job(self, payload):
-        """One slice (BATTLE_SLICE) of a map's raw files (playback.MapJob.steps), ended early by a battle, a command of
+        """One slice (BATTLE_SLICE) of a map's raw files or of the check of the stored maps (playback.MapJob.steps), ended early by a battle, a command of
         the page waiting or the mod closing (battle_stop). True when another slice is needed (run_job puts the job back)."""
-        from .playback import MapJob
+        from .playback import MapJob, MAP_STAGES
         payload = payload or {}
         arena = str(payload.get('arena') or '')
         if self.ttx_stopped: return True
@@ -5995,9 +6014,11 @@ class Exporter(object):
             except Exception:
                 LOG.warning('Map raw files of %s: the page\'s held products unreadable; copied whole', arena, exc_info=True)
             if work is not None: self.stall.close(work.stall)
-            work = self.map_work = MapJob(self.folder, self.game, arena, held, payload.get('resv'), payload.get('whole') is True)
+            work = self.map_work = MapJob(self.folder, self.game, arena, held, payload.get('resv'), payload.get('whole') is True,
+                                          self.packages_signature(), payload.get('need'))
             work.gen = work.steps()
-            work.longest = work.step_longest = 0.0
+            work.longest = 0.0
+            work.recent = collections.deque(maxlen=MAP_STEPS_KNOWN)
             work.stall = self.stall.open()
         began = TTX_TIMER()
         deadline = began + BATTLE_SLICE
@@ -6009,11 +6030,12 @@ class Exporter(object):
                 except StopIteration:
                     done = True
                     break
-                # The next step is taken as long as the job's longest so far: it runs only when it would end within the
-                # slice (19.11: a slice ran one step past BATTLE_SLICE, 0.12 s on the stand).
+                # The next step is taken as long as the longest of the last few: it runs only when it would end within the
+                # slice (19.11: a slice ran one step past BATTLE_SLICE, 0.12 s on the stand). Not the job's longest: after
+                # one long step (21.12: 2.06 s) every slice was one step, and Westwall's copy 391 slices.
                 now = TTX_TIMER()
-                work.step_longest = max(work.step_longest, now - step)
-                if now + work.step_longest >= deadline or self.battle_stop(): break
+                work.recent.append(now - step)
+                if now + max(work.recent) >= deadline or self.battle_stop(): break
         except Exception:
             done = True
             LOG.exception('Map raw files of %s failed', arena)
@@ -6024,18 +6046,29 @@ class Exporter(object):
         work.longest = max(work.longest, spent)
         report = work.report
         if not done:
-            if time.time() - self.map_noted >= MAP_NOTE_EVERY:
+            if arena and time.time() - self.map_noted >= MAP_NOTE_EVERY:
                 self.map_noted = time.time()
                 self.notify_page({'kind': 'map', 'arena': arena, 'state': 'copying', 'stage': report.get('stage'),
                                   'done': report.get('done'), 'total': report.get('total')})
             return True
         self.map_work = None
+        if not arena:
+            LOG.info('Map store: the stored maps against the game\'s files - %s in %.1f s (%.2f s of work in %d slices, the '
+                     'longest %.3f s); still the game\'s: %d marked anew; deleted: %s, %d packs (%.1f MB)%s', work.outcome,
+                     TTX_TIMER() - work.began, work.work, work.slices, work.longest, report.get('marked') or 0,
+                     ', '.join(report.get('removed') or ()) or 'nothing', report.get('packs') or 0, (report.get('bytes') or 0) / 1e6,
+                     GameStall.text(self.stall.close(work.stall)))
+            return False
         res = report.get('resources') or {}
         sc = report.get('scenarios') or {}
-        LOG.info('Map raw files of %s: %s in %.1f s (%.2f s of work in %d slices, the longest %.3f s); %d parts, %.1f MB '
-                 'written; resources: %d copied, %d of them in part (LODs only counted), %d held back (the page has them); '
+        # The time between the slices is the export thread's other duties and its queue, not the copy's work.
+        seconds = TTX_TIMER() - work.began
+        LOG.info('Map raw files of %s: %s in %.1f s (%.2f s of work in %d slices, the longest %.3f s: %s; %.2f s between the '
+                 'slices); %d parts, %.1f MB written; resources: %d copied, %d of them in part (LODs only counted), %d held back (the page has them); '
                  'map events: %d (%d parts, %d standing and %d ruin models; left out: %d events, %d parts)%s',
-                 arena, work.outcome, TTX_TIMER() - work.began, work.work, work.slices, work.longest, report.get('parts') or 0,
+                 arena, work.outcome, seconds, work.work, work.slices, work.longest,
+                 ', '.join('%s %.2f s' % (name, work.times[key]) for key, name in MAP_STAGES if key in work.times),
+                 max(0.0, seconds - work.work), report.get('parts') or 0,
                  (report.get('written') or 0) / 1e6, res.get('resources') or 0, res.get('sparse') or 0, res.get('held') or 0,
                  sc.get('scenarios') or 0, sc.get('parts') or 0, sc.get('standing') or 0, sc.get('ruin') or 0,
                  sc.get('scenarios without standing and ruin models (left out)') or 0,
@@ -6046,10 +6079,11 @@ class Exporter(object):
         return False
 
     def playback_report(self, payload):
-        """The player page's one report of an opening (19.11): one log line - where the map and the battle came from and
-        the seconds of each part of the wait. A map read back from IndexedDB that the page built before this game session
-        started has proved the store keeps it over a restart: its raw set is removed then (only then: until that proof the
-        raw files stay, the page may need them again). -> 'removed', 'kept' or 'none'."""
+        """The player page's one report of an opening (19.11), by a battle or from the Maps list (`mode`, no battle; 21.12):
+        one log line - where the map and the battle came from and the seconds of each stage that happened
+        (OPENING_STAGES). `mapStored`: the page read the map back whole from the shared store and
+        keeps no copy of its own (mapbuild-page.js DROP_OWN_COPY) - its raw set goes too (21.12, backlog 221; before: once
+        a map built in an earlier session was read from IndexedDB). -> 'removed', 'kept' or 'none'."""
         from . import map_raw
         from .playback import raw_root
         payload = payload or {}
@@ -6078,8 +6112,8 @@ class Exporter(object):
         arena = str(payload.get('map') or '')
         raw = 'none'
         if re.match(r'^[0-9a-z_]{1,80}\Z', arena) and os.path.isdir(os.path.join(raw_root(self.folder), arena)):
-            built = seconds('mapBuiltAt') / 1000.0
-            if payload.get('mapFrom') == 'IndexedDB' and built == built and built < self.session_started:
+            if (payload.get('mapStored') is True and os.path.isfile(map_raw.doc_path(self.folder, arena))
+                    and ('mapraw', arena) not in self.job_index):
                 try:
                     map_raw.remove_set(raw_root(self.folder), arena)
                     raw = 'removed'
@@ -6088,12 +6122,14 @@ class Exporter(object):
                     raw = 'kept (not removable)'
             else:
                 raw = 'kept'
-        LOG.info('Playback page opened battle %s on %s: map from %s, battle from %s; waiting for the mod %.2f s, raw files '
-                 'loaded %.2f s, map built %.2f s, battle built %.2f s, ready %.2f s after opening (map read from IndexedDB '
-                 '%.2f s, scene built %.2f s, plant pictures %.2f s); WebGL %s; map raw files %s%s',
-                 str(payload.get('battleId') or '?')[:100], arena or '?', str(payload.get('mapFrom') or '?')[:20],
-                 str(payload.get('battleFrom') or '?')[:20], seconds('waitMod'), seconds('loadRaw'), seconds('buildMap'),
-                 seconds('buildBattle'), seconds('total'), seconds('idbRead'), seconds('sceneBuild'), seconds('impostors'),
+        def word(key, most=40): return re.sub(r'[^0-9A-Za-z_.()/ -]', '', str(payload.get(key) or ''))[:most]
+        came = [('map from ', {'IndexedDB': 'its own copy (IndexedDB)'}.get(word('mapFrom'), word('mapFrom'))), ('battle from ', word('battleFrom'))]
+        stages = ['%s %.2f s%s' % (name, seconds(key), ' (its build needed %s)' % word('copyAgainFor', 300) if key == 'copyAgain' and word('copyAgainFor') else '')
+                  for key, name in OPENING_STAGES if 0 <= seconds(key) < 1e6]
+        LOG.info('Playback page opened %s: %s; WebGL %s; map raw files %s%s',
+                 'the map %s (%s) from the list' % (arena or 'unnamed', word('mode')) if word('mode') else
+                 'battle %s on %s' % (word('battleId', 100) or 'unnamed', arena or 'an unnamed map'),
+                 '; '.join(filter(None, (', '.join(name + value for name, value in came if value), ', '.join(stages)))),
                  'created' if payload.get('webgl') is True else 'NOT created', raw, page_line(payload.get('line')))
         return raw
 
@@ -9017,7 +9053,10 @@ class Exporter(object):
         """The progress file of a started sweep is written again when what it waits for changed (run_job, every turn)."""
         for kind in USER_SWEEPS:
             sweep = self.sweeps.get(kind)
-            if sweep is None or not sweep['confirmed'] or self.sweep_states.get(kind) is None: continue
+            # A retry of the failed types alone is a finished sweep to the page (write_sweep): it says no wait, so there is
+            # none to note. Until 21.12 its file was written again before EVERY job's slice while such a retry was pending
+            # (81 KB, 10 ms each: 3.7 s of the 11.8 s of Westwall's copy; BACKLOG 225).
+            if sweep is None or not sweep['confirmed'] or sweep['retry'] or self.sweep_states.get(kind) is None: continue
             if self.sweep_wait(kind) != sweep.get('waitingFor'): self.write_sweep(kind, done=False)
 
     def export_hurry(self):

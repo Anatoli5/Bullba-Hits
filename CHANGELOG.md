@@ -2,6 +2,17 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.68 (2026-12-22)
+
+- Replays: a new map is prepared faster in the game - its files are copied in less time, and some maps (Westwall, Murovanka) are no longer copied twice.
+- Replays: a map saved in the shared folder is always opened from there, in the game and in the program.
+- Replays, the Maps list: after a game update the "prepared" mark is right at once - a saved map whose files did not change stays prepared without being opened first, a changed one does not.
+- Replays: saved maps whose game files have since changed are deleted, so they no longer take up disk space.
+- Replays: every prepared map is now saved into the shared folder (before, only Prokhorovka was): a map prepared in the game opens in the Bullba Hits program without being prepared again, and the other way round.
+- Replays: after a game update a saved map whose files did not change opens without being built again, and a map whose files changed is prepared anew instead of showing the old one.
+- Replays in the game: a map already built by watching a replay is marked as prepared in the Maps list and opens from it at once, without asking the game for its files first.
+- Replays, the Maps list: whether a map is prepared is an icon now (a full, half or empty circle) with a tooltip, not words on every tile.
+
 ## 1.67 (2026-12-21)
 
 - Bullba Hits: fixed 1.66 showing no vehicle and the message "aimRecorded is not a function".

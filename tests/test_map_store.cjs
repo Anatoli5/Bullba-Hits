@@ -27,7 +27,7 @@ function variantProducts(arena, gameplay, input, chunks, res) {
 }
 function entryOf(v, o) {
   return Object.assign({ keys: { arena: v.keys.arena, fit: null, map: v.keys.map }, kinds: v.kinds, res: v.res, builder: BUILDER, resv: 'p3', sig: 'S1',
-    recipe: [['spaces/a/space.bin', 100], ['p/a.dds', 12], ['p/tree.xml', 11]], recipeFull: true, at: 1, by: 'browser', atlas: [1024, 512] }, o || {});
+    recipe: [['spaces/a/space.bin', 100], ['p/a.dds', 12], ['p/tree.xml', 11]], at: 1, by: 'browser', atlas: [1024, 512] }, o || {});
 }
 /* the folder as File System Access handles over a Map path -> bytes; every create / write recorded */
 function fakeFolder(opts) {
@@ -110,11 +110,15 @@ const CRCS = { 'spaces/a/space.bin': 100, 'p/a.dds': 12, 'p/tree.xml': 11 };
 
   await test('game-made store read by the browser (by the packages signature), browser-made store read by the game', async () => {
     const fs = fakeFolder({ write: true }), v = variantProducts('a', 'ctf', 'k1', false);
-    // the game's page: a recipe from the mod's raw manifest (not full) and packages.js' signature
-    await MS.publishTo(fs.top, MS.publication(null, 'a', 'ctf', entryOf(v, { by: 'game', recipeFull: false, sig: 'S1' }), v.prods));
+    // the game's page: a recipe from the mod's raw manifest and packages.js' signature
+    await MS.publishTo(fs.top, MS.publication(null, 'a', 'ctf', entryOf(v, { by: 'game', sig: 'S1' }), v.prods));
     const outside = await MS.choose(readDoc(fs, 'a'), 'ctf', ctxOf('S1', CRCS), BUILDER, 4096);
     assert.strictEqual(outside.how, 'signature');
-    assert.ok(!(await MS.choose(readDoc(fs, 'a'), 'ctf', ctxOf('S2', CRCS), BUILDER, 4096)).entry, 'a game-made variant is only as fresh as its signature');
+    // 21.12 (backlog 221): after an update a game-made map is told by its files too, as the mod tells it (map_raw.recipe_matches)
+    assert.strictEqual((await MS.choose(readDoc(fs, 'a'), 'ctf', ctxOf('S2', CRCS), BUILDER, 4096)).how, 'recipe');
+    assert.ok(!(await MS.choose(readDoc(fs, 'a'), 'ctf', ctxOf('S2', Object.assign({}, CRCS, { 'p/a.dds': 13 })), BUILDER, 4096)).entry, 'a changed file');
+    const newChunk = Object.assign(ctxOf('S2', CRCS), { chunks: async () => ['spaces/a/00010000o.cdata_processed'] });
+    assert.ok(!(await MS.choose(readDoc(fs, 'a'), 'ctf', newChunk, BUILDER, 4096)).entry, 'a new terrain chunk');
     // the browser writes; the game reads the files as scripts with the mod's packages.js signature
     const v2 = variantProducts('a', 'assault', 'k1', false);
     await MS.publishTo(fs.top, MS.publication(readDoc(fs, 'a'), 'a', 'assault', entryOf(v2, { by: 'browser', sig: 'S1' }), v2.prods));
@@ -211,7 +215,7 @@ const CRCS = { 'spaces/a/space.bin': 100, 'p/a.dds': 12, 'p/tree.xml': 11 };
     assert.strictEqual(await MS.confirm(doc, 'assault', v.keys.map, there), false);
   });
 
-  await test('one recipe an arena; a replaced variant\'s packs leave the document (the mod moves them to recycle)', async () => {
+  await test('one recipe an arena; a replaced variant\'s packs leave the document (the mod deletes them)', async () => {
     const fs = fakeFolder({ write: true }), ctf = variantProducts('a', 'ctf', 'k1', false, [['p/m.model', 5]]), dom = variantProducts('a', 'domination', 'k1', false, [['p/m.model', 5]]);
     await MS.publishTo(fs.top, MS.publication(null, 'a', 'ctf', entryOf(ctf), ctf.prods));
     await MS.publishTo(fs.top, MS.publication(readDoc(fs, 'a'), 'a', 'domination', entryOf(dom), dom.prods));

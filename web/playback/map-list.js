@@ -62,7 +62,8 @@
     return has(open) ? open : has(last) ? last : row.modes[0].gameplay;
   }
   /* is the map prepared on this computer for the selected mode. ready: MapBuildPage.prepared's answer ({arena: {gameplay:
-     true}}), null - not known yet -> {state: 'ready' | 'part' | 'none' | 'unknown', text, words (the tooltip's point)} */
+     true}}), null - not known yet -> {state: 'ready' | 'part' | 'none' | 'unknown', text (the mark's name), words (the tooltip's
+     point)} */
   function readiness(row, gameplay, ready) {
     if (!ready) return { state: 'unknown', text: '', words: '' };
     var mine = ready[row.name] || {}, m = row.modes.filter(function (x) { return x.gameplay === gameplay; })[0] || row.modes[0];
@@ -110,7 +111,7 @@
       var row = node('div', undefined, 'battle-option map-option' + (o.rich ? ' rich' : ''));
       row.tabIndex = 0; row.setAttribute('role', 'option'); row.setAttribute('data-map', r.name); row.setAttribute('data-group', r.group); row.setAttribute('aria-selected', String(open));
       var label = node('span', r.title, 'battle-option-map'); label.appendChild(node('span', r.kind + (r.sub ? ' \u00b7 ' + r.sub : ''), 'battle-option-player')); row.appendChild(label);
-      var mark = node('span', '', 'map-ready'); row.appendChild(mark);
+      var mark = node('span', '', 'map-ready'); mark.setAttribute('role', 'img'); mark.setAttribute('data-tip-own', ''); row.appendChild(mark);
       var modesBox = node('span', undefined, 'map-option-modes');
       function choose(g) { keep(o.store, function (v) { v.modes[r.name] = g; }); o.choose(r.name, g); }
       if (r.modes.length === 1) modesBox.appendChild(node('span', r.modes[0].name, 'map-mode-one'));
@@ -128,7 +129,9 @@
       row.onclick = function () { choose(sel); };
       row.onkeydown = function (e) { if (e.target !== row) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(sel); } };
       if (r.group === 'special') specials.push(row);
-      paints.push(function (ready) { var d = readiness(r, sel, ready); mark.textContent = d.text; mark.setAttribute('data-state', d.state); row.title = tileTitle(r, sel, ready); });
+      // the mark is an icon (the user on 1.67, 21.12: no words on a tile where an icon says it): a circle - full, half, empty -
+      // drawn by viewer.css from data-state; its name and one sentence are its own tooltip (data-tip-own: tooltips.js)
+      paints.push(function (ready) { var d = readiness(r, sel, ready); mark.setAttribute('data-state', d.state); mark.setAttribute('aria-label', d.text); mark.title = d.text ? d.text + '\n' + d.words + '.' : ''; row.title = tileTitle(r, sel, ready); });
       box.appendChild(row);
     });
     function paint(ready) { paints.forEach(function (f) { f(ready); }); }

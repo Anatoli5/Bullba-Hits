@@ -29,8 +29,10 @@ client's packages - read only -, the battle file last). Checks:
             128 px, map_raw.rock_textures); LODs the builder only counts copied in part (sparse ranges)
   held      the same map asked for with the page's digest of products it holds (here every havok file's 'hav' product):
             those resources listed held, not copied; a raw set there already: the page told at once, nothing queued
-  report    the page's report of an opening (playback_report): a map read from IndexedDB that was built in this game
-            session keeps its raw set; one built before this session started removes it (without --stage)
+  report    the page's report of an opening (playback_report): the map's raw set stays, unless the page says it read the
+            map back from the shared store and keeps no copy (mapStored) and the store has it (without --stage)
+  check     the session's check of what is stored of the maps (queue_map_check): the raw set still the game's, marked;
+            a stored map made of other files deleted with its pack
   current   once made, a request queues nothing (the file is there); a battle file whose record lacks the client (an
             earlier build's: 23_westfeld in the game, 19.11) is not current
   slices    no slice longer than SLICE_LIMIT seconds (the job's own BATTLE_SLICE plus one step; in the game the export
@@ -316,15 +318,36 @@ def check():
         ok('held', havok and len(held) == len(havok) and all('part' not in e for e in held) and all(e['path'].endswith('.havok') for e in held),
            'held %d of %d havok files' % (len(held), len(havok)))
         # the page's report
-        built_now = (stand.session_started + 5) * 1000.0
         line = {'battleId': BATTLE, 'map': ARENA, 'mapFrom': 'IndexedDB', 'battleFrom': 'IndexedDB', 'waitMod': 0, 'loadRaw': 0,
                 'buildMap': 0, 'buildBattle': 0.1, 'total': 2.5, 'webgl': True}
-        line['mapBuiltAt'] = built_now
-        ok('report', stand.playback_report(line) == 'kept' and os.path.isdir(os.path.join(root, ARENA)), 'a map built in this session lost its raw set')
+        ok('report', stand.playback_report(line) == 'kept' and os.path.isdir(os.path.join(root, ARENA)), 'the raw set went unasked')
+        # the check: a stored map of other files, the raw set as a client before left it (no signature)
+        text = map_raw.read_text(map_raw.manifest_path(root, ARENA))
+        map_raw.write_text(map_raw.manifest_path(root, ARENA), re.sub('"sig":"[^"]*",', '', text, count=1))
+        for sub, name, body in (('packs', 'aaaaaaaa1', 'x'), ('maps', 'b', 'MapStore.arena(%s);\n' % json.dumps({
+                'v': 1, 'arena': 'b', 'packs': {'aaaaaaaa1': {'keys': ['a', 'm']}}, 'recipes': {'r': [['spaces/b/space.bin', 1]]},
+                'variants': {'ctf': {'keys': {'arena': 'a', 'map': 'm', 'fit': None}, 'sig': 'old', 'recipe': 'r'}}}))):
+            path = os.path.join(folder, 'mapstore', sub, name + '.js')
+            if not os.path.isdir(os.path.dirname(path)): os.makedirs(os.path.dirname(path))
+            with open(path, 'w') as handle: handle.write(body)
+            os.utime(path, (1, 1))
+        stand.queue_map_check()
+        check_longest = 0.0
+        while any(j[2] == 'mapraw' for j in stand.jobs):
+            stand.last_job = 0
+            started = time.time()
+            stand.run_job()
+            check_longest = max(check_longest, time.time() - started)
+        ok('check', map_raw.manifest_current(root, ARENA, stand.packages_signature()), 'the raw set not marked')
+        ok('check', not os.listdir(os.path.join(folder, 'mapstore', 'maps')) and not os.listdir(os.path.join(folder, 'mapstore', 'packs')),
+           'the changed map is still stored')
+        ok('check', check_longest <= SLICE_LIMIT, 'the longest slice %.3f s' % check_longest)
         if keep is None:
-            line['mapBuiltAt'] = (stand.session_started - 3600) * 1000.0
+            line['mapStored'] = True
+            ok('report', stand.playback_report(line) == 'kept', 'the raw set went, the map not in the store')
+            with open(map_raw.doc_path(folder, ARENA), 'w') as handle: handle.write('MapStore.arena({});')
             ok('report', stand.playback_report(line) == 'removed' and not os.path.isdir(os.path.join(root, ARENA)),
-               'a map built before this session kept its raw set')
+               'a map kept in the store alone kept its raw set')
         else:   # the page test builds from the whole set
             map_raw.remove_set(root, ARENA)
             map_job({'arena': ARENA})

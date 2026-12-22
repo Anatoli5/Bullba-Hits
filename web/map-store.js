@@ -2,8 +2,10 @@
    outputs/replays-shared-data-brief-2026-12-18.md section 3): what the map builder made (mapbuild.js + mapbuild9.js) kept
    as files under <game>/mods/configs/local.armor_inspector/mapstore/, so the game's own browser and an ordinary browser
    outside the game take each other's maps instead of building them again (IndexedDB is one browser's own).
-     mapstore/packages.js       MapStore.packages({sig, client, at}): the packages' signature, written by the mod
-                                  (map_raw.store_signature) once a game session - how the game's page checks freshness
+     mapstore/packages.js       MapStore.packages({sig, client, at, maps, checked}): the packages' signature, written by the
+                                  mod (map_raw.write_packages) - how the game's page checks freshness; the arenas that
+                                  have a document; the signature under which the mod has checked every document
+                                  (21.12, map_raw.check_steps: still the game's files -> marked with it, else deleted)
      mapstore/maps/<arena>.js   MapStore.arena(doc): ONE arena's document - its packs (id -> the product keys in it) and
                                   its variants ('<gameplay>' or '<gameplay>|chunks' -> the keys of the map's arena, fit,
                                   map, plant kind and per-resource products, the builder's version, the packages'
@@ -14,8 +16,8 @@
                                   name first, then renamed), the same content is the same file.
    A product's key already names its inputs (mapbuild.js MB.keys: the raw set's paths and zip crcs + the builder's version;
    mapbuild9.js per-resource keys 'kind|path|crc|...|RESV'), so a pack is reused by any map, mode or extent asking for
-   that key; a variant is taken whole only when it is fresh: the same packages' signature, or (outside the game, a full
-   recipe) every path it was made from still at its crc. Classic script: the page, a worker, node (tests). */
+   that key; a variant is taken whole only when it is fresh: the same packages' signature, or (outside the game) every
+   path it was made from still at its crc and the same terrain chunks (map_raw.recipe_matches, the same rule). Classic script: the page, a worker, node (tests). */
 (function (root) {
   'use strict';
   var STORE_V = 1, DIR = 'mapstore', PACK_MAX = 24 << 20, TAG = '\u0001';
@@ -140,13 +142,18 @@
     var t = lines.join('\n');
     return hex8(fnv(t)) + hex8(fnv(t, 0x1234567));
   }
-  /* what a build was made from: [[path, crc or null], ...] - the raw manifest's files and resources (its zip crcs) and
-     the reader's own lookups (map-raw.js Packs.recipe: misses and terrain chunk lists too) */
+  /* a recipe's '?chunks/<arena>' value: the terrain chunks among `paths` (map_raw.chunk_list, the same text) */
+  function chunkList(paths) {
+    return Array.from(new Set(paths.map(function (p) { return p.toLowerCase(); }))).filter(function (p) { return /^spaces\/[^\/]+\/[0-9a-f]{8}o\.cdata_processed$/.test(p); }).sort().join('|');
+  }
+  /* what a build was made from: [[path, crc or null], ...] - the raw manifest's files and resources (its zip crcs), its
+     terrain chunks' list, and what was looked up besides (the mod's manifest.lookups, map-raw.js Packs.recipe: misses too) */
   function recipe(manifest, lookups) {
     var m = new Map();
     ((manifest && manifest.files) || []).forEach(function (f) { if (f.pkg && f.path) m.set(String(f.path).toLowerCase(), f.crc); });
     ((manifest && manifest.res) || []).forEach(function (r) { if (r.path) m.set(String(r.path).toLowerCase(), r.crc); });
-    Object.keys(lookups || {}).forEach(function (p) { m.set(p, lookups[p]); });
+    if (m.size && manifest.arena) m.set('?chunks/' + manifest.arena, chunkList(Array.from(m.keys())));
+    [manifest && manifest.lookups || {}, lookups || {}].forEach(function (l) { Object.keys(l).forEach(function (p) { m.set(p, l[p]); }); });
     return Array.from(m).sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
   }
   /* is a variant fresh? ctx: {sig (the packages' signature now), find(path) -> crc | null, chunks(arena) -> names}
@@ -156,11 +163,13 @@
     if (ctx.sig && entry.sig && ctx.sig === entry.sig) return { ok: true, how: 'signature' };
     // a recipe is the arena's (doc.recipes, by id: variants made from the same files share one) or, older, its own
     var rec = typeof entry.recipe === 'string' ? (ctx.recipes || {})[entry.recipe] : entry.recipe;
-    if (!entry.recipeFull || !ctx.find || !rec) return { ok: false, why: ctx.sig ? 'the packages changed' : 'no packages signature' };
-    var changed = [];
+    if (!ctx.find || !rec || !rec.length) return { ok: false, why: ctx.sig ? 'the packages changed' : 'no packages signature' };
+    var changed = [], arena = entry.keys && String(entry.keys.arena).split('|')[1];
+    // a recipe of before 21.12 made from the mod's raw set names its chunks one by one, not their list
+    if (arena && !rec.some(function (r) { return r[0].indexOf('?chunks/') === 0; })) rec = rec.concat([['?chunks/' + arena, chunkList(rec.map(function (r) { return r[0]; }))]]);
     for (var i = 0; i < rec.length; i++) {
       var p = rec[i][0], want = rec[i][1], now;
-      if (p.indexOf('?chunks/') === 0) now = ctx.chunks ? (await ctx.chunks(p.slice(8))).join('|') : undefined;
+      if (p.indexOf('?chunks/') === 0) { now = ctx.chunks ? chunkList(await ctx.chunks(p.slice(8))) : undefined; want = chunkList(String(want).split('|')); }
       else now = await ctx.find(p);
       if (now !== want) { changed.push(p); if (changed.length >= 8) break; }
     }
@@ -168,7 +177,8 @@
   }
 
   /* is a variant in the store whole and fresh: doc, vk, ctx (fresh's), builder (MapBuild.VERSION), maxTexture ->
-     {entry, how} or {why}. Whole: every product it needs is in a pack (a variant is never taken in part - the browsers
+     {entry, how} or {why, stale}. `stale` (21.12, backlog 224): the variant whole and usable but not proven fresh by what
+     ctx knows - the caller that learns the map's keys from the files of now takes it when they name it. Whole: every product it needs is in a pack (a variant is never taken in part - the browsers
      outside the game refused a whole raw set for one resource held back; here nothing is held back) */
   async function choose(doc, vk, ctx, builder, maxTexture) {
     var e = doc && doc.variants[vk];
@@ -178,7 +188,7 @@
     if (wholeKeys(e).some(function (k) { return !at.has(k); })) return { why: 'incomplete' };
     if (e.atlas && maxTexture > 0 && (e.atlas[0] > maxTexture || e.atlas[1] > maxTexture)) return { why: 'atlas too large here' };
     var f = await fresh(e, Object.assign({}, ctx || {}, { recipes: doc.recipes || {} }));
-    return f.ok ? { entry: e, how: f.how } : { why: f.why };
+    return f.ok ? { entry: e, how: f.how } : { why: f.why, stale: e };
   }
   /* the variant is in the store whole as published: its entry names this map key and every pack holding what it needs
      is there (exists(pack id) -> bool | Promise: outside the game the folder is asked; in the game the mod places a
@@ -231,8 +241,14 @@
       doc.recipes = doc.recipes || {}; doc.recipes[rid] = entry.recipe; entry.recipe = rid;
     }
     doc.variants[vk] = entry; doc.gen = (doc.gen || 0) + 1;
-    // a pack no variant needs any more (one replaced after a client update) leaves the document; the mod moves such
-    // packs to recycle (page_upload.py sweep) - the pages never remove a store file
+    // 21.12 (backlog 221): a variant no page will take again leaves: another builder's, or one of the same extent made of
+    // other files under other packages (the published one is of the files of now)
+    Object.keys(doc.variants).forEach(function (k) {
+      var v = doc.variants[k];
+      if (v.builder !== entry.builder || (v.sig !== entry.sig && v.keys.arena !== entry.keys.arena && /\|chunks$/.test(k) === /\|chunks$/.test(vk))) delete doc.variants[k];
+    });
+    // a pack no variant needs any more leaves the document; the mod deletes such packs (page_upload.py sweep_packs) -
+    // the pages never remove a store file
     var need = new Set();
     Object.keys(doc.variants).forEach(function (k) { var v = doc.variants[k]; wholeKeys(v).concat(v.res || []).forEach(function (x) { need.add(x); }); });
     Object.keys(doc.packs).forEach(function (id) { if (!doc.packs[id].keys.some(function (k) { return need.has(k); })) delete doc.packs[id]; });
@@ -243,6 +259,15 @@
     var dt = docText(doc);
     files.push({ name: docName(arena), bytes: dt }); total += dt.length;
     return { files: files, doc: doc, bytes: total, packs: files.length - 1 };
+  }
+  /* 21.12 (backlog 224): the packages changed, the files of these maps did not (the caller found `arenaKey` - a digest of
+     every input - under the packages of `sig`): every variant standing on it is marked made under `sig`, so the next
+     opening takes it by the signature. A publication of the document alone */
+  function refreshed(doc, arenaKey, sig) {
+    doc = JSON.parse(JSON.stringify(doc)); doc.gen = (doc.gen || 0) + 1;
+    Object.keys(doc.variants).forEach(function (k) { if (doc.variants[k].keys.arena === arenaKey) doc.variants[k].sig = sig; });
+    var dt = docText(doc);
+    return { files: [{ name: docName(doc.arena), bytes: dt }], doc: doc, bytes: dt.length, packs: 0 };
   }
   function approx(v) {
     if (!v || typeof v !== 'object') return 16;
@@ -288,7 +313,7 @@
 
   var api = { STORE_V: STORE_V, DIR: DIR, PACK_MAX: PACK_MAX, packBytes: packBytes, unpack: unpack, parsePack: parsePack, variantKey: variantKey,
     emptyDoc: emptyDoc, docText: docText, parseDoc: parseDoc, locate: locate, wholeKeys: wholeKeys, packName: packName, docName: docName,
-    signature: signature, recipe: recipe, fresh: fresh, choose: choose, confirm: confirm, served: served, publication: publication, publishTo: publishTo, uploadTo: uploadTo, crc32: crc32, fnv: fnv };
+    signature: signature, chunkList: chunkList, recipe: recipe, fresh: fresh, choose: choose, confirm: confirm, served: served, publication: publication, refreshed: refreshed, publishTo: publishTo, uploadTo: uploadTo, crc32: crc32, fnv: fnv };
   // a pack loaded as a classic script (importScripts / <script>) lands here: MapStore.loaded {key: value}
   api.loaded = {};
   api.pack = function (h, b) { var got = unpack(h, b); Object.keys(got).forEach(function (k) { api.loaded[k] = got[k]; }); };

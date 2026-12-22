@@ -73,7 +73,7 @@ ok(mapAt > 0 && mapAt < fileAt && /return \{ mapOnly: true \}/.test(block), 'an 
 ok(/if \(info\.mapOnly\) return \{ battle: BullbaMapList\.battle\(MAPV\) \}/.test(block), 'no replay built: the stand-in battle');
 ok(/\(MAPV \? Promise\.resolve\(\{\}\) : vehiclesFor\(b, raw\)\)/.test(block), 'no vehicle files read');
 ok(/jsMap\(b\)/.test(block) && /function jsMap\(b\) \{\s*var arena = b\.meta\.map, gameplay = b\.meta\.gameplay;/.test(src), 'the map through the one path (jsMap -> MapBuildPage.obtain -> the mod\'s mapRaw or the game folder)');
-ok(/if \(!MAPV && autoStart\(params\)/.test(block) && /if \(!MAPV\) report\(/.test(block), 'no autoplay and no battle opening record');
+ok(/if \(!MAPV && autoStart\(params\)/.test(block) && /\n\s+report\(window\.__ready\)/.test(block), 'no autoplay; its opening is recorded as a battle\'s is (21.12)');
 ok(/if \(MAPV\) return BullbaMapList\.address\(MAPV\)/.test(src), 'the full-screen state carries the map, not a battle');
 const css = fs.readFileSync(path.join(__dirname, '..', 'web', 'viewer.css'), 'utf8');
 ok(['#bar', '#list-own', '#list-enemy', '#keep-replay', '#countdown'].every(id => css.indexOf('body.map-only ' + id) >= 0), 'the time bar, team lists, keep star and countdown hidden for a map');
@@ -125,7 +125,10 @@ ok(pressed(drawn({ open: { arena: '05_prohorovka', gameplay: 'domination' } }).r
 const night = d.row('28_desert_comp7_nb');
 ok(!buttons(night).length && night.all(k => k.className === 'map-mode-one' && k.tag === 'span' && k.text === 'Onslaught').length === 1, 'one mode: a plain label, no button');
 const mark = r => r.all(k => k.className === 'map-ready')[0];
-ok(mark(tile).text === '' && (d.paint(RD), mark(tile).text === 'Prepared' && mark(night).text === 'Not prepared' && /opens at once/.test(tile.title) && /about a minute/.test(night.title)), 'the marks come in place once known');
+ok(mark(tile).attrs['data-state'] === 'unknown' && mark(tile).title === '' && (d.paint(RD), mark(tile).attrs['data-state'] === 'ready' && mark(night).attrs['data-state'] === 'none' && /opens at once/.test(tile.title) && /about a minute/.test(night.title)), 'the marks come in place once known');
+// the user on 1.67 (21.12): the mark was the words 'Not prepared' on every tile - it is an icon, its words are in its own tooltip
+ok(mark(tile).text === '' && mark(night).text === '' && /^Prepared\n\S/.test(mark(tile).title) && /^Not prepared\n\S/.test(mark(night).title) && mark(tile).attrs['data-tip-own'] === '' && mark(night).attrs['aria-label'] === 'Not prepared', 'the mark is an icon: no words on the tile, its name and one sentence in its own tooltip');
+ok(/\.map-ready\{[^}]*border-radius:50%/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'viewer.css'), 'utf8')), 'and the icon is drawn by the style sheet');
 const hide = d.box.all(k => k.tag === 'button' && k.text === 'Hide')[0], sp = d.row('120_graf_zeppelin_scc');
 ok(hide && !sp.hidden && (hide.onclick(EV), sp.hidden && hide.text === 'Show' && !tile.hidden), 'the special maps hidden by their heading\'s button');
 ok(drawn().row('120_graf_zeppelin_scc').hidden, 'and it is remembered');
@@ -137,5 +140,33 @@ ok(/var home=!BID&&!MAPV;topLine\.battle\.button\.disabled=home;if\(home\)\{[^}]
 ok(/if \(on && tbtn\.disabled\) on = false/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.js'), 'utf8')), 'a disabled heading opens no menu');
 ok(/replaceChildren\(sourceBar\(\)\)/.test(homeFn) && homeFn.indexOf('sourceBar()') < homeFn.indexOf('if (MAPS_SHOWN)') && /id="replay-home-source"/.test(html), 'the source line stands on the base screen, whatever is listed and also with no replays');
 ok(/MapBuildPage\.prepared\(Object\.assign\(mapSource\(/.test(src) && /MapBuildPage\.obtain\(Object\.assign\(mapSource\(client\)/.test(src), 'the prepared mark asks the map builder with the same source an opening uses');
+// The user on 1.67 in the game (21.12): no map was marked prepared though he had watched replays on them. In the game the
+// installed client came from the replay list, whose client is the WHOLE text of version.xml, while a built map's record
+// names the client as a battle's record does ('v.2.4.2.2 #1020', his data): compared as text they never matched - the
+// mark said 'not prepared', and a map opened from the list asked the mod for its files before the built one was found.
+{
+  const cut = (name) => { const m = new RegExp('^  function ' + name + '\\(.*$', 'm').exec(src); ok(!!m, 'playback.js has ' + name); return m ? m[0] : ''; };
+  const XML = '<version.xml>\n\t<appname>\t#menu:login/version\t</appname>\n\t<version> v.2.4.2.2 #1020 </version>\n\t<meta>\n\t\t<client> 2683203 </client>\n\t</meta>\n</version.xml>';
+  const make = new Function('GAMEV', 'FILES', cut('clientText') + '\n' + cut('installedClient') + '\nreturn installedClient();');
+  ok(make(null, { client: XML }) === 'v.2.4.2.2 #1020', 'in the game: the installed client as a battle\'s record names it', make(null, { client: XML }));
+  ok(make({ client: 'v.2.4.2.2 #1020' }, null) === 'v.2.4.2.2 #1020' && make(null, null) === null && make(null, { client: 'v.2.4.2.2 #1020' }) === 'v.2.4.2.2 #1020', 'outside the game as before; nothing known - null; a bare text kept');
+  ok(/mapSource\(installedClient\(\)\)/.test(src) && /MAPV && installedClient\(\)/.test(src) && !/mapSource\([^)]*FILES/.test(src), 'the mark and an opening from the list both ask with that text');
+}
 
 console.log('ok - maps list: ' + checks + ' checks');
+
+// 21.12 (backlog 221): the list opened while the mod still checks the stored maps after a client update reads the marks
+// again by itself until the check is done (the mod's note does not reach the page in the game: docs/map/mod.md)
+process.on('exit', () => { if (!marksRead) { console.error('the marks were not read again'); process.exitCode = 1; } });
+let marksRead = false;
+(async () => {
+  const block = /^  var MAPS_READY=null[\s\S]*?^  function chooseMap/m.exec(src)[0].replace(/^  function chooseMap$/m, ''), painted = [];
+  let looks = 0, waits = 0;
+  const vm = require('vm'), ctx = vm.createContext({ console, listeners: [], ARENAS: { arenas: [] }, BID: null, MAPV: null, outside: () => false, entryMetadata: null, mapSource: () => ({}), installedClient: () => null, localStorage: null,
+    BullbaMapList: { draw: () => (r) => painted.push(r) }, setTimeout: (f) => { waits++; setImmediate(f); },
+    MapBuildPage: { checking: async () => looks < 2, prepared: async () => ({ look: ++looks }) } });
+  vm.runInContext(block + '\n  mapRows();', ctx);
+  for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(painted.map((r) => r.look), [1, 2, 3], 'read until the check is done, then no more'); assert.strictEqual(waits, 2);
+  marksRead = true;
+})().catch((e) => { console.error(e); process.exit(1); });

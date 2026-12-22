@@ -60,6 +60,23 @@ class OpeningLine(unittest.TestCase):
         self.assertEqual(len(text) - len(plain), len('; page: ') + 3000)
         self.assertEqual(self.line(dict(base, line={'a': 1})), plain)
 
+    def test_the_stages_that_happened(self):
+        """21.12 (the user: log how long each stage takes): the lines of 21.12 said 'map read from IndexedDB nan s'."""
+        text = self.line({'battleId': 'b1', 'map': '11_murovanka', 'mapFrom': 'built', 'battleFrom': 'built', 'webgl': True, 'waitMod': 5.3, 'copy': 2.31,
+                          'copyAgain': 0.4, 'copyAgainFor': 'content/a_am.dds and 2 more', 'loadRaw': 0.52, 'buildMap': 2.4, 'keepMap': 0.3, 'publish': 1.25,
+                          'idbRead': None, 'storeRead': None, 'buildBattle': 0.9, 'sceneBuild': 0.41, 'impostors': 0.2, 'total': 9.87})
+        self.assertIn('opened battle b1 on 11_murovanka: map from built, battle from built; waiting for the mod 5.30 s, of it the map\'s files copied 2.31 s, '
+                      'copied again 0.40 s (its build needed content/a_am.dds and 2 more), map files read 0.52 s, map built 2.40 s, map kept by the page 0.30 s, '
+                      'battle built 0.90 s, scene built 0.41 s, plant pictures 0.20 s, ready after 9.87 s, then published into the store 1.25 s; WebGL created', text)
+        self.assertNotRegex(text, r'nan|\?')
+
+    def test_a_map_opened_from_the_list(self):
+        text = self.line({'battleId': None, 'map': '14_siegfried_line_nom', 'mode': 'ctf', 'mapFrom': 'store', 'battleFrom': None, 'storeRead': 0.61,
+                          'sceneBuild': 0.4, 'total': 1.9, 'webgl': True})
+        self.assertTrue(text.startswith('Playback page opened the map 14_siegfried_line_nom (ctf) from the list: map from store; map read from the store 0.61 s, '
+                                        'scene built 0.40 s, ready after 1.90 s; WebGL created'), text)
+        self.assertNotRegex(text, r'nan|\?|None')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -4,15 +4,15 @@
    manifest and the same named bytes to the map builder in its worker (mapbuild-page.js): nothing is written anywhere.
    Same choice of files, same names, same manifest entries; the differences: the terrain chunks' paths in lower case (the
    package directories part E reads keep no other spelling), scenario.json's numbers in JavaScript's spelling (its CRC is
-   the page's own), the deps cache handed in and out instead of deps2.json.
+   the page's own), the deps cache handed in and out instead of deps3.txt.
    17.12 (the user's case: Surroundings on built the map again and read all 190 objects' files once more): as the mod does,
    a resource whose every builder product this browser's IndexedDB holds (`held`, mapbuild-page.js heldDigest) is listed
-   {path, crc, held: true, sourceSize} and not read; a build that needs it after all throws heldMissing and the page
+   {path, crc, held: true, sourceSize} and not read; a build that needs it after all has it read alone (`more`), else the page
    collects again `whole`. The references found in a resource (model -> visual -> textures, the LOD ranges) are kept by
    the page (`deps` in, `set.deps` the new ones out), so a held resource's references are not read again either.
      var set = await BullbaMapRaw.collect(reader, arena, {whole, held, resv, deps, progress(stage, done, total)})
        held           base64 of the held product keys' FNV-1a hashes (u32 LE) or a Set of them; resv: MapBuild.RESV
-       deps           {key: references} found before (map_raw's deps2.json, kept by the page)
+       deps           {key: references} found before (map_raw's deps3.txt, kept by the page)
        set.manifest   map_raw's manifest ({arena, version, files, parts, res, made})
        set.bytes      {name: Uint8Array} - MapBuild.Raw's bytes
        set.deps       the references found by this collection ({key: references}, to keep)
@@ -33,7 +33,7 @@
   var SCENARIO_PREFIX = 'content/cgfprefabs/map_scenarios/', SKIP_PREFIX = ['particles/', 'objects/misc/', 'system/'];
   var TEX_MAX = 128, VIS_TEX_MAX = 512, ROCK_FX = 'pbs_tiled_atlas_global', ROCK_SIZE = 128, ROCK_SIZES = [2, 2, 8, 1];
   var BUDGET_LO = 100, BUDGET_HI = 800, KIND_V = 2;   // KIND_V: the plant kind product's version (mapbuild9.js KIND_V, map_raw.KIND_V)
-  var DEPS_VERSION = 1;   // the references kept by the page (map_raw's deps2.json): a new finder's output gets a new number
+  var DEPS_VERSION = 1;   // the references kept by the page (map_raw's deps3.txt): a new finder's output gets a new number
   function lib(name, file) {
     if (root[name]) return root[name];
     if (typeof require === 'function') { var m = require(file); return root[name] || m; }
@@ -441,12 +441,13 @@
     return ddsSlice(await this.bytes(path), size);
   };
   /* `cover`: the builder's products made of it (covered); when the page holds them all it is listed, not read - a later
-     use the page does not hold reads it after all */
+     use the page does not hold reads it after all, and one it does hold leaves what was read for another use (21.12,
+     BACKLOG 225: a rock's atlas read for the rock shader was turned into a held one by the next model's colour) */
   Resources.prototype.add = async function (path, texture, cover) {
     var low = path.toLowerCase(), size = texture ? (texture === true ? TEX_MAX : Math.trunc(texture)) : null, held = this.covered(cover);
     if (this.entries.has(low)) {
       var old = this.entries.get(low);
-      if (old === null || (old.held && held)) return old;
+      if (old === null || held) return old;
       if (!old.held && !old.sparse && (size === null || (old.slice || TEX_MAX) >= size)) return old;
       if (old.sparse) { this.count.sparse--; this.count.sparseSourceBytes -= old.sourceSize; this.count.resources--; this.count.bytesRaw -= old.size; }
       else if (old.held) { this.count.held--; this.count.heldSourceBytes -= old.sourceSize; }
@@ -864,7 +865,20 @@
       io: pk.p && pk.p.io ? Object.assign({}, pk.p.io) : null, stages: stages } };
   }
 
-  var api = { collect: collectSet, Packs: Packs, ddsCut: ddsCut, ddsSlice: ddsSlice, chunkBox: chunkBox, lodDrawn: lodDrawn, eulerMatrix: eulerMatrix,
+  /* resources of a set collected here, held back or read in part, read whole after all: `set` (collectSet's) gets their
+     bytes and entries in place (map_raw.add_steps; mapbuild.js opts.more) */
+  async function collectMore(packs, set, paths) {
+    var parts = new Parts(), R = new Resources(packs, parts, true), res = set.manifest.res;
+    for (var p of paths) {
+      var i = res.findIndex(function (e) { return e.path === p; }), ent = i < 0 ? null : await R.add(p, /\.dds$/.test(p) ? VIS_TEX_MAX : false);
+      if (!ent || ent.crc !== res[i].crc) throw new Error('not a resource of the map: ' + p);
+      res[i] = ent;
+    }
+    Object.assign(set.bytes, parts.bytes);
+    return set.manifest;
+  }
+
+  var api = { collect: collectSet, more: collectMore, Packs: Packs, ddsCut: ddsCut, ddsSlice: ddsSlice, chunkBox: chunkBox, lodDrawn: lodDrawn, eulerMatrix: eulerMatrix,
     pyJson: pyJson, MANIFEST_VERSION: MANIFEST_VERSION, DEPS_VERSION: DEPS_VERSION, fnv: fnv, heldSet: heldSet,
     Resources: Resources, Parts: Parts, collectResources: collectResources, collectObjects: collectObjects };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaMapRaw = api;

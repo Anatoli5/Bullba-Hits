@@ -53,13 +53,13 @@
   };
   MB.Raw.prototype.resEntry = function (path) { return path ? this.resIndex()[path.toLowerCase()] || null : null; };
   // 19.11: the resources live in the arena's part scripts (e.name, e.part); one the page said it holds (its products in
-  // IndexedDB) is listed `held` and not copied - needing its bytes after all is MB.HeldMissing (the page asks for the map
-  // again, holding nothing back)
+  // IndexedDB) is listed `held` and not copied - needing its bytes after all is an error with heldMissing: MB.build then
+  // asks for it (opts.more), and where it cannot the page asks for the map again, holding nothing back
   MB.Raw.prototype.res = function (path) {
     var e = this.resEntry(path); if (!e) return null;
     var name = e.name || 'res:' + e.path;
     if (!this.has(name)) {
-      if (e.held) { var err = new Error('the map needs ' + e.path + ', held back as built before'); err.heldMissing = true; throw err; }
+      if (e.held) { var err = new Error('the map needs ' + e.path + ', held back as built before'); err.heldMissing = e.path; throw err; }
       this.loadRes(e); C.resLoaded++;
     }
     var u = this.get(name);
@@ -71,7 +71,26 @@
     }
     return u;
   };
-  MB.needWhole = function (path) { var err = new Error('the map needs the whole ' + path + ', copied in part'); err.heldMissing = true; return err; };
+  MB.needWhole = function (path) { var err = new Error('the map needs the whole ' + path + ', copied in part'); err.heldMissing = path; return err; };
+  /* 21.12 (BACKLOG 225): what to ask for when the build needed `path`: it, and every other held resource the build has no
+     product of - they would be asked for one after the other (a page that said it holds what it cannot read). A LOD's
+     visual and primitives go together; one kept without its geometry (counted, never drawn) only when a LOD is asked for */
+  MB.lacking = function (raw, cache, path) {
+    var res = raw.manifest.res || [], held = {}, here = {}, lods = /\.(visual|primitives)_processed$/.test(path);
+    res.forEach(function (e) { if (e.held) held[e.path] = true; });
+    MB.productKeys(raw.manifest).forEach(function (k) {
+      var w = k.split('|'), there = !!cache && cache.get(k) !== undefined;
+      if (w[0] === 'geo') { if (lods && !there) here[w[1]] = false; } else here[w[1]] = here[w[1]] || there;
+    });
+    Object.keys(here).forEach(function (p) { if (/\.visual_processed$/.test(p)) here[p.replace(/visual_processed$/, 'primitives_processed')] = here[p]; });
+    return [path].concat(Object.keys(held).filter(function (p) { return p !== path && here[p] === false; }));
+  };
+  /* the set with `paths` whole (opts.more's answer): what was laid out of their pieces goes */
+  MB.Raw.prototype.extend = function (manifest, paths) {
+    var raw = this;
+    paths.forEach(function (p) { var e = raw.resEntry(p), n = e && (e.name || 'res:' + e.path); if (e && e.sparse) { delete raw.bytes[n]; delete raw.b64[n]; } });
+    this.manifest = manifest; this._res = null;
+  };
 
   // ---------------------------------------------------------------- products keyed by resource path + CRC
   function Products(raw, cache) { this.raw = raw; this.cache = cache || { get: function () {}, put: function () {} }; this.memo = new Map(); }

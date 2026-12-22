@@ -2,7 +2,7 @@
 // (the line "Reading the map from the game files: the objects and plants (N / 190)"), then turned Surroundings on - the
 // same line ran again over all 190 and every resource was read from the packages once more, though the builder's
 // products of almost all of them were already in this browser's IndexedDB. In the game the mod leaves those out
-// (map_raw.Resources: held, covered, deps2.json); web/playback/map-raw.js now does the same:
+// (map_raw.Resources: held, covered, References); web/playback/map-raw.js now does the same:
 //  - a second collection with the digest of the first build's product keys reads no resource byte and lists them held;
 //  - the references found in a resource (a plant's textures) come from the kept deps, not from its bytes;
 //  - a use the page does not hold reads the resource after all; `whole` holds nothing back.
@@ -80,5 +80,26 @@ async function collect(o) {
   // `whole` (the second asking after heldMissing): nothing held back
   const w = await collect({ whole: true, held, resv: MB.RESV, deps: a.R.depsNew });
   assert(w.res.every((e) => !e.held && e.name), 'whole: everything read');
+  // 21.12 (BACKLOG 225, Westwall and Murovanka copied twice): a texture read for the rock shader, which reads its bytes,
+  // stays read when a model uses it as its colour too, though the page holds that product
+  const f = await collect({ held, resv: MB.RESV, deps: a.R.depsNew }), rock = await f.R.add('content/t/bark_am.dds', 256);
+  const leaf = keys.filter((k) => /^tex\|content\/t\/bark/.test(k));
+  assert.strictEqual(await f.R.add('content/t/bark_am.dds', 512, leaf), rock);
+  assert(!rock.held && f.R.entries.get('content/t/bark_am.dds') === rock, 'copied for one use, not held back by the next');
+
+  // what the build needed after all, alone: the entries and bytes put into the set there (map-raw.js more)
+  const set = { manifest: { res: b.res.map((e) => Object.assign({}, e)) }, bytes: {} }, pk = packs();
+  await MR.more(pk, set, ['content/t/bark_am.dds']);
+  assert.strictEqual(pk.count['bytes read from packages'], 2000 + 148, 'one resource read (its header first)');
+  const got = set.manifest.res.filter((e) => !e.held);
+  assert.deepStrictEqual(got.map((e) => e.path), ['content/t/bark_am.dds']); assert.strictEqual(set.bytes[got[0].name].length, 2000);
+  await assert.rejects(MR.more(pk, set, ['content/none.dds']), /not a resource/);
+  // the builder's side: every held resource none of whose products is here is named at once; its bytes are then there
+  const raw = new MB.Raw(), has = new Map(keys.filter((k) => !/a\.havok|bark_am/.test(k)).map((k) => [k, 1])); raw.manifest = { res: b.res };
+  let need = null; try { raw.res('content/t/bark_am.dds'); } catch (x) { need = x.heldMissing; }
+  assert.strictEqual(need, 'content/t/bark_am.dds');
+  assert.deepStrictEqual(MB.lacking(raw, has, need).sort(), ['content/o/a.havok', 'content/t/bark_am.dds']);
+  raw.extend(set.manifest, [need]); Object.assign(raw.bytes, set.bytes);
+  assert.strictEqual(raw.res(need).length, 2000);
   console.log('ok test_map_raw_held');
 })().catch((e) => { console.error(e); process.exit(1); });
