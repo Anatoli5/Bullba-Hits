@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.66'
+VERSION = '1.67'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -653,6 +653,7 @@ class Writer(object):
             elif name == 'playbackReport': self.exporter.playback_report(payload)
             elif name == 'replays': self.exporter.replay_library_command(payload)
             elif name == 'replayFiles': self.exporter.request_replay_files(payload)
+            elif name == 'replayBrowse': self.exporter.request_browse(payload)
             elif name == 'playbackVehicles': self.exporter.request_playback_vehicles(payload)
             elif name == 'sweepStart': self.exporter.confirm_sweep(payload or 'ttx')
             elif name == 'sweepStop': self.exporter.stop_sweep(payload or 'ttx')
@@ -1956,6 +1957,12 @@ def page_files(use=None):
     _recorder.writer.put_export('replayFiles', {'use': use} if use in ('game', 'other') else {})
 
 
+def page_browse(ask, folder, take):
+    """The viewer's 'replayBrowse': a look into a folder, or its choice. Game thread: the request only."""
+    if _recorder is None: return
+    _recorder.writer.put_export('replayBrowse', {'ask': ask, 'folder': folder, 'take': take})
+
+
 def page_playback_vehicles(battle_id, wanted):
     """The viewer's 'playbackVehicles': the battle's vehicle types with no vehicle file. Game thread: the request only."""
     if _recorder is None or not wanted: return
@@ -2341,6 +2348,7 @@ def init():
             presentation.set_replays_request(page_replays)
             presentation.set_window_request(page_window)
             presentation.set_files_request(page_files)
+            presentation.set_browse_request(page_browse)
             presentation.set_vehicles_request(page_playback_vehicles)
             presentation.set_load_listener(_recorder.note_page_loading)
             try:
@@ -2384,6 +2392,7 @@ def fini():
         presentation.set_replays_request(None)
         presentation.set_window_request(None)
         presentation.set_files_request(None)
+        presentation.set_browse_request(None)
         presentation.set_vehicles_request(None)
         presentation.set_load_listener(None)
         presentation.set_upload_request(None, None)

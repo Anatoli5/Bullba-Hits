@@ -690,30 +690,25 @@
   /* The battle menu's first line, the folder the list shows (21.12.2026, BACKLOG 209) - its entries in order, each
      {key, text, title, pressed (null: no toggle), off}; playback.js sourceBar makes the buttons. o: {src (the program's
      or the mod's word: {use, path, name, missing, handle, game}; null - neither), list ('game' | 'other'), maps (the
-     maps listed), arenas (a list of maps there), gamePath}. The other folder is chosen in the Bullba Hits program alone
-     (its folder window, a replay dropped on it); in the game (src.game) the line offers what the program remembers and
-     says where it is chosen. */
-  var IN_PROGRAM = 'in the Bullba Hits program outside the game: Choose folder... in its battle menu';
+     maps listed), arenas (a list of maps there), gamePath}. The user on 1.66 could not find how to change the folder: the
+     chooser always stands in the line, beside the folder's button, in the program (Windows' folder window) and in the
+     game (the page's folder browser, folder-browser.js); no greyed entry explained by its tooltip alone. */
   function sourceEntries(o) {
     var src = o.src, list = o.list === 'other' ? 'other' : 'game', maps = !!o.maps, out = [];
     out.push({ key: 'game', text: 'Game replays', pressed: !maps && list === 'game', off: false,
       title: 'Game replays\nLists the replays of the game\'s replays folder.' + (o.gamePath ? '\n\u2022 ' + o.gamePath + '\\replays' : '') });
     if (src) {
-      var other = src.path, name = src.name || 'Other folder', game = !!src.game;
-      out.push({ key: 'other', text: other ? name : 'Other folder', pressed: !maps && list === 'other', off: !other || !!src.missing,
-        title: other
-          ? name + '\nLists the replays of this folder instead of the game\'s.\n\u2022 ' + other +
-            (src.missing ? '\n\u2022 Not there any more: choose it again' + (game ? ' ' + IN_PROGRAM : '') : '') +
-            '\n\u2022 Only read: never renamed, moved, kept or removed by the replay limit' +
-            (game && !src.missing ? '\n\u2022 Chosen ' + IN_PROGRAM : '')
-          : game
-            ? 'Other folder\nLists the replays of another folder, for example Downloads.\n\u2022 Chosen ' + IN_PROGRAM + ', or a replay file dropped on its icon\n\u2022 Then offered here too'
-            : 'Other folder\nLists the replays of a folder you choose.\n\u2022 None chosen yet: Choose folder...' });
+      var other = src.path, name = src.name || other;
+      if (other) out.push({ key: 'other', text: name + (src.missing ? ' (not found)' : ''), pressed: !maps && list === 'other', off: !!src.missing,
+        title: name + '\nLists the replays of this folder instead of the game\'s.\n\u2022 ' + other +
+          (src.missing ? '\n\u2022 Not there any more: Change folder... picks another' : '') +
+          '\n\u2022 Only read: never renamed, moved, kept or removed by the replay limit' });
+      out.push({ key: 'choose', text: other ? 'Change folder...' : 'Choose folder...', pressed: null, off: false,
+        title: (other ? 'Change folder...\nPicks another folder of replays in place of ' + name + ', and lists it.' : 'Choose folder...\nPicks a folder of replays besides the game\'s, for example Downloads, and lists it.') +
+          (src.game ? '\n\u2022 The Bullba Hits program lists it too, from its next start' : '\n\u2022 A replay file dropped on the Bullba Replays icon or on this window opens at once; its folder becomes this one') });
     }
     out.push({ key: 'maps', text: 'Maps', pressed: maps, off: !o.arenas,
       title: 'Maps\nLists the game\'s maps, to open one with no replay and look around it.\n\u2022 A map with several modes: pick the mode on its row - its bases, spawn areas and the objects the game shows in it\n\u2022 From the game\'s own files; the first opening of a map prepares it once' });
-    if (src && !src.game) out.push({ key: 'choose', text: 'Choose folder...', pressed: null, off: false,
-      title: 'Choose folder...\nChooses another folder of replays, for example Downloads, and lists it.\n\u2022 A replay file dropped on the Bullba Replays icon or on this window opens at once; its folder becomes this one' });
     return out;
   }
 

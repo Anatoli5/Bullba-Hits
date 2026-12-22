@@ -12,6 +12,12 @@ What a variation is, as the client defines it (measured on NA 2.4.2.2 by this to
   bit (space.settings spaceVisibilityFlags; Onslaught adds or hides hundreds of objects on some maps), and for Onslaught
   on a few maps by the play area's own box (<boundingBox> under comp7);
 - the season (vehicleCamouflageKind) and the sky are the arena's, never a gameplay type's.
+SPECIAL MAPS (<explicitRequestOnly>: never in the random queues; the user after 1.66: Westwall read as an ordinary map):
+their gameplay type is only technical (ctf), so the mode they belong to is found by the client's own ties, the first that
+holds - the mode's package (res/packages/<mode>.pkg, its files under <mode>/) holds a visual-script plan the definition
+names, or has the arena's name in its own <mode>.arenas.extend.mo, or names the arena in one of its scripts or resource
+lists. The mode's player-facing name is its own text (MODE_NAME). None of them: no `mode`, the page says 'Special map'.
+The tie of each is printed.
 A gameplay type the space has no visibility bit for (none in space.settings and none in the builder's default table,
 mapbuild.js GAMEPLAY_BIT) cannot be built: it is left out and printed. An arena whose name the mod's map requests refuse
 (anything but 0-9 a-z _, presentation.ARENA) is left out and printed. Hangars (no gameplay type) are not maps.
@@ -41,6 +47,12 @@ TARGET = os.path.join(ROOT, 'web', 'playback', 'arenas.js')
 DEFAULT_CLIENT = 'C:/Games/World_of_Tanks_NA'
 DEFAULT_BITS = {'ctf': 0, 'domination': 1, 'comp7': 2, 'assault2': 6, 'maps_training': 16}   # mapbuild.js GAMEPLAY_BIT
 ARENA_NAME = re.compile(r'^[0-9a-z_]{1,80}\Z')                                                # presentation.ARENA
+
+# the player-facing name of a special mode by its package: (the .mo of res/text/lc_messages, the text's id)
+MODE_NAME = {'story_mode': ('story_mode.sm_lobby', 'headerButtons/battle/types/story_mode'),
+             'last_stand': ('last_stand.last_stand_lobby', 'headerButtons/battle/types/last_stand'),
+             'battle_royale': ('battle_royale.mode_selector.extend', 'mode/battleRoyaleQueue/title'),
+             'grinch': ('grinch_progression.grinch_progression', 'gameBoardView/header/title')}
 
 
 def texts(client, domain):
@@ -89,13 +101,48 @@ class Packages(object):
             return z.read(info)
 
 
+class SpecialModes(object):
+    """The mode a special arena belongs to, by the client's own ties (see the head)."""
+
+    def __init__(self, client, pk):
+        self.client, self.pk, self.own, self.named = client, pk, {}, None
+        for name, (path, _info) in pk.index.items():
+            ext = os.path.splitext(os.path.basename(path))[0]
+            if name.startswith(ext + '/'):
+                self.own.setdefault(ext, []).append(name)
+
+    def files(self, ext):
+        return [n for n in self.own[ext] if re.search(r'\.(pyc|json)$', n) and ('/scripts/' in n or '/gen_resources/' in n)]
+
+    def tie(self, arena, d):
+        """(package, the tie in words) or (None, None)."""
+        plans = [(p.text or '').strip() for p in d.iter('plan')]
+        for ext in sorted(self.own):
+            have = [p for p in plans if '%s/vscript/plans/%s.xml' % (ext, p) in self.pk.index]
+            if have:
+                return ext, 'plan %s in %s.pkg' % (have[0], ext)
+        for ext in sorted(self.own):
+            if arena + '/name' in texts(self.client, ext + '.arenas.extend'):
+                return ext, 'its name in %s.arenas.extend.mo' % ext
+        if self.named is None:   # the scripts and resource lists of the packages, read once
+            self.named = [(ext, n, self.pk.read(n)) for ext in sorted(self.own) if ext in MODE_NAME for n in self.files(ext)]
+        for ext, name, data in self.named:
+            if arena.encode('ascii') in data:
+                return ext, 'named in %s' % name
+        return None, None
+
+    def title(self, ext):
+        domain, key = MODE_NAME.get(ext, (None, None))
+        return texts(self.client, domain).get(key) if domain else None
+
+
 def build(client):
     pk = Packages(client)
     arenas_mo, system_mo = texts(client, 'arenas'), texts(client, 'system_messages')
     version = open(os.path.join(client, 'version.xml'), encoding='utf-8', errors='replace').read()
     m = re.search(r'<version>([^<]*)</version>', version)
     listed = packed_xml.decode(pk.read('scripts/arena_defs/_list_.xml'))
-    arenas, left, gameplays, hangars = [], [], {}, 0
+    arenas, left, gameplays, hangars, special, ties = [], [], {}, 0, SpecialModes(client, pk), []
     for entry in listed.findall('map'):
         name = (entry.findtext('name') or '').strip()
         if not name:
@@ -137,15 +184,21 @@ def build(client):
              'box': box_of(d.find('boundingBox')), 'season': (d.findtext('vehicleCamouflageKind') or '').strip() or None, 'modes': modes}
         if d.find('explicitRequestOnly') is not None:
             a['event'] = True
+            ext, how = special.tie(name, d)
+            title = special.title(ext)
+            if title:
+                a['mode'] = title
+            ties.append('%s %s: %s (%s)' % (name, a['title'], title or 'mode unknown', how or 'no tie found'))
         arenas.append(a)
-    return {'client': m.group(1).strip() if m else None, 'gameplays': gameplays, 'arenas': arenas}, left, hangars
+    return {'client': m.group(1).strip() if m else None, 'gameplays': gameplays, 'arenas': arenas}, left, hangars, ties
 
 
 def main():
     client = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_CLIENT
-    table, left, hangars = build(client)
+    table, left, hangars, ties = build(client)
     text = ('/* Bullba Replays\' list of the game\'s maps (the Maps list, 21.12.2026): generated by tools/build_arena_list.py from\n'
-            '   the client - do not edit. arenas: the client\'s arena list in its order, each one space; modes: its gameplay types\n'
+            '   the client - do not edit. arenas: the client\'s arena list in its order, each one space; event: a map of a special mode\n'
+            '   only (mode: that mode\'s name, when the client ties the map to one); modes: its gameplay types\n'
             '   (a mode\'s box: its own play area where the definition gives one); gameplays: the client\'s names of the types. */\n'
             'var BULLBA_ARENAS = ' + json.dumps(table, ensure_ascii=False, sort_keys=True, indent=0).replace('\n', '') + ';\n'
             'if (typeof module !== \'undefined\' && module.exports) module.exports = BULLBA_ARENAS;\n')
@@ -155,6 +208,8 @@ def main():
     print('web/playback/arenas.js: %d arenas (%d event), %d with more than one gameplay type, %d gameplay types; client %s; %d hangars skipped'
           % (len(A), sum(1 for a in A if a.get('event')), sum(1 for a in A if len(a['modes']) > 1), len(table['gameplays']), table['client'], hangars))
     print('  own play-area box: ' + ', '.join('%s %s' % (a['name'], m['gameplay']) for a in A for m in a['modes'] if 'box' in m))
+    for line in ties:
+        print('  special: ' + line)
     for line in left:
         print('  left out: ' + line)
 

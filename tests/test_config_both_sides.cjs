@@ -59,7 +59,7 @@ const PAGE = ['aimNum', 'tipJoin', 'aimEffValue', 'aimClause', 'aimFits', 'aimRe
   'aimFieldFill', 'aimFieldStep', 'aimFieldOn', 'aimFieldEffects', 'aimConsList', 'aimConsClash', 'aimCrewOf', 'aimCrew', 'aimCrewKeys', 'crewFactors',
   'aimCrewFactors', 'aimValues', 'aimBuiltIn', 'aimPreset', 'aimTypicalValues', 'aimBuildValues', 'aimDeviceNames', 'aimCurrentFor', 'aimRule',
   'aimForbidden', 'aimLevelFits', 'aimDeviceTags', 'aimDirectiveLevel', 'aimSkillMult', 'aimBoost', 'aimEffects', 'aimMul', 'aimAdd', 'aimModsOf',
-  'shooterEffects', 'syncShooterMods', 'aimSideNew', 'aimSave', 'aimLoad', 'aimWith', 'aimRecorded', 'aimConfigOn', 'aimOnByRecord', 'aimInForce', 'aimEntryLoad', 'aimTargetSync',
+  'shooterEffects', 'syncShooterMods', 'aimSideNew', 'aimSave', 'aimLoad', 'aimWith', 'aimHasRecord', 'aimConfigOn', 'aimOnByRecord', 'aimInForce', 'aimEntryLoad', 'aimTargetSync',
   'aimStored', 'adoptAimStore', 'aimStoredPreset', 'aimName', 'aimReserved', 'aimFreeName',
   'ttxSave', 'ttxLoad', 'ttxWith', 'emuIndexes', 'ttxEmuIndex', 'ttxRecIndex', 'ttxTargetPair', 'ttxTargetPick', 'ttxBuildOn', 'aimEmpty',
   'ttxShellsOf', 'ttxShellOf', 'ttxValues', 'ttxStockFx', 'ttxTargetFx', 'aimConsumableRow'];

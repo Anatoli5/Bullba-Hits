@@ -177,6 +177,25 @@ function loadPage(idb, extra) {
     assert.strictEqual(asks.length, 1, 'the mod asked once (the client of the built record differs)');
   });
 
+  // 21.12 (backlog 216): the maps list's mark - prepared is what obtain would open with nothing built, by the same records
+  await test('prepared: this client\'s built record with its products, or the store\'s fresh variant; nothing else', async () => {
+    const P = pilsenSession(), arenas = [{ name: 'a', modes: [{ gameplay: 'ctf' }, { gameplay: 'domination' }] }, { name: 'b', modes: [{ gameplay: 'comp7' }] }, { name: 'c', modes: [{ gameplay: 'ctf' }] }];
+    const o = { arenas, extent: 'chunks', client: 'v2', rawRoot: '../mapraw/', builderBase: 'playback/', ask: async () => { throw new Error('the mod was asked'); } };
+    const plain = async (x) => JSON.parse(JSON.stringify(await P.page.MapBuildPage.prepared(x)));
+    assert.deepStrictEqual(await plain(o), { a: { domination: true } }, 'a\'s built mode; not b (built under another client), not c');
+    assert.deepStrictEqual(await plain(Object.assign({}, o, { extent: null })), {}, 'the other terrain extent is another map');
+    const entry = { keys: P.a, kinds: [K, TX], res: [], builder: P.page.MapBuild.VERSION, resv: 'p3', sig: 'S1', recipe: [], recipeFull: false, at: 1, by: 'game' };
+    const pub = MS.publication(null, 'a', 'domination|chunks', entry, [P.a.arena, P.a.map, K, TX].map((k) => [k, P.idb.data.get(k)]));
+    P.idb.data.delete(P.a.map);
+    assert.deepStrictEqual(await plain(o), {}, 'the record without its map: not prepared');
+    pub.files.forEach((f) => P.disk.set(CFG + 'mapstore/' + f.name, Buffer.from(f.bytes).toString('utf8')));
+    P.disk.set(CFG + 'mapstore/packages.js', 'MapStore.packages(' + JSON.stringify({ sig: 'S1', client: null, at: 1 }) + ');');
+    assert.deepStrictEqual(await plain(o), { a: { domination: true } }, 'the shared store holds it: prepared');
+    P.disk.set(CFG + 'mapstore/packages.js', 'MapStore.packages(' + JSON.stringify({ sig: 'S2', client: null, at: 1 }) + ');');
+    assert.deepStrictEqual(await plain(o), {}, 'the game\'s packages changed since: not prepared');
+    assert.strictEqual(P.idb.log.puts.length + P.idb.log.deletes.length, 0, 'looking writes nothing');
+  });
+
   await test("the owner's IndexedDB as 1.61 left it (the kind gone): Pilsen's map record dropped and the map built again", async () => {
     const P = pilsenSession(), asks = [], sent = [];
     P.idb.data.delete(K); P.idb.data.delete(TX);

@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.66'
+VERSION = '1.67'
 RESOURCE = re.compile(r'^(?:[A-Za-z0-9_-]+/)?vehicles/[A-Za-z0-9_/-]+\.(?:model|havok)\Z')
 IDENTIFIER = re.compile(r'^[-a-zA-Z0-9_]{1,100}\Z')
 # The interface icons of the aim configuration (equipment, perks, shells) ship with the page in web/icons
@@ -147,7 +147,7 @@ ASSETS = ('Viewer.html', 'web/style.css', 'web/icon.svg', 'web/viewer.js', 'web/
           'web/map-store.js',
           'web/playback/vehicle-files.js',
           # the Maps list (21.12.2026): the game's maps and their modes (tools/build_arena_list.py) and the list's rows
-          'web/playback/arenas.js', 'web/playback/map-list.js',
+          'web/playback/arenas.js', 'web/playback/map-list.js', 'web/playback/folder-browser.js',
           'Replays.html',
           # the web app manifest and its icons (18.12.2026: both pages installable as one app from a web address; the
           # game's browser ignores them)
@@ -377,6 +377,9 @@ def job_key(kind, payload):
         return ('pbvehicles', str((payload or {}).get('battleId') or ''))
     if kind == 'replayfiles':   # 21.12 (BACKLOG 209): the other folder's list is a job of its own
         return ('replayfiles', 'other' if (payload or {}).get('other') else '')
+    # 'browse' (the page's folder browser, request_browse): one job, the latest look.
+    if kind == 'browse':
+        return ('browse', '')
     # 'hitarchive' (the hit archive's battles to take, Exporter.queue_hit_archive): one job, its list in the exporter.
     if kind == 'hitarchive':
         return ('hitarchive', '')
@@ -5626,6 +5629,7 @@ class Exporter(object):
         use = (payload or {}).get('use')
         if use in ('game', 'other'):
             from .replay_folders import set_use
+            self.other_files_work = None   # a scan begun for the former choice is not published
             LOG.info('Replay folders: the list switched to %s in the game', 'the other folder' if set_use(use, self.replay_folders_path())['use'] == 'other' else 'the game\'s replays')
         self.queue_replay_files(JOB_PAGE, whole=True)
         self.queue_job(JOB_PAGE, 'replayfiles', {'other': True})
@@ -5678,6 +5682,46 @@ class Exporter(object):
                      'the whole folder' if work.changes is None else '%d changed names' % len(work.changes),
                      '; the folder not listed: the last list kept' if work.failed else '', TTX_TIMER() - work.began, work.slices)
         self.notify_page({'kind': 'files', 'state': 'ready'})
+        return False
+
+    # ---- the folder browser of the game's window (21.12, after 1.66: 'I don't know how to change the folder') -----------
+    def request_browse(self, payload):
+        """The viewer's 'replayBrowse' {ask, folder, take}: a look into a folder (none: the usual places), or with `take`
+        the folder made the other one (replay_folders.choose) and listed. Answered in data/replay-browse.js, which the page
+        reads until it holds its `ask`. The latest request wins; before the page's other jobs (a player waits for a click)."""
+        from .replay_folders import choose
+        payload = payload or {}
+        ask, folder = str(payload.get('ask') or ''), payload.get('folder') or None
+        self.browse_ask, self.browse_work = ask, None   # an earlier look still queued answers no more
+        if payload.get('take'):
+            source, error = choose(folder, self.replay_folders_path(), self.replays_folder)
+            self.write_browse({'ask': ask, 'done': True, 'error': error, 'taken': None if error else source})
+            if error is None:
+                LOG.info('Replay folders: another folder chosen in the game')
+                self.other_files_work = None
+                self.queue_job(JOB_PAGE, 'replayfiles', {'other': True})
+            return
+        job = self.queue_job(JOB_PAGE, 'browse', None)
+        job[1], job[3] = 0, {'ask': ask, 'folder': folder}
+
+    def write_browse(self, answer):
+        write_data_changed(os.path.join(self.folder, 'data', 'replay-browse.js'), 'replayBrowse', answer)
+
+    def run_browse_job(self, payload):
+        """One slice of a look into a folder: the names published first, then again with the counts. True while more is."""
+        from .replay_folders import browse_steps, state
+        if payload['ask'] != self.browse_ask: return False
+        work = getattr(self, 'browse_work', None)
+        if work is None:
+            answer = dict(payload)
+            remembered = state(self.replay_folders_path())
+            work = self.browse_work = (answer, browse_steps(answer, None if remembered['missing'] else remembered['path'], self.game))
+        deadline = TTX_TIMER() + BATTLE_SLICE
+        for named in work[1]:
+            if named: self.write_browse(work[0])
+            if TTX_TIMER() >= deadline or self.battle_stop(): return True
+        self.browse_work = None
+        self.write_browse(work[0])
         return False
 
     def run_other_files_job(self):
@@ -8019,6 +8063,7 @@ class Exporter(object):
             elif job[2] == 'definitions': more = self.run_defs_job()
             # The replay viewer's list of replay files and its vehicles without a file (19.11).
             elif job[2] == 'replayfiles': more = self.run_replay_files_job(job[3])
+            elif job[2] == 'browse': more = self.run_browse_job(job[3])
             elif job[2] == 'pbvehicles': self.run_playback_vehicles_job(job[3])
             # The hit archive (BACKLOG 139): one published battle a call, the backfill and each battle after its replay.
             elif job[2] == 'hitarchive': more = self.run_hit_archive_job()

@@ -16,6 +16,7 @@ import shutil
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from mod.local_armor_inspector import replay_files as RF
 from mod.local_armor_inspector import replay_folders as RFo
@@ -47,6 +48,9 @@ class Stub(object):
     replay_file = E.Exporter.replay_file
     replay_folders_path = E.Exporter.replay_folders_path
     request_replay_files = E.Exporter.request_replay_files
+    request_browse = E.Exporter.request_browse
+    run_browse_job = E.Exporter.run_browse_job
+    write_browse = E.Exporter.write_browse
 
     def __init__(self, cfg, game, remembered):
         self.folder, self.game, self.version = cfg, game, 'v.2.4.2.2 #1020'
@@ -58,7 +62,16 @@ class Stub(object):
     def notify_page(self, note): self.notes.append(note)
     def battle_stop(self): return False
     def queue_replay_files(self, priority=None, whole=False): self.queued.append(('game', whole))
-    def queue_job(self, priority, kind, payload): self.jobs.append((kind, payload))
+    def queue_job(self, priority, kind, payload):
+        self.jobs.append((kind, payload))
+        self.job = [priority, 9, kind, payload]
+        return self.job
+
+    def look(self, **payload):
+        self.request_browse(dict(payload, ask='a%d' % len(self.jobs)))
+        if not payload.get('take'):
+            while self.run_browse_job(self.job[3]): pass
+        return data_value(os.path.join(self.folder, 'data', 'replay-browse.js'))
 
     def run(self):
         while self.run_other_files_job(): pass
@@ -163,6 +176,99 @@ class OtherFolder(unittest.TestCase):
         self.assertEqual(RFo.read(self.file), {'use': 'other', 'other': self.other})
 
 
+    # ---- the folder browser (21.12, the user on 1.66: no way to change the folder in the game) ----------------------------
+    def test_a_folder_is_looked_into_by_names_alone(self):
+        for d in (u'\u0411\u043e\u0438', '.git', '$Recycle.Bin', 'AppData', 'SendTo', 'plain'): os.makedirs(os.path.join(self.other, d))
+        self.put(os.path.join(self.other, u'\u0411\u043e\u0438'), 'a.wotreplay', b'not even a replay')
+        self.put(os.path.join(self.other, u'\u0411\u043e\u0438'), 'B.WOTREPLAY', b'')
+        self.put(os.path.join(self.other, u'\u0411\u043e\u0438'), 'secret.txt', b'x')
+        self.put(self.other, 'one.wotreplay', b'')
+        self.put(self.other, 'temp.wotreplay', b'')
+        self.put(self.other, 'note.txt', b'')
+        before = sorted(os.walk(self.other))
+        stub = Stub(self.cfg, self.game, self.file)
+        opened, real = [], io.open
+        def spy(path, *a, **k):
+            opened.append(str(path)); return real(path, *a, **k)
+        with patch('builtins.open', spy), patch.object(RFo.io, 'open', spy): got = stub.look(folder=self.other)
+        self.assertEqual([p for p in opened if p.startswith(self.other)], [], 'no file of the folder opened')
+        self.assertEqual([(r['name'], r['replays']) for r in got['rows']], [('bullba_hits', 0), ('plain', 0), (u'\u0411\u043e\u0438', 2)])
+        self.assertEqual((got['folder'], got['parent'], got['name'], got['replays'], got['done'], got['error']),
+                         (self.other, os.path.dirname(self.other), 'Downloads', 1, True, None))
+        self.assertNotIn('note.txt', json.dumps(got))
+        self.assertEqual(sorted(os.walk(self.other)), before, 'nothing written, renamed or removed')
+        self.assertEqual(stub.job[:2], [E.JOB_PAGE, 0], 'before the page\'s other work')
+
+    def test_an_unreadable_folder_is_said_and_breaks_nothing(self):
+        for d in ('fine', 'closed'): os.makedirs(os.path.join(self.other, d))
+        real = os.listdir
+        def listing(path):
+            if str(path).endswith('closed'): raise PermissionError(13, 'denied')
+            return real(path)
+        stub = Stub(self.cfg, self.game, self.file)
+        with patch.object(RFo.os, 'listdir', listing):
+            rows = dict((r['name'], r['replays']) for r in stub.look(folder=self.other)['rows'])
+            self.assertEqual((rows['closed'], rows['fine']), (-1, 0))
+            self.assertEqual(stub.look(folder=os.path.join(self.other, 'closed'))['error'], RFo.W_READ)
+            self.assertEqual(stub.look(folder=os.path.join(self.other, 'closed'), take=True)['error'], RFo.W_READ)
+        self.assertEqual(stub.look(folder=os.path.join(self.other, 'nowhere'))['error'], RFo.W_GONE)
+        self.assertFalse(os.path.exists(self.file))
+
+    def test_only_a_local_absolute_folder_is_accepted(self):
+        for bad in ('\\\\server\\share', '//server/share', '\\\\?\\C:\\Windows', '\\\\.\\C:', 'C:', 'C:x', 'Downloads', '..\\x', '/x', 'C:\\a:b', 'C:\\a*',
+                    'C:\\a\r\nuse=game', 'C:\\' + 'x' * 1200, '', None):
+            self.assertIsNone(RFo.local_path(bad), bad)
+        self.assertEqual(RFo.local_path('c:/Users/me/../you/'), 'C:\\Users\\you')
+        with patch.object(RFo, 'registry', lambda root, key, name: '\\\\nas\\x' if key == 'Network\\Z' else None):
+            self.assertIsNone(RFo.local_path('Z:\\replays'), 'a mapped network drive')
+            self.assertEqual(RFo.local_path('Y:\\replays'), 'Y:\\replays')
+        stub = Stub(self.cfg, self.game, self.file)
+        self.assertEqual(stub.look(folder='\\\\server\\share', take=True)['error'], RFo.W_PATH)
+        self.assertFalse(os.path.exists(self.file))
+
+    def test_the_usual_places(self):
+        self.remember('game', self.other)
+        rows = Stub(self.cfg, self.game, self.file).look()['rows']
+        self.assertEqual(rows[0]['path'], self.other, 'the folder remembered now first')
+        self.assertIn(('The game\'s folder', self.game), [(r['name'], r['path']) for r in rows])
+        self.assertEqual(len(set(r['path'].lower() for r in rows)), len(rows), 'each once')
+
+    def test_use_this_folder_writes_both_lines_as_the_program_reads_them(self):
+        shutil.rmtree(os.path.dirname(self.home))   # the program never started here
+        stub = Stub(self.cfg, self.game, self.file)
+        got = stub.look(folder=self.other, take=True)
+        self.assertEqual((got['error'], got['taken']), (None, {'use': 'other', 'path': self.other, 'name': 'Downloads', 'missing': False}))
+        self.assertEqual(io.open(self.file, 'rb').read(), ('use=other\r\nother=%s\r\n' % self.other).encode('utf-8'))
+        self.assertEqual(stub.jobs, [('replayfiles', {'other': True})], 'listed at once')
+        self.assertEqual(stub.look(folder=os.path.join(self.game, 'replays'), take=True)['error'], RFo.W_OWN)
+        self.assertEqual(RFo.read(self.file)['other'], self.other, 'a refusal changes nothing')
+
+    def test_an_earlier_look_does_not_answer_over_the_choice(self):
+        stub = Stub(self.cfg, self.game, self.file)
+        stub.request_browse({'ask': 'first', 'folder': self.other})
+        queued = stub.job
+        stub.request_browse({'ask': 'take', 'folder': self.other, 'take': True})
+        self.assertFalse(stub.run_browse_job(queued[3]))
+        self.assertEqual(data_value(os.path.join(self.cfg, 'data', 'replay-browse.js'))['ask'], 'take')
+
+    def test_the_remembered_file_is_never_gone_without_the_new_one(self):
+        self.remember('game', self.other)
+        before = io.open(self.file, 'rb').read()
+        real = os.rename
+        for broken in ('temp in', 'both'):   # the client's Python has no os.replace: two renames
+            def rename(a, b, broken=broken):
+                if a.endswith('.tmp') or (broken == 'both' and a == self.file): raise OSError('held')
+                return real(a, b)
+            replace = os.replace
+            del os.replace
+            try:
+                with patch.object(os, 'rename', rename): self.assertEqual(RFo.set_use('other', self.file)['use'], 'game')
+            finally: os.replace = replace
+            self.assertEqual(io.open(self.file, 'rb').read(), before, 'the old file stands')
+        os.rename(self.file, self.file + '.previous')   # the game gone between the two renames
+        self.assertEqual(RFo.read(self.file)['other'], self.other, 'still known')
+
+
 class PageCommand(unittest.TestCase):
     def test_replay_files_with_use_reaches_the_mod_as_a_word(self):
         from unittest.mock import patch
@@ -180,8 +286,16 @@ class PageCommand(unittest.TestCase):
             handler(PC.Command(action='replayFiles', use='other'), {})
             handler(PC.Command(action='replayFiles', use='D:/somewhere'), {})
         self.assertEqual(got, [None, 'other', None])
+        looks = []
+        PC.presentation.set_browse_request(lambda *a: looks.append(a))
+        self.addCleanup(PC.presentation.set_browse_request, None)
+        with patch.object(PC.presentation, 'notify_page', lambda note: None):
+            handler(PC.Command(action='replayBrowse', ask='b1-1'), {})
+            handler(PC.Command(action='replayBrowse', ask='b1-2', folder='C:\\x', take=True), {})
+            handler(PC.Command(action='replayBrowse', folder='C:\\x', take=True), {})
+        self.assertEqual(looks, [('b1-1', None, False), ('b1-2', 'C:\\x', True)])
         schema = PC.presentation.web_handlers()[0].schema
-        self.assertTrue(hasattr(schema, 'use'))
+        for name in ('use', 'ask', 'folder', 'take'): self.assertTrue(hasattr(schema, name), name)
 
 
 if __name__ == '__main__':

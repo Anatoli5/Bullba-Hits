@@ -82,4 +82,60 @@ ok(html.indexOf('playback/arenas.js') > 0 && html.indexOf('playback/map-list.js'
 const exp = fs.readFileSync(path.join(__dirname, '..', 'mod', 'local_armor_inspector', 'exporter.py'), 'utf8');
 ok(exp.indexOf("'web/playback/arenas.js'") > 0 && exp.indexOf("'web/playback/map-list.js'") > 0, 'both files shipped (ASSETS)');
 
+// His case (21.12 after 1.66): 'Westwall' - a copy of Siegfried Line - was labelled 'Standard Battle' and read as an
+// ordinary map. The client ties it to its Stories mode (the plan NewOnboarding_Mission1_* of story_mode.pkg).
+rows = L.rows(REAL);
+const ww = rows.filter(r => r.title === 'Westwall')[0];
+ok(ww && ww.group === 'special' && ww.modes.length === 1 && ww.modes[0].name === 'Stories' && /not a random battle/i.test(ww.kind), 'Westwall: a special map of Stories', ww);
+ok(L.variant(REAL, '14_siegfried_line_nom', 'ctf').modeName === 'Stories', 'the heading uses the same name');
+const sl = rows.filter(r => r.name === '14_siegfried_line')[0];
+ok(sl.group === 'random' && sl.modes[0].name === 'Standard Battle' && sl.kind === 'Random battles and Onslaught', 'the ordinary Siegfried Line stays a random battle map', sl);
+const special = rows.filter(r => r.group === 'special');
+ok(special.length === 13 && special.every(r => r.special !== 'Standard Battle' && r.special !== 'Special map'), 'the 13 special maps each named by the mode the client ties them to', special.map(r => r.name + ' ' + r.special));
+ok(rows.map(r => r.group).join().replace(/(\w+)(,\1)+/g, '$1') === 'random,onslaught,special', 'random battle maps, Onslaught only, special modes - each group once');
+ok(rows.filter(r => r.group === 'onslaught').every(r => r.modes.length === 1 && r.modes[0].gameplay === 'comp7'), 'the night copies: Onslaught only');
+ok(L.rows(CAT).filter(r => r.group === 'special').every(r => r.special === 'Special map' && r.modes[0].name === 'Special map'), 'no tie in the client: Special map, nothing invented');
+
+// the mode selected on a tile, and the prepared mark
+const P2 = L.rows(CAT).filter(r => r.name === '05_prohorovka')[0];
+ok(L.selected(P2, null, null) === 'ctf' && L.selected(P2, null, 'comp7') === 'comp7' && L.selected(P2, 'domination', 'comp7') === 'domination' && L.selected(P2, null, 'gone') === 'ctf', 'selected: the open mode, else the last opened, else the first');
+const RD = { '05_prohorovka': { comp7: true } };
+ok(L.readiness(P2, 'comp7', RD).state === 'ready' && L.readiness(P2, 'ctf', RD).state === 'part' && /Onslaught/.test(L.readiness(P2, 'ctf', RD).words), 'prepared for the selected mode, or for another one');
+ok(L.readiness(P2, 'ctf', {}).state === 'none' && L.readiness(P2, 'ctf', null).text === '', 'not prepared; nothing said while not known');
+
+// the tiles drawn: a stub DOM
+class El {
+  constructor(tag, text, cls) { this.tag = tag; this.text = text || ''; this.className = cls || ''; this.kids = []; this.attrs = {}; this.hidden = false; this.title = ''; }
+  appendChild(c) { this.kids.push(c); return c; } setAttribute(k, v) { this.attrs[k] = String(v); } getAttribute(k) { return this.attrs[k]; }
+  set textContent(v) { this.text = String(v); } get textContent() { return this.text + this.kids.map(k => k.textContent).join(''); }
+  all(f) { return this.kids.reduce((a, k) => a.concat(f(k) ? [k] : [], k.all(f)), []); }
+}
+global.BullbaRows = { node: (tag, text, cls) => new El(tag, text, cls) };
+const mem = {}, store = { getItem: k => k in mem ? mem[k] : null, setItem: (k, v) => { mem[k] = v; } };
+function drawn(o) { const box = new El('div'), opened = []; const paint = L.draw(box, Object.assign({ cat: CAT, rich: true, open: null, ready: null, store, choose: (a, g) => opened.push(a + ' ' + g) }, o)); return { box, opened, paint, row: n => box.kids.filter(k => k.attrs['data-map'] === n)[0] }; }
+const EV = { stopPropagation() { this.stopped = true; } };
+const buttons = r => r.all(k => k.className === 'map-mode'), pressed = r => buttons(r).filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.text).join();
+let d = drawn(), tile = d.row('05_prohorovka');
+ok(pressed(tile) === 'Standard Battle' && /in the selected mode, Standard Battle/.test(tile.title), 'one mode selected on the tile, the first', tile.title);
+tile.onclick(EV); ok(d.opened.join() === '05_prohorovka ctf', 'a click on the tile opens the selected mode', d.opened);
+buttons(tile)[3].onclick(EV); ok(d.opened[1] === '05_prohorovka comp7', 'a click on another mode opens it at once', d.opened);
+d = drawn(); tile = d.row('05_prohorovka');
+ok(pressed(tile) === 'Onslaught', 'the mode opened last is the selected one'); tile.onclick(EV); ok(d.opened.join() === '05_prohorovka comp7', 'and the tile opens it');
+ok(pressed(drawn({ open: { arena: '05_prohorovka', gameplay: 'domination' } }).row('05_prohorovka')) === 'Encounter Battle', 'the open map: its open mode');
+const night = d.row('28_desert_comp7_nb');
+ok(!buttons(night).length && night.all(k => k.className === 'map-mode-one' && k.tag === 'span' && k.text === 'Onslaught').length === 1, 'one mode: a plain label, no button');
+const mark = r => r.all(k => k.className === 'map-ready')[0];
+ok(mark(tile).text === '' && (d.paint(RD), mark(tile).text === 'Prepared' && mark(night).text === 'Not prepared' && /opens at once/.test(tile.title) && /about a minute/.test(night.title)), 'the marks come in place once known');
+const hide = d.box.all(k => k.tag === 'button' && k.text === 'Hide')[0], sp = d.row('120_graf_zeppelin_scc');
+ok(hide && !sp.hidden && (hide.onclick(EV), sp.hidden && hide.text === 'Show' && !tile.hidden), 'the special maps hidden by their heading\'s button');
+ok(drawn().row('120_graf_zeppelin_scc').hidden, 'and it is remembered');
+
+// the base screen has one list (the user on 1.66: the menu dropped a second one over it)
+const cut = (name) => { const a = src.indexOf('  function ' + name); return src.slice(a, src.indexOf('\n  }\n', a)); };
+const menuFn = cut('renderReplayMenu'), homeFn = cut('noBattle');
+ok(/var home=!BID&&!MAPV;topLine\.battle\.button\.disabled=home;if\(home\)\{[^}]*replayMenu\(false\);return;\}/.test(menuFn) && menuFn.indexOf('return;}') < menuFn.indexOf('sourceBar()'), 'nothing open: the heading drops no list, for replays and maps alike');
+ok(/if \(on && tbtn\.disabled\) on = false/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.js'), 'utf8')), 'a disabled heading opens no menu');
+ok(/replaceChildren\(sourceBar\(\)\)/.test(homeFn) && homeFn.indexOf('sourceBar()') < homeFn.indexOf('if (MAPS_SHOWN)') && /id="replay-home-source"/.test(html), 'the source line stands on the base screen, whatever is listed and also with no replays');
+ok(/MapBuildPage\.prepared\(Object\.assign\(mapSource\(/.test(src) && /MapBuildPage\.obtain\(Object\.assign\(mapSource\(client\)/.test(src), 'the prepared mark asks the map builder with the same source an opening uses');
+
 console.log('ok - maps list: ' + checks + ' checks');

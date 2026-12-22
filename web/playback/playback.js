@@ -5206,15 +5206,21 @@
   var jsBuild = null;
   // settled when the opened battle is on screen (just before its record is made): the map store publishes only then
   var battleShown, battleOnScreen = new Promise(function (ok) { battleShown = ok; });
-  function jsMap(b) {
-    var arena = b.meta.map, gameplay = b.meta.gameplay;
-    return MapBuildPage.obtain({ arena: arena, gameplay: gameplay, minimapFit: !!MapBuild.MINIMAP_RENDERED[arena], rawRoot: BASE + 'mapraw/', builderBase: PAGE_BASE + 'playback/',
-      client: FILE && FILE.record && FILE.record.client || (MAPV && GAMEV && GAMEV.client) || null, ask: host.canSend() ? askMap : null,
+  // where this page's maps come from, for MapBuildPage.obtain and .prepared alike
+  function mapSource(client) {
+    return { rawRoot: BASE + 'mapraw/', builderBase: PAGE_BASE + 'playback/', client: client || null, ask: host.canSend() ? askMap : null,
       reader: !host.canSend() && GAMEV ? GAMEV.reader : null,   // 17.12: outside the game the map's files through the game folder
       maxTexture: renderer.capabilities.maxTextureSize,   // 23.11: the objects' atlas fits this renderer (mapbuild9.js fitAtlas)
-      extent: settingStore.peek($('sel-extent')) === 'chunks' ? 'chunks' : null,   // 29.11 (BACKLOG 148): Settings > outside's extent
+      extent: settingStore.peek($('sel-extent')) === 'chunks' ? 'chunks' : null };   // 29.11 (BACKLOG 148): Settings > outside's extent
+  }
+  function jsMap(b) {
+    var arena = b.meta.map, gameplay = b.meta.gameplay;
+    // an opened map's client: outside the game version.xml's; in the game the replay list's (the installed client, the
+    // same text a battle's record carries), so a map built before opens without asking the mod
+    var client = FILE && FILE.record && FILE.record.client || (MAPV && (GAMEV ? GAMEV.client : FILES && FILES.client));
+    return MapBuildPage.obtain(Object.assign(mapSource(client), { arena: arena, gameplay: gameplay, minimapFit: !!MapBuild.MINIMAP_RENDERED[arena],
       shown: battleOnScreen,
-      progress: function (text) { $('msg').textContent = text; } }).then(function (r) {
+      progress: function (text) { $('msg').textContent = text; } })).then(function (r) {
       var A = r.arena, M = r.map;
       var t = Object.assign({}, A.terrain, { groundGlobal: { x0: A.glob.x0, z0: A.glob.z0, px: A.glob.px, pz: A.glob.pz, w: A.glob.w, h: A.glob.h, bc1: A.glob.bc1 }, groundDefault: 'groundGlobal' });
       store['map:' + MAP] = { key: MAP, title: b.meta.mapTitle || arena.replace(/^\d+_/, '').replace(/_/g, ' '), arena: A.arenaBox, box: A.box, gameplay: gameplay,
@@ -5513,9 +5519,11 @@
   var SRC = null, SRCP = null, LIST = 'game', FROM = params.from === 'other' ? 'other' : 'game', OTHER_RD = null;
   // the open battle's entry as its own folder's list gave it (replay-files.js openBattle: the heading keeps it when another
   // folder is listed - the user on 1.65: a leftover row with no vehicle, nation or type)
-  var OPEN_ROW = null;
+  var OPEN_ROW = null, FROM_SRC = null;   // FROM_SRC: the other folder the open battle came from, as first told
   function openView(files) {
-    var ob = BullbaReplayFiles.openBattle(BID, FROM, LIST, files, OPEN_ROW);
+    // another 'other' folder chosen since: the listed folder is not this battle's own
+    var moved = FROM === 'other' && LIST === 'other' && FROM_SRC && SRC && SRC.path !== FROM_SRC.path;
+    var ob = BullbaReplayFiles.openBattle(BID, FROM, moved ? 'game' : LIST, files, OPEN_ROW);
     if (ob.same && ob.row) OPEN_ROW = ob.row;
     return ob;
   }
@@ -5535,9 +5543,13 @@
   // ---- the other folder in the game (21.12): the mod's list of it and its word on the folders
   var OTHER_FILE = ['data/replay-files-other.js', 'replayFilesOther'];
   function inGameList() { return host.game && !outside(); }
+  // the player's own word on this page (the switch, the folder taken in the folder browser) stands over a data file the
+  // mod wrote before it: SAID 'game' | 'other', CHOSEN the folder's path
+  var SAID = null, CHOSEN = null;
+  function otherNow(v) { return v && CHOSEN && (!v.source || v.source.path !== CHOSEN) ? null : v; }
   function gameSource(v) {
     var s = v && v.source || {};
-    return { game: true, use: s.use === 'other' ? 'other' : 'game', path: s.path || null, name: s.name || null, missing: !!s.missing };
+    return { game: true, use: (SAID || s.use) === 'other' ? 'other' : 'game', path: s.path || null, name: s.name || null, missing: !!s.missing };
   }
   // the open battle from the other folder: its entry from that folder's list, for the heading (openBattle)
   function ownOther(v) {
@@ -5547,15 +5559,24 @@
   }
   // the listed folders' two files in the game: as they are now (`first`), then again once the mod has listed (`full`)
   function gameCatalogue(kind) {
-    var read = function () { return (kind === 'other' ? loadData(OTHER_FILE[0], OTHER_FILE[1]) : loadData('data/replay-files.js', 'replayFiles')).catch(function () { return null; }); };
-    var first = read();
-    var full = first.then(function () { return new Promise(function (ok) { setTimeout(function () { read().then(function (v) { if (v && kind === 'other') { takeSource(gameSource(v)); ownOther(v); } ok(v); }); }, 2500); }); });
+    var read = function () { return (kind === 'other' ? loadData(OTHER_FILE[0], OTHER_FILE[1]).then(otherNow) : loadData('data/replay-files.js', 'replayFiles')).catch(function () { return null; }); };
+    var first = read(), chosen = CHOSEN, tries = 0;
+    var full = first.then(function () { return new Promise(function (ok) {
+      (function again() {
+        setTimeout(function () { read().then(function (v) {
+          // a folder just taken: its first listing may take longer than one look
+          if (!v && kind === 'other' && chosen && chosen === CHOSEN && LIST === 'other' && ++tries < 120) return again();
+          if (v && kind === 'other') { takeSource(gameSource(v)); ownOther(v); } ok(v);
+        }); }, tries || !chosen ? 2500 : 700);
+      }());
+    }); });
     return { first: first, full: full };
   }
   function takeSource(s) {
     if (!s) return;
     if (SRC && SRC.path !== s.path) { delete CATS.other; if (!s.game) BullbaReplayFiles.forget('aside'); }   // another folder: read anew
     if (!SRC || SRC.handle !== s.handle) OTHER_RD = null;
+    if (FROM === 'other' && !FROM_SRC && s.path) FROM_SRC = { path: s.path, name: s.name };
     // listed: the program's handle; in the game the mod's word that the folder is there
     SRC = s; LIST = s.use === 'other' && (s.handle || (s.game && s.path && !s.missing)) ? 'other' : 'game';
   }
@@ -5921,7 +5942,7 @@
     var ob=openView(files),f=ob.row,b=!f&&BID&&INDEX&&Array.isArray(INDEX.battles)?INDEX.battles.filter(function(x){return x&&x.id===BID;})[0]:null;
     var v=f?battleView(BID,f,true):b?battleView(BID,b,false):null,slot=topLine.battle.vehicle;
     var title=topLine.battle.title;title.textContent=v?v.map:BID?thisBattle||'This battle':MAPS_SHOWN?'Choose a map':'Choose a replay';if(v&&v.special)title.insertBefore(BullbaRows.modeMark(v.special),title.firstChild);
-    var away=BID&&!ob.same?'from '+(ob.folder==='other'?(SRC&&SRC.name||'the other folder'):'Game replays'):'';
+    var away=BID&&!ob.same?'from '+(ob.folder==='other'?(FROM_SRC&&FROM_SRC.name||'the other folder'):'Game replays'):'';
     topLine.battle.sub.textContent=[v?BullbaRows.whenText(v.whenParts):'',v&&v.player,away].filter(Boolean).join(' · ');
     slot.replaceChildren();if(v&&v.vehicle)slot.appendChild(BullbaRows.vehicleTile(v.vehicle,true));
     topLine.fit();
@@ -5929,6 +5950,8 @@
   function renderReplayMenu(files,battles){
     var menu=topLine.battle.menu;menu.replaceChildren();
     replayHeading(files);
+    // 21.12 (backlog 216): with nothing open the page's screen is the list (noBattle) - the heading drops no second one
+    var home=!BID&&!MAPV;topLine.battle.button.disabled=home;if(home){topLine.battle.button.title='';replayMenu(false);return;}
     function group(text){menu.appendChild(BullbaRows.node('div',text,'battle-list-group'));}
     // a row as Bullba Hits' battle row (app.js renderBattleList), battleRow
     function add(id,record,isFile){menu.appendChild(battleRow(id,record,isFile,false,function(){replayMenu(false);}));}
@@ -5957,10 +5980,10 @@
       x.onclick=function(e){e.stopPropagation();if(!off)act();};
       bar.appendChild(x);return x;
     }
-    // the entries and their words: replay-files.js sourceEntries (the program: the other folder and its chooser; the game:
-    // the folder the program remembers, chosen there - 21.12; the maps everywhere)
+    // the entries and their words: replay-files.js sourceEntries. The folder's chooser: the program - Windows' folder
+    // window (pickFolder); the game - the page's own folder browser (browseFolder)
     var game=window.BullbaGameFolder&&BullbaGameFolder.likelyPath?BullbaGameFolder.likelyPath():null;
-    var act={game:function(){useList('game');},other:function(){useList('other');},maps:showMaps,choose:pickFolder};
+    var act={game:function(){useList('game');},other:function(){useList('other');},maps:showMaps,choose:function(){if(SRC&&SRC.game)browseFolder();else pickFolder();}};
     BullbaReplayFiles.sourceEntries({src:SRC,list:LIST,maps:MAPS_SHOWN,arenas:!!ARENAS,gamePath:game}).forEach(function(e){
       b(e.text,e.key==='choose'?'rs-choose':'rs-use',e.title,e.pressed,e.off,act[e.key]);
     });
@@ -5977,6 +6000,7 @@
     if(kind===LIST){if(maps){battleSelect();noBattle();}return;}
     // 21.12: in the game the mod keeps the switch in the program's file (the `use=` line) and lists the folder again
     if(SRC&&SRC.game){
+      SAID=kind;
       if(host.canSend())host.send('bullba_hits',{action:'replayFiles',use:kind}).catch(function(e){console.warn('Bullba Hits replayFiles failed: '+e.message);});
       takeSource(Object.assign({},SRC,{use:kind}));delete CATS[LIST];showList(LIST);return;
     }
@@ -5989,27 +6013,20 @@
   // spawn areas, and its own play area where the mode has one. Another mode of the open map: the page again on the same
   // camera (the objects the game shows differ by mode; the map's stored parts are reused, nothing is copied again).
   function showMaps(){if(MAPS_SHOWN)return;MAPS_SHOWN=true;battleSelect();noBattle();}
+  // 21.12 (backlog 216, the user on 1.66): the tiles are map-list.js draw - the map's category, whether it is prepared on
+  // this computer, its modes as a selector (a tile opens the selected mode, another mode opens at once)
+  var MAPS_READY=null,mapsAsked=null,paintMaps=null;
   function mapRows(box,rich,onChoose){
-    var rows=BullbaMapList.rows(ARENAS),ev=null;
-    rows.forEach(function(r){
-      if(ev!==r.event){ev=r.event;box.appendChild(BullbaRows.node('div',r.event?'Event and special maps':'Maps','battle-list-group'));}
-      var open=!!MAPV&&MAPV.arena===r.name;
-      var row=BullbaRows.node('div',undefined,'battle-option map-option'+(rich?' rich':''));row.tabIndex=0;row.setAttribute('role','option');row.setAttribute('data-map',r.name);row.setAttribute('aria-selected',String(open));
-      var label=BullbaRows.node('span',r.title,'battle-option-map');if(r.sub)label.appendChild(BullbaRows.node('span',r.sub,'battle-option-player'));row.appendChild(label);
-      var modes=BullbaRows.node('span',undefined,'map-option-modes');
-      r.modes.forEach(function(m){
-        var x=BullbaRows.node('button',m.name,'map-mode');x.type='button';x.setAttribute('aria-pressed',String(open&&MAPV.gameplay===m.gameplay));
-        x.title=m.name+'\nOpens '+r.title+' as the game sets it for this mode: its bases and spawn areas, and the objects shown in it.'+(m.box?'\n• Its own play area, smaller than the map\'s: drawn as a line on the ground':'');
-        x.onclick=function(e){e.stopPropagation();if(onChoose)onChoose();chooseMap(r.name,m.gameplay);};
-        x.onkeydown=function(e){if(e.key==='Enter'||e.key===' ')e.stopPropagation();};
-        modes.appendChild(x);
-      });
-      row.appendChild(modes);
-      row.title=r.title+'\nOpens the map with no replay, to look around it.\n• '+(r.modes.length>1?r.modes.length+' modes: pick one on the row; the row opens '+r.modes[0].name:r.modes[0].name+' only')+(r.event?'\n• An event or special map':'');
-      function select(){if(onChoose)onChoose();chooseMap(r.name,open?MAPV.gameplay:r.modes[0].gameplay);}
-      row.onclick=select;row.onkeydown=function(e){if(e.target!==row)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();select();}};
-      box.appendChild(row);
-    });
+    paintMaps=BullbaMapList.draw(box,{cat:ARENAS,rich:rich,open:MAPV,ready:MAPS_READY,store:localStorage,choose:function(arena,gameplay){if(onChoose)onChoose();chooseMap(arena,gameplay);}});
+    mapsPrepared();
+  }
+  // which maps are prepared: MapBuildPage.prepared, the map builder's own two sources by its own rules; asked once, with a
+  // battle or a map opening only after it is on screen
+  function mapsPrepared(){
+    if(mapsAsked||!ARENAS)return;
+    mapsAsked=(BID||MAPV?battleOnScreen:Promise.resolve()).then(function(){return outside()?gameFolder():Promise.resolve(entryMetadata).catch(function(){});}).then(function(){
+      return MapBuildPage.prepared(Object.assign(mapSource(outside()?GAMEV.client:FILES&&FILES.client),{arenas:ARENAS.arenas}));
+    }).then(function(r){MAPS_READY=r;if(paintMaps)paintMaps(r);}).catch(function(e){console.warn('Bullba Replays: which maps are prepared could not be read: '+(e&&e.message||e));});
   }
   function chooseMap(arena,gameplay){
     var v=BullbaMapList.variant(ARENAS,arena,gameplay);if(!v)return;
@@ -6035,6 +6052,19 @@
   function pickFolder(){
     MAPS_SHOWN=false;
     BullbaGameFolder.replays('pick').then(function(s){if(!s)return;var was=LIST,path=SRC&&SRC.path;takeSource(s);if(s.cancelled&&LIST===was&&SRC.path===path)return battleSelect();showList(LIST);});
+  }
+  // 21.12 (the user on 1.66: no way to change the folder): in the game the page's own folder browser (folder-browser.js);
+  // the mod answers its looks and writes the choice into the program's file, so the program lists that folder too
+  function browseFolder(){
+    replayMenu(false);
+    BullbaFolderBrowser.show({
+      send:function(p){host.send('bullba_hits',Object.assign({action:'replayBrowse'},p)).catch(function(e){console.warn('Bullba Hits replayBrowse failed: '+e.message);});},
+      read:function(){return loadData('data/replay-browse.js','replayBrowse');},
+      taken:function(source){
+        CHOSEN=source.path;SAID='other';MAPS_SHOWN=false;delete CATS.other;takeSource(gameSource({source:source}));showList(LIST);
+        if(BID||MAPV)replayMenu(true);
+      }
+    });
   }
   // a word over the page (a dropped file that cannot be opened); over an open battle it goes after a while
   function say(text){var m=$('msg');m.textContent=text;m.style.display='block';if(battle)setTimeout(function(){if(m.textContent===text)m.style.display='none';},8000);}
@@ -6308,14 +6338,15 @@
   // the separate panel of replays is gone (its rows, buttons with overflow:hidden in a flex column of 1200+ entries,
   // shrank to empty strips). The message in the middle points at the selector.
   function noBattle() {
-    var home = $('replay-home');
-    if (BID || MAPV) { home.hidden = true; return; }
-    // 21.12: the Maps list shown with nothing open - the maps as the screen's tiles
-    if (MAPS_SHOWN) { $('msg').textContent = ''; home.replaceChildren(); home.hidden = false; mapRows(home, true); return; }
+    // 21.12 (backlog 216): the one list of the screen - the source line (sourceBar) above, the tiles scrolling under it
+    var frame = $('replay-home'), home = $('replay-home-list');
+    if (BID || MAPV) { frame.hidden = true; return; }
+    frame.hidden = false; $('replay-home-source').replaceChildren(sourceBar()); home.replaceChildren();
+    if (MAPS_SHOWN) { $('msg').textContent = ''; home.hidden = false; home.setAttribute('aria-label', 'Maps'); mapRows(home, true); return; }
     var files = fileRows(), n = files.length + BATTLES.length;
     $('msg').textContent = n ? '' : (FILES ? (LIST === 'other' && SRC ? 'No replays in "' + (SRC.path || SRC.name) + '".' : 'No replays in the game\'s replays folder yet.') : 'Reading the replays folder...');
     // 23.11: with no battle open, the battles as rich tiles (battleRow), the menu's lists in its order
-    home.replaceChildren(); home.hidden = !n;
+    home.setAttribute('aria-label', 'Battles'); home.hidden = !n;
     function group(text) { home.appendChild(BullbaRows.node('div', text, 'battle-list-group')); }
     if (files.length) { group(filesLabel()); files.forEach(function (f) { home.appendChild(battleRow(f.battle || f.id, f, true, true)); }); }
     if (BATTLES.length) { group('Bullba Hits battles'); BATTLES.forEach(function (b) { home.appendChild(battleRow(b.id, b, false, true)); }); }
@@ -6381,6 +6412,7 @@
         FILES_AGAIN.forEach(function (ms) {
           setTimeout(function () {
             loadData(file[0], file[1]).then(function (f) {
+              if (kind === 'other' && !(f = otherNow(f))) return;
               if (kind === 'other' && f) { takeSource(gameSource(f)); ownOther(f); if (LIST !== kind) return battleSelect(); }
               var j = JSON.stringify(f); if (j !== seen) { seen = j; if (later) later(f); }
             }, function () {});
@@ -6478,7 +6510,7 @@
     entryMetadata=Promise.all([loadData('data/index.js', 'index').then(battleSelect, function () {}),loadFiles(function (f) { if (kindOf(f) !== LIST) return; FILES = f; battleSelect(); noBattle(); }).then(function (f) { if (f && kindOf(f) !== LIST) return; FILES = f; battleSelect(); }),
       loadData('data/vehicles.js', 'vehicles').then(function (c) { NAMES = BullbaRows.vehicleNamer(c && c.vehicles); battleSelect(); }, function () {})]);
     // an opened map: no battle file and no replay - its map alone (outside the game through the game folder's reader)
-    if (MAPV) { MAP = 'map-' + MAPV.arena + '-' + MAPV.gameplay; return (outside() ? gameFolder() : Promise.resolve()).then(function () { return { mapOnly: true }; }); }
+    if (MAPV) { MAP = 'map-' + MAPV.arena + '-' + MAPV.gameplay; return (outside() ? gameFolder() : entryMetadata.catch(function () {})).then(function () { return { mapOnly: true }; }); }
     if (!BID) { window.__list = true; noBattle(); return new Promise(function () {}); }
     if (!/^[-a-zA-Z0-9_]{1,100}$/.test(BID)) throw new Error('No battle named.');
     MAP = BID;

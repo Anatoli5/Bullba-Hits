@@ -90,10 +90,35 @@
 .replay-source button[aria-pressed=true]{border-color:var(--ctl-frame-press);background:var(--ctl-press);color:var(--gold)}
 .replay-source button[aria-disabled=true]{color:var(--muted);border-color:var(--ctl-frame);background:var(--ctl-fill);cursor:default}
 .replay-source button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
-.replay-source .rs-choose{margin-left:auto}
-/* Replays (21.12.2026): the Maps list - a map's row (its name, its modes as small toggles: pressed = the mode shown) - and
+/* the folder browser of the game's window (21.12.2026, playback/folder-browser.js) */
+.folder-browser{left:50%;top:50%;transform:translate(-50%,-50%);z-index:30;display:flex;flex-direction:column;gap:8px;box-sizing:border-box;width:520px;max-width:calc(100% - 32px);max-height:calc(100% - 64px);padding:12px 14px;font-size:13px;line-height:18px;background:rgba(20,24,28,.96);border-color:var(--gold)}
+.folder-browser .fb-head{font-weight:600;color:var(--gold)}
+.folder-browser .fb-where,.folder-browser .fb-foot{display:flex;align-items:center;gap:8px}
+.folder-browser .fb-path{min-width:0;overflow-wrap:anywhere}
+.folder-browser .fb-list{flex:1 1 320px;min-height:80px;overflow-y:auto;border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius)}
+.folder-browser button{box-sizing:border-box;min-height:0;padding:3px 10px;font:inherit;color:inherit;border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);background:var(--ctl-fill);cursor:pointer}
+.folder-browser button:hover{border-color:var(--ctl-frame-hover);background:var(--ctl-fill-hover)}
+.folder-browser button:active{border-color:var(--ctl-frame-press);background:var(--ctl-press)}
+.folder-browser button[hidden]{display:none}
+.folder-browser .fb-up{flex:none}
+.folder-browser .fb-use{border-color:var(--gold);color:var(--gold)}
+.folder-browser .fb-row{display:flex;justify-content:space-between;gap:12px;width:100%;text-align:left;border-color:transparent;border-radius:0;background:none}
+.folder-browser .fb-row[aria-disabled=true]{color:var(--muted);border-color:transparent;background:none;cursor:default}
+.folder-browser .fb-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-browser .fb-count{flex:none;color:var(--gold)}
+.folder-browser .fb-row[aria-disabled=true] .fb-count,.folder-browser .fb-note{color:var(--muted)}
+.folder-browser .fb-error{color:var(--red)}
+.folder-browser .fb-note:empty,.folder-browser .fb-error:empty,.folder-browser .fb-here:empty{display:none}
+.folder-browser button:focus-visible{outline:2px solid var(--gold);outline-offset:-2px}
+/* Replays (21.12.2026): the Maps list - a map's tile (its name and category, whether it is prepared on this computer, its
+   modes as a selector: pressed = the one the tile opens; one mode alone is a plain label; the columns: playback.html) - and
    an opened map with no replay: what needs a battle (the time bar, the team lists, the keep star) is not there */
-.battle-option.map-option{grid-template-columns:minmax(0,1fr) auto}
+.map-option[hidden]{display:none}
+.map-group{display:flex;align-items:center;gap:10px}
+.map-ready{font-size:12px;color:var(--muted);white-space:nowrap}
+.map-ready[data-state=ready]{color:var(--mint)}
+.map-ready[data-state=ready]::before{content:'\2713\00a0'}
+.map-mode-one{padding:1px 8px;font-size:12px;line-height:17px;color:var(--muted);white-space:nowrap}
 .map-option-modes{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
 .map-mode{box-sizing:border-box;min-height:0;padding:1px 7px;font:inherit;font-size:12px;line-height:17px;color:inherit;white-space:nowrap;border:1px solid var(--ctl-frame);border-radius:var(--ctl-radius);background:var(--ctl-fill);cursor:pointer}
 .map-mode:hover{border-color:var(--ctl-frame-hover);background:var(--ctl-fill-hover)}

@@ -55,6 +55,16 @@ class Stub(object):
     def notify_page(self, note): self.notes.append(note)
     def battle_stop(self): return False
     def replay_folders_path(self): return exporter.Exporter.replay_folders_path.__func__(self)
+    def write_browse(self, answer): exporter.Exporter.write_browse.__func__(self, answer)
+    def queue_job(self, priority, kind, payload):
+        self.job = [priority, 9, kind, payload]
+        return self.job
+    def look(self, **payload):
+        self.serial = getattr(self, 'serial', 0) + 1
+        exporter.Exporter.request_browse.__func__(self, dict(payload, ask='a%d' % self.serial))
+        while not payload.get('take') and exporter.Exporter.run_browse_job.__func__(self, self.job[3]): pass
+        text = io.open(os.path.join(self.folder, u'data', u'replay-browse.js'), encoding='utf-8').read()
+        return json.loads(text[text.index('['):text.rindex(']') + 1])[1]
     def run(self):
         while exporter.Exporter.run_other_files_job.__func__(self): pass
     def replay_file(self, fid): return exporter.Exporter.replay_file.__func__(self, fid)
@@ -90,6 +100,33 @@ def check():
         found = stub.replay_file(files[0]['id']) if files else None
         ok('the playback job finds its file there', found and found[0] == os.path.join(other, u'\u0431\u043e\u0439.wotreplay'), found)
         ok('nothing copied into the game\'s replays', os.listdir(os.path.join(game, u'replays')) == [])
+        # the folder browser: the names of a folder, the counts, the choice (the client's Python: no os.replace, no _ctypes)
+        inner = os.path.join(other, u'\u0411\u043e\u0438')
+        for d in (inner, os.path.join(other, u'$Recycle.Bin'), os.path.join(other, u'closed')): os.makedirs(d)
+        for n in (u'\u0430.wotreplay', u'b.WOTREPLAY', u'c.txt'): io.open(os.path.join(inner, n), 'wb').close()
+        real = os.listdir
+        def listing(path):
+            if path.endswith(u'closed'): raise WindowsError(5, 'denied')
+            return real(path)
+        os.listdir = listing
+        try: got = stub.look(folder=other)
+        finally: os.listdir = real
+        ok('a folder looked into', [(r['name'], r['replays']) for r in got['rows']] == [(u'closed', -1), (u'\u0411\u043e\u0438', 2)] and got['replays'] == 1 and got['done'], got)
+        got = stub.look()
+        ok('the usual places (the registry read)', got['rows'][0]['path'].lower() == other.lower() and len(got['rows']) > 2 and any(len(r['path']) == 3 for r in got['rows']) and all(r['replays'] is not None for r in got['rows']), got)
+        ok('a network folder refused', stub.look(folder=u'\\\\server\\share')['error'] == replay_folders.W_PATH)
+        got = stub.look(folder=inner, take=True)
+        where = inner[0].upper() + inner[1:]
+        ok('taken: both lines, as the program writes them', got['error'] is None and got['taken']['path'] == where
+           and io.open(remembered, 'rb').read() == (u'use=other\r\nother=%s\r\n' % where).encode('utf-8'), got)
+        rename = os.rename
+        def held(a, b):
+            if a.endswith('.tmp'): raise WindowsError(5, 'held')
+            return rename(a, b)
+        os.rename = held
+        try: replay_folders.set_use('game', remembered)
+        finally: os.rename = rename
+        ok('a failed write leaves the old file whole', not hasattr(os, 'replace') and io.open(remembered, 'rb').read() == (u'use=other\r\nother=%s\r\n' % where).encode('utf-8'))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     return checks

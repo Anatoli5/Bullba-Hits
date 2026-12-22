@@ -2,6 +2,16 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.67 (2026-12-21)
+
+- Bullba Hits: fixed 1.66 showing no vehicle and the message "aimRecorded is not a function".
+- Bullba Replays: the other folder of replays can be chosen and changed everywhere - "Choose folder..." ("Change folder..." once there is one) always stands beside the folder's button. In the game's window it opens a folder browser: Downloads, Desktop, Documents, the game's folder and the drives to start from, a click enters a folder, each folder shows how many replays it holds, and "Use this folder" lists it. A remembered folder that is gone says "(not found)" on its button.
+- Bullba Replays, the Maps list: every map now says what kind it is. Random battle maps come first (with a note where Onslaught is played too), then the Onslaught-only night maps, then the maps made for special modes, named by their mode: Stories (Westwall, Lauerberg, Omaha Beach...), Steel Hunter, Last Stand, Winter Raid. The special ones can be hidden with one button, and that is remembered.
+- Bullba Replays, the Maps list: a map shows whether it is already prepared on this computer (opens at once) or will be prepared on its first opening.
+- Bullba Replays, the Maps list: the modes on a map are a selector - one is always lit, and a click on the map opens that one; a click on another mode opens the map in it at once. The mode you opened last for a map stays selected.
+- Bullba Replays with nothing open: one list instead of two - the screen shows the replays or the maps with the Game replays / other folder / Maps line above them, and the heading no longer drops a second copy of the same list over it.
+- Bullba Replays in the game: a map opened from the Maps list and prepared before opens without asking the game for its files again.
+
 ## 1.66 (2026-12-21)
 
 - Bullba Replays in the game's window lists the other folder of replays too: the folder chosen in the Bullba Hits program (for example Downloads) is offered in the battle menu beside Game replays, its replays open and play from where they lie, and switching between the two in the game is remembered for the program as well. With no folder chosen yet, the menu says it is chosen in the Bullba Hits program.

@@ -45,7 +45,7 @@ def command_page(command):
 # checks that every action a page sends is here once and that _handle_web_command answers each.
 ACTIONS = ('busy', 'sweepStart', 'sweepStop', 'open', 'windowSize', 'follow', 'prepareBattle', 'playback', 'mapRaw',
            'playbackReport', 'replayKeep', 'replayLimit', 'replayRetire', 'prioritise', 'exportTtx', 'exportVehicle',
-           'openReplays', 'openHits', 'replayFiles', 'playbackVehicles', 'fullscreen', 'viewState',
+           'openReplays', 'openHits', 'replayFiles', 'replayBrowse', 'playbackVehicles', 'fullscreen', 'viewState',
            'upload', 'uploadStatus', 'uploadReport', 'uploadListen')
 _window_request = None
 # Page -> mod uploads (BACKLOG 131, stage 0; page_upload.py): put(kind, payload) and status(upload id) of the upload thread.
@@ -54,6 +54,7 @@ _upload_status = None
 # A fine clock for the game thread's cost of one command (time.clock on the client's Python 2.7 on Windows).
 _CLOCK = getattr(time, 'perf_counter', None) or time.clock
 _files_request = None
+_browse_request = None
 _vehicles_request = None
 _export_request = None
 _busy_request = None
@@ -255,6 +256,12 @@ def set_files_request(handler):
     when the player switched the list's folder in the game ('game' | 'other', 21.12, BACKLOG 209)."""
     global _files_request
     _files_request = handler
+
+
+def set_browse_request(handler):
+    """The viewer's 'replayBrowse' (21.12, BACKLOG 209): its folder browser; handler(ask, folder or None, take)."""
+    global _browse_request
+    _browse_request = handler
 
 
 def set_vehicles_request(handler):
@@ -566,6 +573,14 @@ def _handle_web_command(command, ctx):
             if use in ('game', 'other'): _files_request(use)
             else: _files_request()
             return
+        if action == 'replayBrowse':
+            # the one command that carries a folder's path: names and counts only (replay_folders.browse_steps, choose)
+            ask, folder = getattr(command, 'ask', None), getattr(command, 'folder', None)
+            if _browse_request is None or not ask or not BATTLE_ID.match(str(ask)):
+                _warn_once('replay-browse', 'Bullba Hits page command: no recorder or no ask in replayBrowse')
+                return
+            _browse_request(str(ask), folder or None, getattr(command, 'take', None) is True)
+            return
         if action == 'playbackVehicles':
             battle_id, rows = getattr(command, 'battleId', None), getattr(command, 'vehicles', None)
             if not battle_id or not BATTLE_ID.match(str(battle_id)) or not isinstance(rows, (list, tuple)):
@@ -718,6 +733,11 @@ def web_handlers():
             vehicles = Field(type=list)
             # 'replayFiles' (21.12, BACKLOG 209): the folder the list shows, 'game' or 'other' - a word, never a path
             use = Field(type=basestring)
+            # 'replayBrowse' (21.12): the page's word for this question, the folder looked into (absent: the usual places),
+            # whether to take it as the other folder
+            ask = Field(type=basestring)
+            folder = Field(type=basestring)
+            take = Field(type=bool)
             # 'fullscreen' / 'viewState' (20.11, BACKLOG 110): the replay viewer's state as its fragment, and 'close'
             state = Field(type=basestring)
             close = Field(type=bool)

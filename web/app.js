@@ -2303,7 +2303,7 @@
   // ON / OFF: aimStore.on[type]. Off - the stock loadout (no equipment, directive, consumables, crew skills, paint or
   // field modification); on - the entry set up. The modules are never Config's: the gun and turret picked for the type,
   // else the record's (top where it names none), on both sides. A type never set up is on with its recorded build where
-  // the game recorded one (aimRecorded), else off.
+  // the game recorded one (aimHasRecord), else off.
   function aimSideNew() { return {type: '', fit: null, policy: AIM_OPEN_POLICY, current: {values: null, how: 'default', words: []}, config: aimValues(null), preset: AIM_STOCK, block: null, vehicle: null}; }
   var AIM_SHOOTER = aimSideNew(), AIM_TARGET = aimSideNew(), aimSide = AIM_SHOOTER;
   // The side the one Config popover shows and edits: the one whose Config button opened it.
@@ -2321,15 +2321,16 @@
   // was recorded) - the player's own vehicle, from the garage or a battle (aimCurrentFor 'hangar'/'battle'), whose Current
   // entry is that build; anything else - another player's vehicle, a type never in his garage - opens off, on the stock,
   // never on the common build, which would be an invention.
-  function aimRecorded() { return !!(aimCurrent && aimCurrent.values && (aimCurrent.how === 'hangar' || aimCurrent.how === 'battle')); }
+  // 21.12 after 1.66: named apart from `var aimRecorded` (the recorded circle's figure, below) - one name for both broke the page
+  function aimHasRecord() { return !!(aimCurrent && aimCurrent.values && (aimCurrent.how === 'hangar' || aimCurrent.how === 'battle')); }
   function aimConfigOn() {
     if (!shooterType) return false;
     var v = aimStore.on[shooterType];
     if (v === 1 || v === 0) return v === 1;
-    return aimRecorded();
+    return aimHasRecord();
   }
   // On by default: the recorded build in force with nothing of the user's said about it.
-  function aimOnByRecord() { return !!shooterType && aimStore.on[shooterType] === undefined && aimRecorded(); }
+  function aimOnByRecord() { return !!shooterType && aimStore.on[shooterType] === undefined && aimHasRecord(); }
   // The configuration IN FORCE: the entry when Config is on, the bare vehicle when it is off.
   function aimInForce() { return aimConfigOn() ? shooterConfig : aimValues(null); }
   // The entry this side's vehicle was last given (aimStore.chosen), else Current (AIM_DEFAULT) - or when its preset has

@@ -215,8 +215,14 @@
   /* 23.11: Replays' rows carry the format column (viewer.css .battle-option-formats) - five columns, Hits keeps four;
      with no battle open, the battles as rich tiles in the middle of the window (playback.js noBattle, battleRow) */
   #bb-tl-menu .battle-option, #replay-home .battle-option { grid-template-columns:minmax(0,1fr) auto auto auto auto; border-top-color:var(--ctl-frame); border-right-color:var(--ctl-frame); border-bottom-color:var(--ctl-frame); border-radius:var(--ctl-radius); }   /* the one look's frame and radius: see "the one look" above */
-  #replay-home { position:absolute; left:50%; top:96px; transform:translateX(-50%); z-index:5; width:min(820px, calc(100% - 32px)); max-height:calc(100% - 128px); overflow:auto; display:flex; flex-direction:column; gap:3px; padding:12px; box-sizing:border-box; border-radius:8px; background:var(--panel); }
-  #replay-home[hidden] { display:none; }
+  #replay-home { position:absolute; left:50%; top:96px; transform:translateX(-50%); z-index:5; width:min(820px, calc(100% - 32px)); max-height:calc(100% - 128px); display:flex; flex-direction:column; gap:8px; padding:12px; box-sizing:border-box; border-radius:8px; background:var(--panel); }
+  #replay-home[hidden], #replay-home-list[hidden] { display:none; }
+  /* 21.12 (backlog 216): the source line stands, the tiles scroll under it; a map's tile: its name and category, the
+     prepared mark, its modes (viewer.css .map-option) */
+  #replay-home-source .replay-source { padding:0; }
+  #replay-home-list { display:flex; flex-direction:column; gap:3px; min-height:0; overflow:auto; }
+  #replay-home-list > * { flex:none; }
+  #bb-tl-menu .map-option, #replay-home .map-option { grid-template-columns:minmax(170px,1fr) auto minmax(0,auto); }
   #follow-note { position:absolute; left:50%; top:46px; transform:translateX(-50%); padding:3px 10px; border-radius:4px; background:var(--panel); color:#f0d890; font-size:12px; pointer-events:none; z-index:5; }
   #follow-note[hidden] { display:none; }
   /* 21.12 (BACKLOG 166): the sign of the first person from a vehicle - what the view is, and Leave (playback.js fpBar) */
@@ -258,7 +264,7 @@
 <body>
 <div id="view"></div>
 <div id="msg">Loading...</div>
-<div id="replay-home" role="listbox" aria-label="Battles" hidden></div>
+<div id="replay-home" hidden><div id="replay-home-source"></div><div id="replay-home-list" role="listbox" aria-label="Battles"></div></div>
 <div id="follow-note" hidden></div>
 <div id="fp-bar" hidden><span class="fp-words" title="First person&#10;The camera at the vehicle's gun, looking where the gun looks, as the battle plays.&#10;• Your own vehicle in the sniper view: the replay's own camera and zoom&#10;• Any other moment or vehicle: rebuilt from where the gun pointed - not what that player saw&#10;• Wheel: zoom&#10;• Drag, Esc or Leave: back to following the vehicle"></span><button type="button" id="fp-leave" title="Leave the first person&#10;Puts the camera back behind the vehicle, still following it.">Leave</button></div>
 <div id="countdown" hidden><span class="cd-words">The battle starts in</span><span id="countdown-n"></span></div>
@@ -438,6 +444,7 @@
 <script src="playback/shots-panel.js"></script>
 <script src="playback/shot-view.js"></script>
 <script src="playback/arenas.js"></script><script src="playback/map-list.js"></script>
+<script src="playback/folder-browser.js"></script>
 <script src="playback/playback.js"></script>
 <script src="tooltips.js"></script>
 </body>

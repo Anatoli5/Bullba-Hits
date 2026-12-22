@@ -58,18 +58,23 @@
   // the builder's per-resource products this IndexedDB holds: base64 of their keys' FNV-1a hashes (u32 little-endian)
   // 18.12 (wave 2): `extra` - the keys the shared map store holds (its products cover their resources the same way)
   function heldDigest(db, extra) {
-    return new Promise(function (ok, fail) {
-      var r = db.transaction(STORE, 'readonly').objectStore(STORE).getAllKeys();
-      r.onsuccess = function () {
-        var keys = r.result.concat(extra || []).filter(function (k) { return typeof k === 'string' && !MAP_RECORDS.test(k); });
-        keys = Array.from(new Set(keys));
-        var u = new Uint32Array(keys.map(function (k) { return MapBuild.fnv(k); })), b = new Uint8Array(u.buffer), bin = '';
-        for (var i = 0; i < b.length; i += 8192) bin += String.fromCharCode.apply(null, b.subarray(i, i + 8192));
-        ok({ held: btoa(bin), count: keys.length });
-      };
-      r.onerror = function () { fail(r.error); };
+    return allKeys(db).then(function (have) {
+      var keys = have.concat(extra || []).filter(function (k) { return typeof k === 'string' && !MAP_RECORDS.test(k); });
+      keys = Array.from(new Set(keys));
+      var u = new Uint32Array(keys.map(function (k) { return MapBuild.fnv(k); })), b = new Uint8Array(u.buffer), bin = '';
+      for (var i = 0; i < b.length; i += 8192) bin += String.fromCharCode.apply(null, b.subarray(i, i + 8192));
+      return { held: btoa(bin), count: keys.length };
     });
   }
+  function allKeys(db) {
+    return new Promise(function (ok, fail) {
+      var r = db.transaction(STORE, 'readonly').objectStore(STORE).getAllKeys();
+      r.onsuccess = function () { ok(r.result); }; r.onerror = function () { fail(r.error); };
+    });
+  }
+  // the record of a map built here for a gameplay (and extent), and whether it is this client's and this builder's
+  function builtKeyOf(arena, gameplay, extent) { return 'built|' + arena + '|' + gameplay + (extent ? '|' + extent : ''); }
+  function current(rec, o) { return !!rec && !!o.client && rec.client === o.client && rec.builder === MapBuild.VERSION; }
   function script(src) {
     return new Promise(function (ok, fail) {
       var s = document.createElement('script'); s.src = src; s.onload = function () { s.remove(); ok(); };
@@ -262,7 +267,15 @@
   function vehiclesLib(o) { return window.BattleVehicles ? Promise.resolve(window.BattleVehicles) : script(new URL(o.builderBase, base).href + '../battle/vehicles.js').then(function () { return window.BattleVehicles; }); }
   /* the arena's store document and how to tell freshness: {doc, sig, find, chunks, at (key -> pack id)}; in the game the
      mod's packages.js and the document as classic scripts, outside the game through the folder's reader */
-  async function storeLook(o) {
+  // 21.12 (backlog 216): one look at a time - in the game a look goes through MapStore's shared fields (docs, packagesInfo),
+  // and the maps list looks (prepared) while a map may be opening
+  var looking = Promise.resolve();
+  function storeLook(o) {
+    var next = looking.then(function () { return storeLookNow(o); });
+    looking = next.catch(function () {});
+    return next;
+  }
+  async function storeLookNow(o) {
     var MS = await needStore(o), out = { doc: null, sig: null, find: null, chunks: null, at: new Map() };
     if (o.reader && !o.ask) {
       try { out.doc = MS.parseDoc(await o.reader.text(storeDir() + 'maps/' + o.arena + '.js'), o.arena); } catch (e) { out.doc = null; }
@@ -444,8 +457,32 @@
   }
   function storeKeysHeld(look) { return look ? Array.from(look.at.keys()) : []; }
   function atlasOf(M) { return M && M.atlas ? [M.atlas.w, M.atlas.h] : null; }
+  /* 21.12 (backlog 216, the maps list's 'prepared' mark): which maps obtain would open with nothing built, by its own two
+     sources and their own rules - (1) this browser's 'built|' record of this client and builder whose arena and map
+     products are still here, (2) the shared store's variant, whole and fresh (storeVariant). o: obtain's (client, reader,
+     ask, rawRoot, builderBase, maxTexture, extent) and arenas [{name, modes: [{gameplay}]}] -> {arena: {gameplay: true}}.
+     Outside the game the store's folder is listed, so only the maps there are looked at; the game's page cannot list it
+     and asks for each map's document. */
+  async function prepared(o) {
+    var extent = o.extent === 'chunks' ? 'chunks' : null, out = {}, db = await idb(), have = new Set(await allKeys(db)), at = [];
+    function yes(arena, g) { (out[arena] = out[arena] || {})[g] = true; }
+    o.arenas.forEach(function (a) { a.modes.forEach(function (m) { var k = builtKeyOf(a.name, m.gameplay, extent); if (have.has(k)) at.push([a.name, m.gameplay, k]); }); });
+    var recs = at.length ? await getAll(db, at.map(function (x) { return x[2]; })) : {};
+    at.forEach(function (x) { var r = recs[x[2]]; if (current(r, o) && have.has(r.keys.arena) && have.has(r.keys.map)) yes(x[0], x[1]); });
+    var listed = null;
+    if (o.reader && !o.ask) listed = new Set((await o.reader.entries(storeDir() + 'maps').catch(function () { return []; })).map(function (e) { return String(e.name).toLowerCase(); }));
+    for (var a of o.arenas) {
+      var left = a.modes.filter(function (m) { return !(out[a.name] && out[a.name][m.gameplay]); });
+      if (!left.length || (listed && !listed.has(a.name + '.js'))) continue;
+      var one = Object.assign({}, o, { arena: a.name }), look = await storeLook(one).catch(function () { return null; });
+      if (look && look.doc) for (var m of left) if ((await storeVariant(Object.assign({}, one, { gameplay: m.gameplay }), look, extent)).entry) yes(a.name, m.gameplay);
+      if (!o.reader && window.MapStore) delete window.MapStore.docs[a.name];
+    }
+    return out;
+  }
   window.MapBuildPage = {
     manifest: manifest,
+    prepared: prepared,
     heldDigest: function () { return idb().then(function (db) { return heldDigest(db); }); },
     PUBLISH_IN_GAME: PUBLISH_IN_GAME,
     _workerMain: workerMain, _dropServed: dropServed,   // tests/test_map_store_page.cjs
@@ -454,7 +491,7 @@
       // 29.11 (BACKLOG 148): o.extent 'chunks' - the map to the terrain chunks' end, stored apart from the default one
       // (its own keys and record), so a switch builds it once and both stay
       var extent = o.extent === 'chunks' ? 'chunks' : null;
-      var db = await idb(), builtKey = 'built|' + o.arena + '|' + o.gameplay + (extent ? '|' + extent : '');
+      var db = await idb(), builtKey = builtKeyOf(o.arena, o.gameplay, extent);
       // the store's numbers for the opening's record (playback.js openingLine prints info.worker.store)
       var S = { hit: false, miss: null, products: 0, packs: 0 };
       function done(r, v) { r.info.worker = r.info.worker || {}; r.info.worker.store = S; if (v) later(o, S, Object.assign({ extent: extent }, v)); return r; }
@@ -462,7 +499,7 @@
       var rec = o.client ? (await getAll(db, [builtKey]))[builtKey] : null;
       // 21.11: the record also names the builder it was made by - a newer builder (new kinds of objects) never reuses an
       // older builder's map (1.24: the scenario buildings were not drawn, the map of 1.23 came from here)
-      if (rec && rec.client === o.client && rec.builder === MapBuild.VERSION) {
+      if (current(rec, o)) {
         var g = await getAll(db, [rec.keys.arena, rec.keys.map]);
         // 21.12: a non-square map built before glob.pz (Paris' black ground) is built again under its new keys
         if (MapBuild.arenaStale(g[rec.keys.arena])) T.staleGlob = true;
