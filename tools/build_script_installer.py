@@ -92,6 +92,9 @@ def build():
     if digest(mod)!=report['sha256']: raise ValueError('Mod differs from validated build')
     manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
     entries=read_entries(files_iss,manifest)
+    # 22.12: built side by side with build_installer.py, it took the previous build's list - an installer that refuses.
+    if not any(relative.endswith('\\'+mod.name) for _,relative,_ in entries):
+        raise ValueError('The payload list is of another build; run tools/build_installer.py --only loader first: '+str(manifest_path))
     client,realm,default_folder=client_facts()
     out=ROOT/'dist'/('BullbaHits-'+VERSION+'-Install')
     if out.exists(): shutil.rmtree(out)
