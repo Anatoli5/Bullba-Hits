@@ -85,8 +85,8 @@
    inputs; where available the Hits release circle anchors its scale and axis. At the hit Hits' own circles take over.
    No foreign mouse position is invented: only the gun tag identifies that estimated centre. The game's sight (own centre
    mark at the recorded cursor point, the gun tag at the circle's centre) from the
-   file the mod reads from the client (o.sight, game_sight.py); without it a thin cross of the page. One Hits hit-location
-   cross marks the visible shot line's endpoint after a confirmed hit, independently of the mouse/gun HUD tags.
+   file the mod reads from the client (o.sight, game_sight.py); without it a thin cross of the page. The canvas and its
+   drawing are aimHud's, shared with the first person from a vehicle (playback.js fpSight). One Hits hit-location cross marks the visible shot line's endpoint after a confirmed hit, independently of the mouse/gun HUD tags.
    An SPG shooter (22.11): instead of these, the SPG mark (spgMarkDraw) - the dispersion circle square to the shell's
    fall at the aim point, carried along the fall onto the target's boxes or the ground: a circle seen along the fall.
 
@@ -126,6 +126,8 @@
    plantStencil(on), sight() -> Promise<the sight file's value | null>}; heldPose(id, t) -> the clock to pose vehicle id at,
    or null (the shooter held at the shot); targetPose(id, t) -> {world, yaw, pitch} or null (the target at the server's
    moment from the hit on); drawsShot(index, t) -> whether the view draws that shot's flight itself.
+   Also for the first person from a vehicle (playback.js): BullbaShotView.aimHud(o) - the HUD's canvas and drawing -,
+   sizeTrack(track, inputs, shots) and shooterAt(battle, id, t) - another vehicle's circle over its whole life.
    28.11 (BACKLOG 132): o.pathObjects(row) -> {passed [{item, name}], shared (count), broke (count)} or null - the map objects
    the row's shell flew through (playback.js shotPathObjects); the hit line reads its shell with them (shot-shell.js
    onPath: the client's listed loss each), the circle without; o.pathGhosts(row, objects | null) draws them see-through
@@ -209,12 +211,26 @@
   // Size only: replay_aim_other.Shooter's 0.1 s grid, lagged central differences,
   // held rotation samples and typical unknown build. The direction estimator stays
   // in Hits. Formula integration uses its existing JavaScript owner.
-  function sizeSeries(v, aim, shots, release) {
-    var B = root.ArmorBallistics, tags = aim && aim.gunTags || [];
-    if (!B || !aim || !(aim.dispersion > 0) || !aim.pitchLimits || v.np < 10 || v.ng < 2 ||
-        aim.reason || aim.autoShoot || aim.dualAccuracy || aim.hasSiegeMode || tags.indexOf('autoShoot') >= 0 || tags.indexOf('dualAccuracy') >= 0) return null;
+  // One model (sizeModel), two readers: sizeSeries - the window before one shot (the shot view), its own bloom left out -
+  // and sizeTrack - the whole life (the first person from a vehicle, playback.js fpSize).
+  // sizeWhy: why a gun's circle is not modelled, a short clause for the player, or null
+  function sizeWhy(v, aim) {
+    var tags = aim && aim.gunTags || [];
+    if (!root.ArmorBallistics || !aim || aim.reason || !(aim.dispersion > 0) || !aim.pitchLimits) return 'its gun\u2019s data could not be read';
+    if (aim.autoShoot || tags.indexOf('autoShoot') >= 0) return 'an automatic gun is not modelled';
+    if (aim.dualAccuracy || tags.indexOf('dualAccuracy') >= 0) return 'a dual-accuracy gun is not modelled';
+    if (aim.hasSiegeMode) return 'a vehicle with a second mode is not modelled';
+    return v.np < 10 || v.ng < 2 ? 'too little of its track is recorded' : null;
+  }
+  // a later round of a burst at the clock t (it blooms with its own term: not modelled); shots: clocks, ascending or not
+  function burstAt(aim, shots, t) {
     var burst = aim.burst;
-    if (burst && burst[0] > 1 && shots.some(function (t) { return t < release - .001 && release - t <= (burst[0] - 1) * burst[1] + .3; })) return null;
+    return !!(burst && burst[0] > 1 && shots.some(function (s) { return s < t - .001 && t - s <= (burst[0] - 1) * burst[1] + .3; }));
+  }
+  // the size model on a track's 0.1 s grid: {n (ticks), back (ticks the size settles in), fresh(t), tickBefore(t), run(from,
+  // first, end) -> values[tick] (rad) of first..end integrated from tick `from`, read(values, first, end, t)}
+  function sizeModel(v, aim, shots) {
+    var B = root.ArmorBallistics;
     function track(data, stride, col, angular, holds) {
       var ts = [], vs = [], last = null, shift = 0;
       for (var i = 0; i < data.length; i += stride) {
@@ -232,31 +248,60 @@
     var xyz = [1, 2, 3].map(function (c) { return track(v.pos, 7, c, false, false); });
     var hull = track(v.pos, 7, 4, true, true), turret = track(v.gun, 3, 1, true, true), pt = xyz[0].t;
     function fresh(t) { var i = index(pt, t); return i >= 0 && t - pt[i] <= 1 && (i + 1 >= pt.length || pt[i + 1] - pt[i] <= 1 || t <= pt[i] + .1); }
-    if (!fresh(release)) return null;
     var mods = { mult: .92, aimingTime: .92 * .95, additive: .9, turret: .925 };
     var a = {}; ['dispersion', 'aimingTime', 'movementFactor', 'rotationFactor', 'turretRotationFactor', 'afterShotFactor'].forEach(function (k) { a[k] = aim[k]; });
     var aiming = B.aimFactor(a, {}, mods).aimingTime, base = pt[0], n = Math.max(1, Math.ceil((pt[pt.length - 1] - base) / .1 - 1e-9));
     function tickBefore(t) { var k = Math.floor((t - .0001 - base) / .1); while (base + (k + 1) * .1 < t - .0001) k++; while (base + k * .1 >= t - .0001) k--; return Math.max(0, Math.min(n - 1, k)); }
-    var first = tickBefore(release - BEFORE), end = tickBefore(release), back = Math.ceil(Math.max(6 * aiming, 5) / .1), bloom = {};
+    var back = Math.ceil(Math.max(6 * aiming, 5) / .1), bloom = {};
     shots.forEach(function (t) { var k = Math.max(0, Math.ceil((t - .0001 - base) / .1 - 1e-9)); while (k > 0 && base + (k - 1) * .1 >= t - .0001) k--; while (k < n && base + k * .1 < t - .0001) k++; bloom[k] = true; });
-    var state = null, values = {};
-    for (var k = Math.max(0, first - back); k <= end; k++) {
-      var t = base + k * .1, lo = t - .4, hi = t - .2;
-      var speed = Math.hypot.apply(Math, xyz.map(function (p) { return value(p, hi) - value(p, lo); })) / .2;
-      var s = { speed: speed, hullTurn: Math.abs(value(hull, hi) - value(hull, lo)) / .2, turretTurn: Math.abs(value(turret, hi) - value(turret, lo)) / .2 };
-      state = B.aimStep(state, s, a, mods, .1);
-      if (bloom[k]) state = B.aimShot(state, s, a, mods);
-      if (k >= first) values[k] = a.dispersion * state.factor;
+    function run(from, first, end) {
+      var state = null, values = {};
+      for (var k = Math.max(0, from); k <= end; k++) {
+        var t = base + k * .1, lo = t - .4, hi = t - .2;
+        var speed = Math.hypot.apply(Math, xyz.map(function (p) { return value(p, hi) - value(p, lo); })) / .2;
+        var s = { speed: speed, hullTurn: Math.abs(value(hull, hi) - value(hull, lo)) / .2, turretTurn: Math.abs(value(turret, hi) - value(turret, lo)) / .2 };
+        state = B.aimStep(state, s, a, mods, .1);
+        if (bloom[k]) state = B.aimShot(state, s, a, mods);
+        if (k >= first) values[k] = a.dispersion * state.factor;
+      }
+      return values;
     }
-    return { release: values[end], at: function (t) {
-      if (!fresh(t)) return null;
-      var sample = (Math.min(t, release) - base) / .1, k = Math.max(first, Math.min(end, Math.floor(sample + 1e-8))), next = Math.min(end, k + 1);
+    function read(values, first, end, t) {
+      var sample = (t - base) / .1, k = Math.max(first, Math.min(end, Math.floor(sample + 1e-8))), next = Math.min(end, k + 1);
       // Settle continuously between valid ticks, but never smear a previous shot's
       // instantaneous bloom backwards, bridge an unseen gap, or include own bloom.
       if (k === next || bloom[next] || !fresh(base + k * .1) || !fresh(base + next * .1)) return values[k];
       var blend = Math.max(0, Math.min(1, sample - k));
       return values[k] + (values[next] - values[k]) * blend;
-    } };
+    }
+    return { n: n, back: back, fresh: fresh, tickBefore: tickBefore, run: run, read: read };
+  }
+  function sizeSeries(v, aim, shots, release) {
+    if (sizeWhy(v, aim) || burstAt(aim, shots, release)) return null;
+    var M = sizeModel(v, aim, shots);
+    if (!M.fresh(release)) return null;
+    var first = M.tickBefore(release - BEFORE), end = M.tickBefore(release), values = M.run(first - M.back, first, end);
+    return { release: values[end], at: function (t) { return M.fresh(t) ? M.read(values, first, end, Math.min(t, release)) : null; } };
+  }
+  // the size over the whole track, every shot blooming it, run once over it (the same size at the same time however the
+  // clock got there): at(t) -> rad, or null with why(t), a clause for the player: a gap of the track, inside a burst, or
+  // (always) a gun or a track the model does not take
+  function sizeTrack(v, aim, shots) {
+    var no = sizeWhy(v, aim);
+    if (no) return { at: function () { return null; }, why: function () { return no; } };
+    var M = sizeModel(v, aim, shots), values = M.run(0, 0, M.n - 1);
+    function why(t) { return !M.fresh(t) ? 'its track has a gap now' : burstAt(aim, shots, t) ? 'a burst is not modelled' : null; }
+    return { at: function (t) { return why(t) ? null : M.read(values, 0, M.n - 1, t); }, why: why };
+  }
+  // vehicle `id` as a shooter at the clock t: its configuration then, that span's track and its main gun's shots in it
+  // (battle.js: the one owner of a vehicle's lives) -> {v, config, track, shots (clocks)} or null
+  function shooterAt(battle, id, t) {
+    var v = (battle.vehicles || []).filter(function (x) { return x.id === id; })[0], config = v && root.PlaybackBattle.lifeAt(v, t);
+    if (!config) return null;
+    var track = root.PlaybackBattle.trackOf(v, config, true), from = track.from, until = track.until;
+    return { v: v, config: config, track: track, shots: battle.shots.filter(function (x) {
+      return x[1] === id && !x[2] && x[0] >= from - 1e-6 && x[0] < until - 1e-6;
+    }).map(function (x) { return x[0]; }) };
   }
   // The row's hit as the panel's row shows it (shots-panel.js shownHit: the one with damage, else the last); null: none
   function shownHit(row) { return row.hits && row.hits.length ? root.BullbaShotsPanel.shownHit(row) : null; }
@@ -481,6 +526,144 @@
   function backReach(len, need) { return Math.max(len || 0, BACK_FRAME * (need > 0 ? need : 0)); }
   ARTY.serverRing = serverRing; ARTY.backReach = backReach; ARTY.BACK_FRAME = BACK_FRAME;
 
+  // THE SIGHT AND THE AIM CIRCLES OVER A PICTURE (22.12.2026: taken out of create() for its two users - the shot view's hud()
+  // and playback.js's first person from a vehicle, fpSight). One canvas over the view, screen space as the game draws its own.
+  // o: {view, camera, renderer, battle}. begin() sizes and clears it for this frame's camera (every circle follows its field
+  // of view), hide() puts it away; ring / worldRing / mark draw; own(tt, client, server) the player's recorded reticle at the
+  // record's clock tt; estimate(center, axis, radius) another vehicle's circle, dashed; takeSight(the sight file's value).
+  var DASH_SERVER = [6, 4], DASH_ESTIMATE = [5, 4], DASH_DISC = [14, 8], DASH_NONE = [];
+  function aimHud(o) {
+    var canvas = node('canvas', undefined, 'sv-hud'), g2d = canvas.getContext('2d'), sightNow = null;
+    canvas.hidden = true; o.view.appendChild(canvas);
+    var circlePoint = new T.Vector3(), circleRight = new T.Vector3(), circleUp = new T.Vector3(), UP = new T.Vector3(0, 1, 0);
+    // screen space: a scene point onto the HUD (device pixels) into scr; false behind the eye
+    var P3 = new T.Vector3(), Q3 = new T.Vector3(), scr = { x: 0, y: 0, d: 0 }, hudW = 0, hudH = 0, focal = 1;
+    function toScreen(p) {
+      P3.copy(p).applyMatrix4(o.camera.matrixWorldInverse);
+      if (P3.z > -0.05) return false;
+      scr.d = -P3.z; P3.applyMatrix4(o.camera.projectionMatrix);
+      scr.x = (P3.x + 1) / 2 * hudW; scr.y = (1 - P3.y) / 2 * hudH;
+      return true;
+    }
+    var sightImg = { arcade: null, sniper: null }, sightWhy = null;
+    // the sight file's images (straight-alpha RGBA, base64) into canvases once
+    function sightCanvas(im) {
+      if (!im || !(im.w > 0) || !(im.h > 0) || typeof im.rgba !== 'string') return null;
+      var bin = atob(im.rgba), c = document.createElement('canvas'), g = c.getContext('2d'), d = g.createImageData(im.w, im.h);
+      if (bin.length !== im.w * im.h * 4) return null;
+      for (var i = 0; i < bin.length; i++) d.data[i] = bin.charCodeAt(i);
+      c.width = im.w; c.height = im.h; g.putImageData(d, 0, 0);
+      return { c: c, x: im.x, y: im.y, w: im.dw || im.w, h: im.dh || im.h };
+    }
+    function takeSight(v) {
+      if (sightImg.arcade || sightWhy) return;
+      if (!v) { sightWhy = 'the mod has not read it for this battle (an older battle file, or outside the game)'; return; }
+      if (v.error) { sightWhy = String(v.error); return; }
+      try {
+        ['arcade', 'sniper'].forEach(function (m) { var x = v[m] || {}; sightImg[m] = { centre: sightCanvas(x.centre), tag: sightCanvas(x.tag) }; });
+        // A missing cursor sprite must not discard an available sniper gun tag.
+        if (!sightImg.arcade.centre) sightWhy = 'its centre image is not in the file';
+      } catch (e) { sightImg.arcade = sightImg.sniper = null; sightWhy = String(e && e.message || e); }
+    }
+    // the battle's 0x1a sample at the clock tt into out (13 fields, battle.js aimFields), between two ticks when they are
+    // at most AIM_GAP apart; false: none
+    function sampleAt(tt, out) {
+      var B = o.battle, A = B && B.aim, n = (B && B.na) || 0;
+      if (!A || n < 1) return false;
+      var lo = 0, hi = n - 1, i = -1;
+      while (lo <= hi) { var mid = (lo + hi) >> 1; if (A[mid * 13] <= tt) { i = mid; lo = mid + 1; } else hi = mid - 1; }
+      if (i < 0) return false;
+      var a = i * 13, b = i + 1 < n ? a + 13 : a, g = A[b] - A[a];
+      if (tt - A[a] > AIM_GAP && !(g > 0 && g <= AIM_GAP)) return false;
+      var f = g > 0 && g <= AIM_GAP ? Math.max(0, Math.min(1, (tt - A[a]) / g)) : 0;
+      for (var k = 0; k < 12; k++) out[k] = A[a + k] + (A[b + k] - A[a + k]) * f;
+      out[12] = A[a + 12];
+      return true;
+    }
+    function ring(x, y, r, colour, width, alpha, dash) {
+      if (!(r > 0.5) || r > 4 * (hudW + hudH)) return;
+      var g = g2d;
+      g.globalAlpha = alpha; g.strokeStyle = colour; g.lineWidth = width * H.dpr; g.setLineDash(dash);
+      g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.stroke();
+    }
+    // width (px) and alpha: optional, 1.5 and 0.9 by default (the thick ring passes Hits' look)
+    function worldRing(center, right, up, radius, colour, dash, width, alpha) {
+      if (!(radius > 0)) return;
+      var g = g2d, connected = false;
+      g.globalAlpha = alpha > 0 ? alpha : .9; g.strokeStyle = colour; g.lineWidth = (width > 0 ? width : 1.5) * H.dpr; g.setLineDash(dash); g.beginPath();
+      for (var i = 0; i <= 64; i++) {
+        var a = i * Math.PI / 32;
+        circlePoint.copy(center).addScaledVector(right, Math.cos(a) * radius).addScaledVector(up, Math.sin(a) * radius);
+        if (!toScreen(circlePoint)) { connected = false; continue; }
+        if (connected) g.lineTo(scr.x, scr.y); else g.moveTo(scr.x, scr.y);
+        connected = true;
+      }
+      g.stroke();
+    }
+    function mark(x, y, which) {
+      var g = g2d, im = sightNow;
+      g.globalAlpha = 1; g.setLineDash(DASH_NONE);
+      // Every gun tag uses the same stock sniper chevron; the independent
+      // cursor/centre below still follows its existing arcade/sniper selection.
+      if (which === 'tag') {
+        var tag = sightImg.sniper && sightImg.sniper.tag;
+        if (tag) { g.drawImage(tag.c, x + tag.x * H.dpr, y + tag.y * H.dpr, tag.w * H.dpr, tag.h * H.dpr); return; }
+        g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+        g.beginPath(); g.moveTo(x - 6 * H.dpr, y + 4 * H.dpr); g.lineTo(x, y - 4 * H.dpr); g.lineTo(x + 6 * H.dpr, y + 4 * H.dpr);
+        g.strokeStyle = '#202020'; g.lineWidth = 3 * H.dpr; g.stroke();
+        g.strokeStyle = '#a0a0a0'; g.lineWidth = H.dpr; g.stroke(); g.restore(); return;
+      }
+      if (im && im[which]) { var m = im[which]; g.drawImage(m.c, x + m.x * H.dpr, y + m.y * H.dpr, m.w * H.dpr, m.h * H.dpr); return; }
+      // the page's plain thin cross (no sight file)
+      var a = 9 * H.dpr, b = 3 * H.dpr;
+      g.strokeStyle = '#ffffff'; g.lineWidth = H.dpr;
+      g.beginPath(); g.moveTo(x - a, y); g.lineTo(x - b, y); g.moveTo(x + b, y); g.lineTo(x + a, y); g.moveTo(x, y - a); g.lineTo(x, y - b); g.moveTo(x, y + b); g.lineTo(x, y + a); g.stroke();
+    }
+    // this frame's canvas: the picture's size, clear, the lens, the sight of its field of view
+    function begin() {
+      var el = o.renderer.domElement, dpr = root.devicePixelRatio || 1, w = Math.round(el.clientWidth * dpr), h = Math.round(el.clientHeight * dpr);
+      H.dpr = dpr;
+      if (canvas.hidden) canvas.hidden = false;
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      H.w = hudW = w; H.h = hudH = h;
+      g2d.setTransform(1, 0, 0, 1, 0, 0); g2d.clearRect(0, 0, w, h);
+      focal = h / 2 * o.camera.projectionMatrix.elements[5];
+      sightNow = sightImg.arcade ? (o.camera.fov * Math.PI / 180 < SNIPER ? sightImg.sniper : sightImg.arcade) : null;
+    }
+    function hide() { if (!canvas.hidden) canvas.hidden = true; }
+    // the player's recorded reticle at the record's clock tt: the client circle (`client`), the server circle (`server`) ->
+    // {cursor: the cursor point on the picture, tag: the client circle's centre} (each [x, y] or null), null: no sample
+    var OS = new Float32Array(13);
+    function own(tt, client, server) {
+      if (!sampleAt(tt, OS)) return null;
+      var flagged = OS[12] === 1, out = { cursor: null, tag: null };
+      // the client circle: the cursor point (0-2) with the arcade diameter (11) - or, with no server reticle recorded, the
+      // reticle the replay holds (fields 3-10)
+      if (flagged) Q3.set(OS[1], OS[2], -OS[3]); else Q3.set(OS[5], OS[6], -OS[7]);
+      if (toScreen(Q3)) {
+        out.tag = [scr.x, scr.y];
+        if (client) ring(scr.x, scr.y, (flagged ? OS[11] : OS[4]) / 2 * focal / scr.d, AIM_COLOUR, 1.5, 0.9, DASH_NONE);
+      }
+      if (flagged && server) { Q3.set(OS[5], OS[6], -OS[7]); if (toScreen(Q3)) ring(scr.x, scr.y, OS[4] / 2 * focal / scr.d, AIM_COLOUR, 1.5, 0.9, DASH_SERVER); }
+      // Z5: fields 3-10 not the server's - the server circle from its gun update at the same clock (serverRing)
+      var SR = !flagged && server ? serverRing(o.battle.server, o.battle.ns, tt, [OS[1], OS[2], OS[3]], AIM_GAP) : null;
+      if (SR) { Q3.set(SR.centre[0], SR.centre[1], -SR.centre[2]); if (toScreen(Q3)) ring(scr.x, scr.y, SR.radius * focal / scr.d, AIM_COLOUR, 1.5, 0.9, DASH_SERVER); }
+      // the centre mark at the cursor point, where the game drew it
+      Q3.set(OS[1], OS[2], -OS[3]);
+      if (toScreen(Q3)) out.cursor = [scr.x, scr.y];
+      return out;
+    }
+    // another vehicle's estimated circle: square to `axis` at `center` (scene), radius in metres
+    function estimate(center, axis, radius) {
+      circleRight.crossVectors(axis, UP); if (circleRight.lengthSq() < 1e-9) circleRight.set(1, 0, 0); else circleRight.normalize();
+      circleUp.crossVectors(circleRight, axis).normalize();
+      worldRing(center, circleRight, circleUp, radius, AIM_COLOUR, DASH_ESTIMATE);
+    }
+    var H = { canvas: canvas, g: g2d, scr: scr, dpr: 1, w: 0, h: 0, begin: begin, hide: hide, toScreen: toScreen, sampleAt: sampleAt, ring: ring, worldRing: worldRing,
+      mark: mark, own: own, estimate: estimate, takeSight: takeSight, sight: function () { return { game: !!sightImg.arcade, why: sightWhy }; } };
+    return H;
+  }
+
   // THE PANEL'S TWO PARTS (28.11, NOTEBOOK R23b; the user: the panel overloaded, "scary to touch" - the controls got lost
   // with the information starting right under them): the bar `.sv-bar` keeps its place and width and holds two backings
   // with a gap between them, each the panels' --panel (shot-view.css .sv-part): `.sv-controls` first - what is pressed
@@ -614,9 +797,8 @@
     var silMat = new T.RawShaderMaterial({ glslVersion: T.GLSL3, vertexShader: PAINT_VERTEX, fragmentShader: SILHOUETTE_FRAGMENT, side: T.DoubleSide,
       uniforms: { uPaint: paintMat.uniforms.uPaint, uAlpha: { value: SILHOUETTE } }, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
       stencilWrite: true, stencilRef: 2, stencilFunc: T.EqualStencilFunc, stencilZPass: T.KeepStencilOp, stencilFail: T.KeepStencilOp, stencilZFail: T.KeepStencilOp });
-    // ---- the HUD: the aim circles and the game's sight over the picture (hud()) -------------------------------------------
-    var hudCanvas = node('canvas', undefined, 'sv-hud'), hud2d = hudCanvas.getContext('2d');
-    hudCanvas.hidden = true; o.view.appendChild(hudCanvas);
+    // ---- the HUD: the aim circles and the game's sight over the picture (hud(); drawn by aimHud) ---------------------------
+    var H = aimHud(o), hudCanvas = H.canvas, hud2d = H.g, scr = H.scr, toScreen = H.toScreen, sampleAt = H.sampleAt, worldRing = H.worldRing, takeSight = H.takeSight;
     // One recorded-impact marker, made by Hits' own shape factory. This layer
     // exists even when the shot has no loaded Hits scene/viewer.
     var impactLayer = node('div', undefined, 'hit-reticle-layer'), impactMarker = root.ArmorViewer.reticleElement();
@@ -626,26 +808,6 @@
       if (S.look) { S.look['impact-opacity'] = String(v.opacity); S.look['impact-color'] = v.color; }
       if (S.viewer) { S.viewer.setImpactOpacity(v.opacity / 100); S.viewer.setImpactColor(v.color); }
     });
-    var sightImg = { arcade: null, sniper: null }, sightWhy = null;
-    // the sight file's images (straight-alpha RGBA, base64) into canvases once
-    function sightCanvas(im) {
-      if (!im || !(im.w > 0) || !(im.h > 0) || typeof im.rgba !== 'string') return null;
-      var bin = atob(im.rgba), c = document.createElement('canvas'), g = c.getContext('2d'), d = g.createImageData(im.w, im.h);
-      if (bin.length !== im.w * im.h * 4) return null;
-      for (var i = 0; i < bin.length; i++) d.data[i] = bin.charCodeAt(i);
-      c.width = im.w; c.height = im.h; g.putImageData(d, 0, 0);
-      return { c: c, x: im.x, y: im.y, w: im.dw || im.w, h: im.dh || im.h };
-    }
-    function takeSight(v) {
-      if (sightImg.arcade || sightWhy) return;
-      if (!v) { sightWhy = 'the mod has not read it for this battle (an older battle file, or outside the game)'; return; }
-      if (v.error) { sightWhy = String(v.error); return; }
-      try {
-        ['arcade', 'sniper'].forEach(function (m) { var x = v[m] || {}; sightImg[m] = { centre: sightCanvas(x.centre), tag: sightCanvas(x.tag) }; });
-        // A missing cursor sprite must not discard an available sniper gun tag.
-        if (!sightImg.arcade.centre) sightWhy = 'its centre image is not in the file';
-      } catch (e) { sightImg.arcade = sightImg.sniper = null; sightWhy = String(e && e.message || e); }
-    }
     // the texture the map is composed into: this canvas's drawing buffer, texel for texel
     function paintTarget() {
       o.renderer.getDrawingBufferSize(size);
@@ -1222,16 +1384,9 @@
       var shooter = o.vehicle(row.shooter);
       if (o.aimInputs && !(shooter && shooter.v && shooter.v.own)) o.aimInputs().then(function (inputs) {
         if (tok !== S.token || !S.line || S.line.stub) return;
-        var v = (o.battle.vehicles || []).filter(function (x) { return x.id === row.shooter; })[0];
-        if (!v || v.own) return;
-        // the shooter's configuration at the shot and its track then (battle.js: the one owner of a vehicle's lives)
-        var config = root.PlaybackBattle.lifeAt(v, row.t);
-        if (!config) return;
-        var track = root.PlaybackBattle.trackOf(v, config, true), from = track.from, until = track.until;
-        var shots = o.battle.shots.filter(function (x) {
-          return x[1] === row.shooter && !x[2] && x[0] >= from - 1e-6 && x[0] < until - 1e-6;
-        }).map(function (x) { return x[0]; });
-        S.series = sizeSeries(track, inputs[config.compDescr], shots, row.t);
+        var from = shooterAt(o.battle, row.shooter, row.t);
+        if (!from || from.v.own) return;
+        S.series = sizeSeries(from.track, inputs[from.config.compDescr], from.shots, row.t);
         if (!S.estimate || S.estimate.why) S.estimate = gunEstimate();
         reconShow();
       }).catch(function () {});
@@ -1579,8 +1734,9 @@
         }
       } else if (S.estimate && !S.estimate.why) out.push('Dashed circle: estimated dispersion, not recorded aim or mouse position; ' + (S.series ? 'size reconstructed over time' : 'release size only: no time series available') + (S.estimate.sizeOnly ? '; centre follows the drawn gun (no Hits direction estimate)' : '; Hits release estimate carried with the gun'));
       else out.push('No aim circle while aiming: ' + (S.estimate && S.estimate.why ? S.estimate.why : 'Bullba Hits has no view of this shot'));
-      out.push(sightImg.arcade ? 'Sight: the game’s own (centre mark and gun tag read from your client, the default types)' :
-        'Sight: the page’s plain cross - the game’s sight could not be read (' + (sightWhy || 'not read yet') + ')');
+      var sight = H.sight();
+      out.push(sight.game ? 'Sight: the game’s own (centre mark and gun tag read from your client, the default types)' :
+        'Sight: the page’s plain cross - the game’s sight could not be read (' + (sight.why || 'not read yet') + ')');
       return out;
     }
     // the clock of the shooter's reticle this frame: the drawn one (t - the vehicle's delay), held at the shot
@@ -1588,22 +1744,8 @@
       var t = Math.min(S.t, S.line ? S.line.t : S.row.t);
       return t - (o.delay ? o.delay(S.row.shooter) : 0);
     }
-    // the battle's 0x1a sample at the clock tt into out (13 fields, battle.js aimFields), between two ticks when they are
-    // at most AIM_GAP apart; false: none
-    var AS = new Float32Array(13);
-    function sampleAt(tt, out) {
-      var B = o.battle, A = B && B.aim, n = (B && B.na) || 0;
-      if (!A || n < 1) return false;
-      var lo = 0, hi = n - 1, i = -1;
-      while (lo <= hi) { var mid = (lo + hi) >> 1; if (A[mid * 13] <= tt) { i = mid; lo = mid + 1; } else hi = mid - 1; }
-      if (i < 0) return false;
-      var a = i * 13, b = i + 1 < n ? a + 13 : a, g = A[b] - A[a];
-      if (tt - A[a] > AIM_GAP && !(g > 0 && g <= AIM_GAP)) return false;
-      var f = g > 0 && g <= AIM_GAP ? Math.max(0, Math.min(1, (tt - A[a]) / g)) : 0;
-      for (var k = 0; k < 12; k++) out[k] = A[a + k] + (A[b + k] - A[a + k]) * f;
-      out[12] = A[a + 12];
-      return true;
-    }
+    var AS = new Float32Array(13);   // a 0x1a sample (H.sampleAt)
+    var Q3 = new T.Vector3(), R3 = new T.Vector3(), circleRight = new T.Vector3(), circleUp = new T.Vector3(), circleAxis = new T.Vector3();
     // the disc: which 0x39 update the shell left by is Bullba Hits' choice (ArmorShotContext.pickUpdate, BACKLOG 173, 13.12):
     // from the replay's last update strictly before the shot's packet (DISC_BEFORE) and the first after it, the shell's
     // start, whether the shot is a later round of a burst (the shooter's previous shell under BURST_ROUND s before, packet
@@ -1655,56 +1797,6 @@
       D.ring = { center: scene(c.center), right: scene(c.right), up: scene(c.up), radius: c.radius, q: c.q };
       return D.ring;
     }
-    // screen space: a scene point onto the HUD (device pixels) into scr; false behind the eye
-    var P3 = new T.Vector3(), Q3 = new T.Vector3(), R3 = new T.Vector3(), scr = { x: 0, y: 0, d: 0 }, hudW = 0, hudH = 0, focal = 1, DPR = 1;
-    function toScreen(p) {
-      P3.copy(p).applyMatrix4(o.camera.matrixWorldInverse);
-      if (P3.z > -0.05) return false;
-      scr.d = -P3.z; P3.applyMatrix4(o.camera.projectionMatrix);
-      scr.x = (P3.x + 1) / 2 * hudW; scr.y = (1 - P3.y) / 2 * hudH;
-      return true;
-    }
-    var DASH_SERVER = [6, 4], DASH_ESTIMATE = [5, 4], DASH_DISC = [14, 8], DASH_NONE = [];
-    function ring(x, y, r, colour, width, alpha, dash) {
-      if (!(r > 0.5) || r > 4 * (hudW + hudH)) return;
-      var g = hud2d;
-      g.globalAlpha = alpha; g.strokeStyle = colour; g.lineWidth = width * DPR; g.setLineDash(dash);
-      g.beginPath(); g.arc(x, y, r, 0, 2 * Math.PI); g.stroke();
-    }
-    var circlePoint = new T.Vector3(), circleRight = new T.Vector3(), circleUp = new T.Vector3(), circleAxis = new T.Vector3();
-    // width (px) and alpha: optional, 1.5 and 0.9 by default (the thick ring passes Hits' look)
-    function worldRing(center, right, up, radius, colour, dash, width, alpha) {
-      if (!(radius > 0)) return;
-      var g = hud2d, connected = false;
-      g.globalAlpha = alpha > 0 ? alpha : .9; g.strokeStyle = colour; g.lineWidth = (width > 0 ? width : 1.5) * DPR; g.setLineDash(dash); g.beginPath();
-      for (var i = 0; i <= 64; i++) {
-        var a = i * Math.PI / 32;
-        circlePoint.copy(center).addScaledVector(right, Math.cos(a) * radius).addScaledVector(up, Math.sin(a) * radius);
-        if (!toScreen(circlePoint)) { connected = false; continue; }
-        if (connected) g.lineTo(scr.x, scr.y); else g.moveTo(scr.x, scr.y);
-        connected = true;
-      }
-      g.stroke();
-    }
-    function mark(x, y, im, which) {
-      var g = hud2d;
-      g.globalAlpha = 1; g.setLineDash(DASH_NONE);
-      // Every gun tag uses the same stock sniper chevron; the independent
-      // cursor/centre below still follows its existing arcade/sniper selection.
-      if (which === 'tag') {
-        var tag = sightImg.sniper && sightImg.sniper.tag;
-        if (tag) { g.drawImage(tag.c, x + tag.x * DPR, y + tag.y * DPR, tag.w * DPR, tag.h * DPR); return; }
-        g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-        g.beginPath(); g.moveTo(x - 6 * DPR, y + 4 * DPR); g.lineTo(x, y - 4 * DPR); g.lineTo(x + 6 * DPR, y + 4 * DPR);
-        g.strokeStyle = '#202020'; g.lineWidth = 3 * DPR; g.stroke();
-        g.strokeStyle = '#a0a0a0'; g.lineWidth = DPR; g.stroke(); g.restore(); return;
-      }
-      if (im && im[which]) { var m = im[which]; g.drawImage(m.c, x + m.x * DPR, y + m.y * DPR, m.w * DPR, m.h * DPR); return; }
-      // the page's plain thin cross (no sight file)
-      var a = 9 * DPR, b = 3 * DPR;
-      g.strokeStyle = '#ffffff'; g.lineWidth = DPR;
-      g.beginPath(); g.moveTo(x - a, y); g.lineTo(x - b, y); g.moveTo(x + b, y); g.lineTo(x + a, y); g.moveTo(x, y - a); g.lineTo(x, y - b); g.moveTo(x, y + b); g.lineTo(x, y + a); g.stroke();
-    }
     var discRgb = AIM_COLOUR, discKey = '';
     function discColour(c) {
       var key = c[0] + ',' + c[1] + ',' + c[2];
@@ -1755,7 +1847,7 @@
       if (!centre) return;
       var radius = angle * Math.hypot(centre[0] - origin[0], centre[1] - origin[1], centre[2] - origin[2]);
       var pts = ARTY.fallMark(centre, ARTY.fallAt(origin, vel, sh[9], centre), radius, groundAt, boxes), g = hud2d, prev = false;
-      g.globalAlpha = .9; g.strokeStyle = AIM_COLOUR; g.lineWidth = 1.5 * DPR; g.setLineDash(dash); g.beginPath();
+      g.globalAlpha = .9; g.strokeStyle = AIM_COLOUR; g.lineWidth = 1.5 * H.dpr; g.setLineDash(dash); g.beginPath();
       for (var i = 0; i <= pts.length; i++) {
         var p = pts[i % pts.length];
         if (!p || !toScreen(Q3.set(p[0], p[1], p[2]))) { prev = false; continue; }
@@ -1769,39 +1861,18 @@
     function hud() {
       // not on the stub (no shooter's eye) nor looking back (T3: the circles would stand behind the eye)
       var on = !!(S.row && S.fp && S.view && S.view.kind !== 'none' && S.view.kind !== 'stub' && !S.flip);
-      if (!on) { if (!hudCanvas.hidden) hudCanvas.hidden = true; return; }
-      var el = o.renderer.domElement, dpr = root.devicePixelRatio || 1, w = Math.round(el.clientWidth * dpr), h = Math.round(el.clientHeight * dpr);
-      DPR = dpr;
-      if (hudCanvas.hidden) hudCanvas.hidden = false;
-      if (hudCanvas.width !== w || hudCanvas.height !== h) { hudCanvas.width = w; hudCanvas.height = h; }
-      hudW = w; hudH = h;
-      hud2d.setTransform(1, 0, 0, 1, 0, 0); hud2d.clearRect(0, 0, w, h);
-      focal = h / 2 * o.camera.projectionMatrix.elements[5];
+      if (!on) { H.hide(); return; }
+      H.begin();
       // at the hit Hits' own circles (at the impact) take over; the sight stays
       var hitsRings = S.stop != null && S.t >= S.stop - 1e-6 && S.mode === 'hits';
-      var sniper = o.camera.fov * Math.PI / 180 < SNIPER, im = sightImg.arcade ? (sniper ? sightImg.sniper : sightImg.arcade) : null;
-      var me = o.vehicle(S.row.shooter), own = !!(me && me.v && me.v.own), cx = w / 2, cy = h / 2, tx = 0, ty = 0, tag = false;
+      var me = o.vehicle(S.row.shooter), own = !!(me && me.v && me.v.own), centre = [H.w / 2, H.h / 2], tag = null, R = null;
       var flying = !!(S.line && S.t >= S.line.t);
       // 22.11: an SPG's mark as the game builds it (spgMarkDraw), not the direct-fire circles and sight
       if (S.spg && S.line && !S.line.stub && S.row.shot) { if (!hitsRings) spgMarkDraw(own, flying); }
-      else if (own && sampleAt(shotClock(), AS)) {
-        var server = AS[12] === 1;
-        // the client circle: the cursor point (0-2) with the arcade diameter (11) - or, with no server reticle recorded, the
-        // reticle the replay holds (fields 3-10)
-        if (server) Q3.set(AS[1], AS[2], -AS[3]); else Q3.set(AS[5], AS[6], -AS[7]);
-        if (toScreen(Q3)) {
-          tx = scr.x; ty = scr.y; tag = true;
-          if (!hitsRings) ring(scr.x, scr.y, (server ? AS[11] : AS[4]) / 2 * focal / scr.d, AIM_COLOUR, 1.5, 0.9, DASH_NONE);
-        }
-        // Z13 (23.11): from the shot the thick disc is this shot's server circle - the live server circle (recorded or from
-        // 0x39) is not drawn beside it; the client circle stays live (it blooms as in the game, T3)
-        if (server && !hitsRings && !flying) { Q3.set(AS[5], AS[6], -AS[7]); if (toScreen(Q3)) ring(scr.x, scr.y, AS[4] / 2 * focal / scr.d, AIM_COLOUR, 1.5, 0.9, DASH_SERVER); }
-        // Z5: fields 3-10 not the server's - the server circle from its gun update at the same clock (serverRing)
-        var SR = !server && !hitsRings && !flying ? serverRing(o.battle.server, o.battle.ns, shotClock(), [AS[1], AS[2], AS[3]], AIM_GAP) : null;
-        if (SR) { Q3.set(SR.centre[0], SR.centre[1], -SR.centre[2]); if (toScreen(Q3)) ring(scr.x, scr.y, SR.radius * focal / scr.d, AIM_COLOUR, 1.5, 0.9, DASH_SERVER); }
-        // the centre mark at the cursor point, where the game drew it
-        Q3.set(AS[1], AS[2], -AS[3]);
-        if (toScreen(Q3)) { cx = scr.x; cy = scr.y; }
+      // Z13 (23.11): from the shot the thick disc is this shot's server circle - the live server circle (recorded or from
+      // 0x39) is not drawn beside it; the client circle stays live (it blooms as in the game, T3)
+      else if (own && (R = H.own(shotClock(), !hitsRings, !hitsRings && !flying))) {
+        tag = R.tag; if (R.cursor) centre = R.cursor;
         // from the shot: the circle the shell left from, in the world (discRing, D-141)
         var D = flying && !hitsRings ? discOf() : null, DR = D ? discRing(D) : null;
         if (DR) {
@@ -1814,16 +1885,14 @@
         if (!flying && E.nG && S.view.kind === 'gun') { Q3.copy(E.nG).transformDirection(G); R3.copy(E.oG).applyMatrix4(G); Q3.multiplyScalar(E.D).add(R3); }
         else Q3.copy(E.n).multiplyScalar(E.D).add(E.o);
         if (toScreen(Q3)) {
-          tx = scr.x; ty = scr.y; tag = true;
+          tag = [scr.x, scr.y];
           var a = E.angle, dynamic = !flying && S.series ? S.series.at(S.t) : null;
           if (dynamic != null && S.series.release > 0) a *= dynamic / S.series.release;
           // A gap is not a frozen reconstruction; only a release estimate may remain.
           if (!hitsRings && (flying || !S.series || dynamic != null)) {
             circleAxis.copy(!flying && E.nG ? E.nG : E.n);
             if (!flying && E.nG) circleAxis.transformDirection(G);
-            circleRight.crossVectors(circleAxis, UP); if (circleRight.lengthSq() < 1e-9) circleRight.set(1, 0, 0); else circleRight.normalize();
-            circleUp.crossVectors(circleRight, circleAxis).normalize();
-            worldRing(Q3, circleRight, circleUp, a * E.D, AIM_COLOUR, DASH_ESTIMATE);
+            H.estimate(Q3, circleAxis, a * E.D);
           }
         }
       }
@@ -1838,8 +1907,8 @@
           worldRing(Q3, circleRight, circleUp, vw.liveAim.radius, ALT_COLOUR, DASH_NONE);
         }
       }
-      if (own && !S.spg && !alt) mark(cx, cy, im, 'centre');
-      if (tag && !alt) mark(tx, ty, im, 'tag');
+      if (own && !S.spg && !alt) H.mark(centre[0], centre[1], 'centre');
+      if (tag && !alt) H.mark(tag[0], tag[1], 'tag');
       hud2d.globalAlpha = 1;
     }
     // ---- WHERE ELSE COULD THE SHOT GO (U3; a plain screen tool since 1.19) ----------------------------------------------
@@ -2165,7 +2234,7 @@
         view: S.view ? S.view.kind : null, firstPerson: !!S.fp, focusLocked: !!S.lock, followed: !!S.followedFrom,
         line: S.line ? { t: S.line.t, length: S.line.len, along: S.u, on: onLine(), stub: !!S.line.stub } : null, hud: !hudCanvas.hidden, lookBack: !!S.flip,
         shellChosen: S.shellI, shellEstimate: shellWarn.style.visibility !== 'hidden',
-        sight: sightImg.arcade ? 'game' : (sightWhy || 'not read'), estimate: S.estimate ? (S.estimate.why || 'drawn') : null, disc: S.disc ? S.disc.angle : null };
+        sight: H.sight().game ? 'game' : (H.sight().why || 'not read'), estimate: S.estimate ? (S.estimate.why || 'drawn') : null, disc: S.disc ? S.disc.angle : null };
     }
     // 21.11: the row on screen (playback.js viewState and the back control carry its shot, BACKLOG 118); the hit events whose
     // contact dot the page keeps while the view holds the shot (BACKLOG 121: playback.js fxStep)
@@ -2176,5 +2245,6 @@
       // 28.11: Settings > Shot view target moved - its look on the open shot's model at once (ownLook)
       relook: function () { if (S.row && S.viewer && S.mode === 'hits') ownLook(S.viewer, o.ownLook ? o.ownLook() : null, S.look); } };
   }
-  root.BullbaShotView = { create: create, BEFORE: BEFORE, SPEED: SPEED, AFTER: AFTER, INSIDE: INSIDE, arty: ARTY, ownLook: ownLook, hitsLook: hitsLook };
+  root.BullbaShotView = { create: create, BEFORE: BEFORE, SPEED: SPEED, AFTER: AFTER, INSIDE: INSIDE, arty: ARTY, ownLook: ownLook, hitsLook: hitsLook,
+    aimHud: aimHud, sizeSeries: sizeSeries, sizeTrack: sizeTrack, shooterAt: shooterAt };
 })(window);

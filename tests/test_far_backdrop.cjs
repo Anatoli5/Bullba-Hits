@@ -282,7 +282,7 @@ ok('Settings: the far relief switch in Surroundings under the sky choice, off by
   assert.ok(set > 0 && sur > out && sw > html.indexOf('id="sel-sky"') && sw < html.indexOf('id="rng-fog"') && sw < html.indexOf('</section>', sur), 'in Settings > Surroundings, under the sky choice, before the fog');
   assert.ok(/\$\('sw-far'\)\.onchange = function \(\) \{ setFar\(this\.checked\); \}/.test(js), 'handled');
   assert.ok(html.indexOf('playback/far-relief.js') > 0 && html.indexOf('playback/far-relief.js') < html.indexOf('playback/playback.js'), 'far-relief.js before playback.js');
-  assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far\);/.test(js), 'built after the ground');
+  assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far, mapData\.backdrop\);/.test(js), 'built after the ground');
   assert.ok(/far: A\.far \|\| null/.test(js), 'the arena record\'s far relief reaches the map data');
   assert.ok(/uSfMap\.w > 0\.5 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
 });
@@ -362,6 +362,20 @@ ok('depth by distance: the passes\' planes from the camera, the map and the far 
   s = FR.split({ p: [0, 5, 0], k, map, clear: 0, sky: true, fogEnd: null, skyR: 3000 }, [Object.assign({}, c0, { on: false })]);
   assert.ok(s.far && s.skyR === 3000 && s.far[1] >= 3000);
 });
+ok('depth by distance, a map with its own mountains: two ranges of the far scene, the map\'s own as sharp as without them', () => {
+  const FR = globalThis.BullbaFarRelief, k = 1.45, map = [-600, -11, -600, 600, 154, 600], ext = [[-9880, -200, -4678, -307, 5300, 11978], [-15728, -900, 3839, -1753, 5000, 20015]];
+  const v = (p, o) => Object.assign({ p, k, map, clear: 0, sky: true, fogEnd: null, skyR: 3000 }, o), alone = (w) => FR.split(w, []);
+  let w = v([0, 5, 0]), s = FR.slices(w, ext, 0);
+  assert.deepStrictEqual(s.main, alone(w).main); assert.ok(s.far[0] < s.main[1] && s.far[0] > 0.95 * s.main[1], 'the ranges overlap: ' + s.far + ' / ' + s.main);
+  assert.ok(s.far[1] > Math.hypot(15728, 20015) && FR.depthStep(16000, s.far[0], s.far[1]) < 0.1); assert.ok(s.skyR / k >= s.far[0] && s.skyR <= s.far[1]);
+  w = v([0, 700, 0], { clear: 100 }); assert.deepStrictEqual(FR.slices(w, ext, 100).main, alone(w).main, 'high above the map');
+  // out over the mountains: the map's near plane comes down only as far as they are near
+  w = v([-3000, 900, 2000], { clear: 100 }); assert.strictEqual(FR.slices(w, ext, 100).main[0], 10); assert.strictEqual(FR.slices(w, ext, 0).main[0], 0.25); assert.strictEqual(FR.slices(w, ext, 5.8).main[0], 4);
+  // the relief off: as a map without mountains
+  assert.deepStrictEqual([FR.slices(w, [], 0).main, FR.slices(w, [], 0).far], [alone(w).main, alone(w).far]);
+  // the linear fog to black ends the drawing; no sky and nothing beyond the map's range: no far pass
+  assert.strictEqual(FR.slices(v([0, 5, 0], { sky: false, fogEnd: 900 }), ext, 0).far, null);
+});
 ok('depth by distance: the clearance grid takes the highest ground within 120 m less 100 m, at most 100 m', () => {
   const FR = globalThis.BullbaFarRelief, t = { x0: -100, z0: -100, cell: 2, nx: 101, nz: 101, hmin: 0 }, h = new Uint16Array(101 * 101);
   h[50 * 101 + 50] = 5000;   // 50 m at the centre
@@ -373,10 +387,13 @@ ok('depth by distance: the clearance grid takes the highest ground within 120 m 
 ok('the page draws the far pass first, then the map with the depth cleared; the sky in the far pass', () => {
   assert.ok(/farScene\.add\(skyMesh\)/.test(js) && !/\bscene\.add\(skyMesh\)/.test(js), 'the sky sphere in the far scene');
   const d = js.slice(js.indexOf('function drawView()'), js.indexOf('function drawView()') + 2500);
-  assert.ok(d.indexOf('renderer.render(farScene, farCam)') > 0 && d.indexOf('renderer.autoClearColor = false') > d.indexOf('renderer.render(farScene, farCam)') &&
-    d.indexOf('renderer.render(scene, camera)', d.indexOf('renderer.autoClearColor = false')) > 0, 'far pass, then the map without clearing the colour');
+  assert.ok(/function farSlice\(range\) \{[^}]*renderer\.render\(farScene, farCam\); \}/.test(js), 'one range of the far scene');
+  const far = d.indexOf('if (S.far) farSlice(S.far)'), keep = d.indexOf('renderer.autoClearColor = !S.far');
+  assert.ok(far > 0 && keep > far && d.indexOf('} else renderer.render(scene, camera);', keep) > 0, 'far pass, then the map without clearing the colour');
+  // 22.12: with a map's own mountains the far scene again in the map's range, then the map into the same depth
+  const own = d.indexOf('farSlice(S.main)'); assert.ok(own > keep && d.indexOf('renderer.autoClearColor = renderer.autoClearDepth = false; renderer.render(scene, camera); renderer.autoClearDepth = true;') > own);
   assert.ok(/fitDepth\(\); if \(shotView\) shotView\.paint\(t, now\); cutUpdate\(\); drawView\(\);/.test(js), 'the frame draws the view');
-  assert.strictEqual((js.match(/renderer\.render\(scene, camera\)/g) || []).length, 2, 'only drawView draws the scene by the camera');
+  assert.strictEqual((js.match(/renderer\.render\(scene, camera\)/g) || []).length, 3, 'only drawView draws the scene by the camera');
 });
 ok('the settings store keeps, restores and resets both choices; a stored sky switch is not read', () => {
   const ls = {}, win = { localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); }, removeItem: k => { delete ls[k]; } },

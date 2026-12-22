@@ -21,7 +21,7 @@ INDEX = os.path.join(ROOT, 'tests', 'fixtures-local', 'far-backdrop-2026-11-29',
 
 
 def test_format_version_changed_and_page_reads_it():
-    assert map_raw.MANIFEST_VERSION == 7   # 29.11 after 1.43: the outland's tile maps and tiles
+    assert map_raw.MANIFEST_VERSION == 8   # 22.12: the normal maps of the cut-out materials
     with open(os.path.join(ROOT, 'web', 'playback', 'mapbuild-page.js')) as f:
         page = f.read()
     assert int(re.search(r'var RAW_VERSION = (\d+);', page).group(1)) == map_raw.MANIFEST_VERSION

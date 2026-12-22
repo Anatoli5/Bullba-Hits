@@ -777,6 +777,85 @@
     return far;
   }
   MB.farOf = farOf;
+  // ---- the relief under a map's own mountains (22.12.2026, mapbuild9.js "the backdrop"). The mountains do not close the
+  // ring round the map: valleys and gaps lie between them (on Lakeville 78 % of the +-16 km has the relief alone), and the
+  // game sinks their feet below the outland's ground, so the relief stays, whole, as what lies between and buries the feet.
+  // Only where the game's own ground (the cascade) lies under a mountain and our coarser triangles come through it are they
+  // taken down: each corner under the mountain by what its triangles need to lie UNDER_GAP m below it; a corner in
+  // the open, on the map's edge or on a ring's edge stays. -> { far: {pos}, ring: {pos}, cells: [through before, after], tops }
+  // tops: the highest point of the mountains and the relief a TOPS_CELL m square, over all of them (far-relief.js clearance)
+  var TOPS_CELL = 200;
+  function topsOf(worlds) {
+    var e = [Infinity, Infinity, -Infinity, -Infinity], C = TOPS_CELL;
+    worlds.forEach(function (w) { for (var v = 0; v < w[0].length; v += 3) { var x = w[0][v], z = w[0][v + 2]; if (x < e[0]) e[0] = x; if (z < e[1]) e[1] = z; if (x > e[2]) e[2] = x; if (z > e[3]) e[3] = z; } });
+    var g = { x0: e[0], z0: e[1], c: C, nx: Math.floor((e[2] - e[0]) / C) + 1, nz: Math.floor((e[3] - e[1]) / C) + 1 }, top = g.top = new Float32Array(g.nx * g.nz).fill(-Infinity);
+    worlds.forEach(function (w) {
+      var p = w[0], I = w[1];
+      for (var q = 0; q < I.length; q += 3) {
+        var a = I[q] * 3, b = I[q + 1] * 3, d = I[q + 2] * 3, y = Math.max(p[a + 1], p[b + 1], p[d + 1]);
+        var i1 = Math.floor((Math.max(p[a], p[b], p[d]) - e[0]) / C), j1 = Math.floor((Math.max(p[a + 2], p[b + 2], p[d + 2]) - e[1]) / C);
+        for (var j = Math.floor((Math.min(p[a + 2], p[b + 2], p[d + 2]) - e[1]) / C); j <= j1; j++) for (var i = Math.floor((Math.min(p[a], p[b], p[d]) - e[0]) / C); i <= i1; i++) if (y > top[j * g.nx + i]) top[j * g.nx + i] = y;
+      }
+    });
+    return g;
+  }
+  var UNDER = [{ cell: 10, gap: 2 }, { cell: 80, gap: 10 }];
+  // the highest point of triangles over a grid's cell centres: g { x0, z0, c, nx, nz }, each(cell, height, weights)
+  function overCells(g, p, a, b, d, each) {
+    var ax = p[a], az = p[a + 2], bx = p[b] - ax, bz = p[b + 2] - az, cx = p[d] - ax, cz = p[d + 2] - az, D = bx * cz - cx * bz; if (!D) return;
+    var i0 = Math.max(0, Math.ceil((Math.min(ax, p[b], p[d]) - g.x0) / g.c - 0.5)), i1 = Math.min(g.nx - 1, Math.floor((Math.max(ax, p[b], p[d]) - g.x0) / g.c - 0.5));
+    var j0 = Math.max(0, Math.ceil((Math.min(az, p[b + 2], p[d + 2]) - g.z0) / g.c - 0.5)), j1 = Math.min(g.nz - 1, Math.floor((Math.max(az, p[b + 2], p[d + 2]) - g.z0) / g.c - 0.5));
+    for (var j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) {
+      var X = g.x0 + (i + 0.5) * g.c - ax, Z = g.z0 + (j + 0.5) * g.c - az, s = (X * cz - cx * Z) / D, t = (bx * Z - X * bz) / D;
+      if (s >= -1e-6 && t >= -1e-6 && s + t <= 1 + 1e-6) each(j * g.nx + i, p[a + 1] * (1 - s - t) + p[b + 1] * s + p[d + 1] * t, [1 - s - t, s, t]);
+    }
+  }
+  function placed(rec, k) {   // a visual record's vertices at its placement k (game axes)
+    var m = rec.m.subarray(k * 12, k * 12 + 12), out = new Float32Array(rec.nv * 3), n = rec.pmin, r = rec.prange;
+    for (var v = 0; v < rec.nv * 3; v += 3) {
+      var x = n[0] + rec.p[v] / 65535 * r[0], y = n[1] + rec.p[v + 1] / 65535 * r[1], z = n[2] + rec.p[v + 2] / 65535 * r[2];
+      for (var c = 0; c < 3; c++) out[v + c] = x * m[c] + y * m[3 + c] + z * m[6 + c] + m[9 + c];
+    }
+    return out;
+  }
+  async function reliefUnder(raw, far, recs) {
+    var out = { cells: [] }, worlds = [], grounds = [];
+    recs.forEach(function (rec) { for (var k = 0; k < rec.n; k++) worlds.push([placed(rec, k), rec.i]); });
+    for (var c = 0; c < 2; c++) {
+      var R = c ? far.ring : far, F = R && await heightField(raw, 'outland/height_' + c + '.png'); if (!F) continue;
+      var e = R.ext, g = { x0: e[0], z0: e[2], c: UNDER[c].cell }, gap = UNDER[c].gap;
+      g.nx = Math.ceil((e[3] - e[0]) / g.c); g.nz = Math.ceil((e[5] - e[2]) / g.c);
+      var top = new Float32Array(g.nx * g.nz).fill(-Infinity), pos = R.pos.slice(), I = R.idx, n = R.verts, b = R.box, v, t;
+      worlds.forEach(function (w) { for (var q = 0; q < w[1].length; q += 3) overCells(g, w[0], w[1][q] * 3, w[1][q + 1] * 3, w[1][q + 2] * 3, function (at, y) { if (y > top[at]) top[at] = y; }); });
+      var own = new Float32Array(top.length).fill(NaN);   // the cascade's own height, read once a cell
+      var ground = function (at) { if (own[at] !== own[at]) own[at] = F.mean(g.x0 + (at % g.nx + 0.5) * g.c, g.z0 + (Math.floor(at / g.nx) + 0.5) * g.c, 0, 0); return own[at]; };
+      var under = function (at) { return top[at] > -Infinity && ground(at) < top[at]; };
+      var free = new Uint8Array(n), need = new Float32Array(n);
+      for (v = 0; v < n; v++) {
+        var x = pos[v * 3], z = pos[v * 3 + 2], i = Math.min(g.nx - 1, Math.floor((x - g.x0) / g.c)), j = Math.min(g.nz - 1, Math.floor((z - g.z0) / g.c));
+        var inner = x >= b[0] - 1 && x <= b[2] + 1 && z >= b[1] - 1 && z <= b[3] + 1, edge = x < e[0] + 1 || z < e[2] + 1 || x > e[3] - 1 || z > e[5] - 1;
+        free[v] = !inner && !edge && under(j * g.nx + i) ? 1 : 0;
+      }
+      var through = function (each) {   // the cells where the relief comes through a mountain that the cascade lies under
+        var k = 0;
+        for (t = 0; t < I.length; t += 3) overCells(g, pos, I[t] * 3, I[t + 1] * 3, I[t + 2] * 3, function (at, y, w) {
+          var over = y - top[at] + (each ? gap : 0); if (over > 0 && under(at)) { k++; if (each) each(t, over, w); }
+        });
+        return k;
+      };
+      var before = through();
+      through(function (t, over, w) {
+        var s = 0; for (var q = 0; q < 3; q++) if (free[I[t + q]]) s += w[q];
+        if (s < UNDER_HOLD) return;
+        for (q = 0; q < 3; q++) if (free[I[t + q]]) need[I[t + q]] = Math.max(need[I[t + q]], over / s);
+      });
+      for (v = 0; v < n; v++) pos[v * 3 + 1] -= need[v];
+      out[c ? 'ring' : 'far'] = { pos: pos }; grounds.push([pos, I]); out.cells.push([before, through()]);
+    }
+    out.tops = topsOf(worlds.concat(grounds));
+    return out;
+  }
+  var UNDER_HOLD = 0.5;   // a point of a triangle is taken down by corners that hold at least this share of it
   var GAMEPLAY_BIT = { ctf: 0, domination: 1, comp7: 2, assault2: 6, maps_training: 16 };
   function visibilityBit(raw, gameplay) {  // build.visibility_bit
     if (raw.has('space.settings')) {
@@ -982,7 +1061,7 @@
     var vb = visibilityBit(raw, opts.gameplay), md = mode(raw, A.modeHeights, opts.gameplay, vb.bit, arena, root);
     times.mode = now() - t;
     for (var O = null, asked = 0; !O; asked++) {
-      try { O = MB.buildObjects(raw, opts, box, bb, vb.bit, times); } catch (e) {
+      try { O = MB.buildObjects(raw, opts, box, bb, vb.bit, times, A.terrain); } catch (e) {
         if (!e.heldMissing || !opts.more || asked >= MORE_MOST) throw e;
         var lack = MB.lacking(raw, opts.cache, e.heldMissing);
         try { raw.extend(await opts.more(lack), lack); } catch (x) { throw e; }
@@ -991,6 +1070,11 @@
     var PL = O.placements;
     var mapRec = { arena: arena, gameplay: opts.gameplay, visibilityBit: vb.bit, visibilityBitSource: vb.source, mode: md, version: MB.VERSION,
       objects: O.objects, visual: O.visual, atlas: O.atlas, visualStats: O.visualStats, trees: O.trees, lookup: O.lookup };
+    if (O.backdrop && A.far) {   // 22.12: the map's own mountains and far forest, the relief under them
+      t = now(); var RU = await reliefUnder(raw, A.far, O.backdrop.visual.filter(function (r) { return r.cards == null; }));
+      mapRec.backdrop = Object.assign(O.backdrop, { far: RU.far || null, ring: RU.ring || null, tops: RU.tops });
+      mapRec.visualStats['relief cells through the mountains (before, after), per ring'] = RU.cells; times.reliefUnder = now() - t;
+    }
     t = now(); var M = masks(PL, LG); times.masks = now() - t;
     var cb = combine(reliefSum, M, LG, times, opts.keepLogL);
     mapRec.light = { x0: LG.x0, z0: LG.z0, px: PX, w: LG.W, h: LG.H, r8: cb.r8, encoding: 'value / 255 * 2 = light (1 = flat open ground)', terms: BAKED, weights: HAND,

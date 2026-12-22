@@ -28,7 +28,7 @@
    mapbuild.js, vehicles.js) and node. */
 (function (root) {
   'use strict';
-  var MANIFEST_VERSION = 7, PART_BYTES = 8 << 20, MINIMAP_RENDERED = ['05_prohorovka'];
+  var MANIFEST_VERSION = 8, PART_BYTES = 8 << 20, MINIMAP_RENDERED = ['05_prohorovka'];
   var SPACE_SECTIONS = ['BWT2', 'BWWa', 'UDOS', 'BWST', 'BSMI', 'BSMO', 'SpTr', 'WGDE', 'WTCP'], GLOBAL_LEVELS = 3;
   var SCENARIO_PREFIX = 'content/cgfprefabs/map_scenarios/', SKIP_PREFIX = ['particles/', 'objects/misc/', 'system/'];
   var TEX_MAX = 128, VIS_TEX_MAX = 512, ROCK_FX = 'pbs_tiled_atlas_global', ROCK_SIZE = 128, ROCK_SIZES = [2, 2, 8, 1];
@@ -136,7 +136,16 @@
   function sortPairs(set) {
     return Array.from(set.values()).sort(function (x, y) { var a = key2(x[0], x[1]), b = key2(y[0], y[1]); return a < b ? -1 : a > b ? 1 : 0; });
   }
-  function spaceObjects(bsmi, bsmo, st, box) {
+  // 22.12.2026: a map's own backdrop - the outland mountains the game stands round it and the far forest on them -, taken
+  // wherever they lie, beyond the terrain too (map_raw.BACKDROP, of_backdrop: the same table there and in mapbuild9.js)
+  var BACKDROP = { '07_lakeville': { mountains: ['content/outland/hd_out_eu_003_swissmountains/', 'content/outland/hd_out_eu_003_swissmountains_cut/'],
+    forest: ['content/decor/hd_dec_uni_014_outtrees/'] } };
+  var BACKDROP_TEX = 1024, BACKDROP_ROCK = 256, BACKDROP_MASK = 1024, BACKDROP_OWN = 'content/outland/';
+  function ofBackdrop(arena, prim, part) {
+    var b = BACKDROP[arena], low = (prim || '').toLowerCase();
+    return !!b && (part ? b[part] : b.mountains.concat(b.forest)).some(function (f) { return low.indexOf(f) === 0; });
+  }
+  function spaceObjects(bsmi, bsmo, st, box, arena) {
     var a = vec(bsmi, 0), s = a[0], n = a[1], ta = a[2], p = a[3];
     p = vec(bsmi, p)[3]; p = vec(bsmi, p)[3];
     var m4 = vec(bsmi, p), s4 = m4[0], ma = m4[2];
@@ -147,8 +156,10 @@
     var out = new Map();
     for (var i = 0; i < n; i++) {
       var tx = f32(bsmi, ta + i * s + 48), tz = f32(bsmi, ta + i * s + 56);
-      if (!(box[0] <= tx && tx <= box[2] && box[1] <= tz && tz <= box[3])) continue;
+      var inside = box[0] <= tx && tx <= box[2] && box[1] <= tz && tz <= box[3];
+      if (!inside && !BACKDROP[arena]) continue;
       var m = u32(bsmi, ma + i * s4), prim = st.has(u32(bsmo, ba + m * bs + 24)) ? st.get(u32(bsmo, ba + m * bs + 24)) : null;
+      if (!inside && !ofBackdrop(arena, prim)) continue;
       var hh = u32(bsmo, ca + m * cs), hav = hh && st.has(hh) ? st.get(hh) : null;
       out.set(key2(prim, hav), [prim, hav]);
     }
@@ -311,6 +322,22 @@
     });
     return out;
   }
+  /* the normal maps of a visual's groups whose material asks for the alpha test: their red channel is the cut-out (22.12,
+     map_raw.visual_cuts) */
+  var ALPHA_TEST = Array.from('alphaTestEnable', function (c) { return c.charCodeAt(0); });
+  function visualCuts(b) {
+    var v = find(b, ALPHA_TEST) >= 0 ? xml(b) : null, out = [];
+    if (!v) return out;
+    groupsOf(v, function (g) {
+      kidsOf(g, 'primitiveGroup').forEach(function (pg) {
+        var m = pg.find('material'), pr = {};
+        if (!m) return;
+        kidsOf(m, 'property').forEach(function (pp) { pr[trim(pp.text)] = trim(pp.findtext('Texture') || pp.findtext('Bool') || ''); });
+        if (pr.alphaTestEnable === 'true' && pr.diffuseMap && pr.normalMap && out.indexOf(pr.normalMap) < 0) out.push(pr.normalMap);
+      });
+    });
+    return out;
+  }
   function visualRocks(b) {
     var v = xml(b), out = [];
     if (!v) return out;
@@ -389,7 +416,8 @@
     return out;
   }
   /* `held`, `resv`: map_raw.Resources' (the page's word on its builder's products); `deps`: {key: references} found before */
-  function Resources(pk, parts, whole, held, resv, deps) {
+  function Resources(pk, parts, whole, held, resv, deps, arena) {
+    this.arena = arena || null;   // 22.12: whose backdrop (BACKDROP) is copied with its own texture sizes
     this.pk = pk; this.parts = parts; this.whole = !!whole; this.entries = new Map(); this.found = new Map(); this.last = [null, null];
     this.held = whole ? new Set() : heldSet(held); this.resv = resv == null ? null : resv;
     this.deps = new Map(deps ? Object.keys(deps).map(function (k) { return [k, deps[k]]; }) : []); this.depsNew = {};
@@ -531,16 +559,16 @@
     for (var cand of [name, name.slice(0, j) + '/dds/' + name.slice(j + 1)]) if (await R.exists(cand)) return [cand];
     return [];
   }
-  async function rockTextures(R, item) {
+  async function rockTextures(R, item, size, mask) {   // size: a tile's and the dirt's px, mask: the blend mask's cell and the global texture's
     var alb = item[0], blend = item[1], glob = item[2], dirt = item[3], grid = item[4], bgrid = item[5];
     if (/\.atlas$/i.test(alb)) {
       var ap = stem(alb) + '.atlas_processed';
-      if (await R.exists(ap)) for (var t of await R.refs(ap, function (b) { return atlasTiles(R, b); }, 'rock-tiles')) await R.add(t, ROCK_SIZE);
+      if (await R.exists(ap)) for (var t of await R.refs(ap, function (b) { return atlasTiles(R, b); }, 'rock-tiles')) await R.add(t, size);
     } else if (alb) {
       var d = await ddsOf(R, alb);
-      if (d) await R.add(d, ROCK_SIZE * grid);
+      if (d) await R.add(d, size * grid);
     }
-    for (var ps of [[blend, ROCK_SIZE * bgrid], [glob, ROCK_SIZE], [dirt, ROCK_SIZE]]) {
+    for (var ps of [[blend, mask * bgrid], [glob, mask], [dirt, size]]) {
       var dd = await ddsOf(R, ps[0]);
       if (dd) await R.add(dd, ps[1]);
     }
@@ -635,6 +663,7 @@
       var prim = o[0], hav = o[1];
       if (hav) await R.add(hav, false, [await R.key('hav', hav)]);
       if (!prim || skipped(prim)) continue;
+      var far = ofBackdrop(R.arena, prim, 'mountains');
       var st = stem(prim);
       await R.add(st + '.visual_processed', false, first(await R.lodCover(st)));
       var seen = new Set(), chain = [], textures = {};
@@ -653,7 +682,7 @@
             else if (/\.dds$/i.test(tex) && await R.exists(tex)) own.push(tex);
           } else own.push(tex);
         }
-        for (var item of await R.refs(vs + '.visual_processed', visualRocks, 'rock1', first(lod))) await rockTextures(R, item);
+        for (var item of await R.refs(vs + '.visual_processed', visualRocks, 'rock1', first(lod))) await rockTextures(R, item, far ? BACKDROP_ROCK : ROCK_SIZE, far ? BACKDROP_MASK : ROCK_SIZE);
         st = r[1];
       }
       var drawn = lodDrawn(chain.map(function (c) { return [c[0], c[1][0], c[1][2]]; }));
@@ -662,7 +691,11 @@
         if (drawn.has(c[0])) {
           await R.add(c[0] + '.visual_processed', false, lc);
           await R.add(c[0] + '.primitives_processed', false, lc);
-          for (var t of textures[c[0]] || []) await R.add(t, VIS_TEX_MAX, [await R.key('tex', t)]);
+          for (var t of textures[c[0]] || []) {
+            if (far && t.toLowerCase().indexOf(BACKDROP_OWN) === 0) await R.add(t, BACKDROP_TEX, [await R.key('tex', t, BACKDROP_TEX)]);
+            else await R.add(t, VIS_TEX_MAX, [await R.key('tex', t)]);
+          }
+          for (var cn of await R.refs(c[0] + '.visual_processed', visualCuts, 'cut1', lc)) await R.add(cn, VIS_TEX_MAX, [await R.key('tex', cn)]);   // 22.12: the cut-out's normal maps
         } else await R.addSparse(c[0] + '.primitives_processed', c[1][1], first(lc));
       }
     }
@@ -764,7 +797,7 @@
     var bb = [0, 1, 2, 3].map(function (k) { return f32(b2, q + 4 + 128 - 16 + 4 * k); });
     var box = chunkBox(names, sp) || [bb[0] - 60, bb[1] - 60, bb[2] + 60, bb[3] + 60];
     var st = spaceStrings(secs.BWST);
-    found.objects = spaceObjects(secs.BSMI, secs.BSMO, st, box);
+    found.objects = spaceObjects(secs.BSMI, secs.BSMO, st, box, arena);
     tick();
     var sc = await spaceScenarios(pk, gobj, st), scen = sc[0], extra = await scenarioObjects(pk, scen);
     var have = new Set(found.objects.map(function (x) { return key2(x[0], x[1]); }));
@@ -829,12 +862,12 @@
   async function collectObjects(pk, parts, objects, plants, o, warm, tick) {
     var deps = o.deps, warmDeps = {}, warmMs = null;
     if (warm) {
-      var t1 = Date.now(), W = new Resources(pk.view ? pk.view() : pk, { put: function () { return 0; } }, o.whole, o.held, o.resv, o.deps), skip = function () {};
+      var t1 = Date.now(), W = new Resources(pk.view ? pk.view() : pk, { put: function () { return 0; } }, o.whole, o.held, o.resv, o.deps, o.arena), skip = function () {};
       await Promise.all(objects.map(function (ob) { return collectResources(W, [ob], [], skip).catch(skip); })
         .concat(plants.map(function (pl) { return collectResources(W, [], [pl], skip).catch(skip); })));
       warmDeps = W.depsNew; deps = Object.assign({}, o.deps, warmDeps); warmMs = Date.now() - t1;
     }
-    var R = new Resources(pk, parts, o.whole, o.held, o.resv, deps);
+    var R = new Resources(pk, parts, o.whole, o.held, o.resv, deps, o.arena);
     await collectResources(R, objects, plants, tick);
     return { R: R, warmDeps: warmDeps, warmMs: warmMs };
   }
@@ -852,7 +885,7 @@
       stages.terrain = Date.now() - t0;
       var total = found.objects.length + found.plants.length;
       progress('objects', 0, total);
-      var walked = await collectObjects(pk, parts, found.objects, found.plants, o, warm, function () { done++; if (done % 50 === 0) progress('objects', done, total); });
+      var walked = await collectObjects(pk, parts, found.objects, found.plants, Object.assign({}, o, { arena: arena }), warm, function () { done++; if (done % 50 === 0) progress('objects', done, total); });
       var R = walked.R, warmDeps = walked.warmDeps;
       if (walked.warmMs != null) stages.warm = walked.warmMs;
     } finally { if (warm) pk.p.keep(false); }
@@ -870,7 +903,8 @@
   async function collectMore(packs, set, paths) {
     var parts = new Parts(), R = new Resources(packs, parts, true), res = set.manifest.res;
     for (var p of paths) {
-      var i = res.findIndex(function (e) { return e.path === p; }), ent = i < 0 ? null : await R.add(p, /\.dds$/.test(p) ? VIS_TEX_MAX : false);
+      var px = BACKDROP[set.manifest.arena] && p.indexOf(BACKDROP_OWN) === 0 ? BACKDROP_TEX : VIS_TEX_MAX;
+      var i = res.findIndex(function (e) { return e.path === p; }), ent = i < 0 ? null : await R.add(p, /\.dds$/.test(p) ? px : false);
       if (!ent || ent.crc !== res[i].crc) throw new Error('not a resource of the map: ' + p);
       res[i] = ent;
     }

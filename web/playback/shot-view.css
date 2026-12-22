@@ -62,7 +62,7 @@
 .sv-circle-head { color:var(--dim, #8b949c); font-size:11px; line-height:14px; }
 .sv-circle-val { font-size:12px; line-height:14px; font-variant-numeric:tabular-nums; }
 .sv-row { display:flex; gap:4px; height:16px; min-width:0; overflow:hidden; white-space:nowrap; }
-.sv-cell .chip { font-size:11px; line-height:16px; padding:0 6px; border-radius:3px; background:rgba(255,255,255,.07); white-space:nowrap;
+.sv-cell .chip { font-size:11px; line-height:16px; padding:0 6px; border-radius:3px; background:var(--ctl-fill); white-space:nowrap;
   flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .sv-cell .chip.screen, .sv-cell .chip.damage, .sv-cell .chip.placeholder { color:var(--dim, #8b949c); }
 .sv-cell .chip.placeholder { background:none; padding:0; }

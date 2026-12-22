@@ -2,6 +2,17 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.69 (2026-12-22)
+
+- Replays: the menus, the panels, the team tiles and the shot rows are now equally see-through, all set by Panel opacity; Control shading (was Tile shading) is only for the fields and buttons lying on a panel.
+- Replays: a destroyed vehicle's tile, and one out of sight, keeps its background and readable names; only its tier, class icon and shots button are dimmed.
+- Replays: pointing at a tile in the team lists outlines that vehicle on the map; destroyed vehicles are outlined too.
+- Replays: the player's and the vehicle's names stay over a destroyed vehicle, dimmed and without the HP bar.
+- Replays: Lakeville shows the game's own mountains round the map with the forest standing on them (with Surroundings on).
+- Replays: the far trees on Lakeville, and fences, street lamps, flowers, nets and other objects with see-through textures on every map, are cut out as in the game instead of drawn as solid boards. Each map is prepared again once.
+- Replays, first person from a vehicle: the sight's centre mark and the live aim circle are shown - recorded for your own vehicle, an estimate (dashed) for the others; where there is no circle (automatic guns, vehicles with a second mode, artillery) the bar says why.
+- Replays: the flags on the team tiles are shaded too, following Panel opacity - names stay readable on light flags.
+
 ## 1.68 (2026-12-22)
 
 - Replays: a new map is prepared faster in the game - its files are copied in less time, and some maps (Westwall, Murovanka) are no longer copied twice.

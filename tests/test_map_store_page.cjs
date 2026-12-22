@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const MS = require('../web/map-store.js');
+const RAW_VERSION = require('../web/playback/map-raw.js').MANIFEST_VERSION;   // the raw set's format the page reads
 
 const WEB = path.join(__dirname, '..', 'web');
 const BASE = 'file:///C:/G/mods/configs/local.armor_inspector/web/';
@@ -153,7 +154,7 @@ function loadPage(idb, extra) {
     page.BullbaGameFolder = { MOD_DIR: 'mods/configs/local.armor_inspector', worker: worker || (() => { throw new Error('a build was started'); }) };
     return page;
   }
-  const manB = { arena: 'b', version: 7, files: [{ name: 'space.bin', path: 'spaces/b/space.bin', crc: 11 }], res: [], parts: [] };
+  const manB = { arena: 'b', version: RAW_VERSION, files: [{ name: 'space.bin', path: 'spaces/b/space.bin', crc: 11 }], res: [], parts: [] };
   function pilsenSession() {
     // Prohorovka: its variant in IndexedDB, built under the client of today; Pilsen: built under the client before
     const a = { arena: 'arena|a|ka~chunks', map: 'map|a|domination|ka~chunks' };
@@ -224,7 +225,7 @@ function loadPage(idb, extra) {
   await test('a map built with plant kinds and arena taken from the store keeps them in IndexedDB with its record', async () => {
     // the build worker (real) with the builder's build stubbed: it reads the kind and the arena through its cache
     const idb = fakeIdb(), out = [], files = {};
-    const man = { arena: 'b', version: 7, files: [], parts: [], res: [{ path: 'vegetation/broadleaves/poplar/poplar_regular.srt', crc: 2964841684 }, { path: 'vegetation/broadleaves/poplar/poplar_am.dds', crc: 965368592 }] };
+    const man = { arena: 'b', version: RAW_VERSION, files: [], parts: [], res: [{ path: 'vegetation/broadleaves/poplar/poplar_regular.srt', crc: 2964841684 }, { path: 'vegetation/broadleaves/poplar/poplar_am.dds', crc: 965368592 }] };
     const sk = { arena: 'arena|b|kb', fit: 'fit|b|kb', relief: 'relief|b|kb', map: 'map|b|comp7|kb' };
     const pub = MS.publication(null, 'b', 'ctf', { keys: { arena: sk.arena, map: 'map|b|ctf|kb' }, kinds: [K, TX], res: [] },
       [[sk.arena, { arena: 'b', terrain: { h: new Float32Array([1]) } }], ['map|b|ctf|kb', stub()], [K, kindProd()], [TX, { rgba: new Uint8Array([9, 9, 9, 9]) }]]);
@@ -258,7 +259,7 @@ function loadPage(idb, extra) {
   // ---- 21.12 (the user on 1.64, Paris' ground black in the south; tests/test_map_global_aspect.cjs): a map whose chunk
   // area is not square, stored before glob.pz, is built again under new keys; a square map's stored map stays as it is
   const chunkNames = (nx, nz) => { const o = []; for (let x = -5; x < nx - 5; x++) for (let z = -5; z < nz - 5; z++) o.push('chunk/' + (x & 0xffff).toString(16).padStart(4, '0') + (z & 0xffff).toString(16).padStart(4, '0') + '/heights'); return o; };
-  const manOf = (arena, nx, nz) => ({ arena, version: 7, res: [], parts: [], files: [{ name: 'space.bin', path: 'spaces/' + arena + '/space.bin', crc: 11 }]
+  const manOf = (arena, nx, nz) => ({ arena, version: RAW_VERSION, res: [], parts: [], files: [{ name: 'space.bin', path: 'spaces/' + arena + '/space.bin', crc: 11 }]
     .concat(chunkNames(nx, nz).map((n) => ({ name: n, path: 'spaces/' + arena + '/' + n.slice(6, 14) + 'o.cdata_processed', crc: 7, memberCrc: 8 }))) });
   function keys164(page, man, gameplay) {   // MB.inputKey as builds up to 1.64 made it (no '|glob-axes')
     const parts = man.files.map((e) => e.name + ':' + e.path + ':' + e.crc + ':' + (e.memberCrc || '') + ':' + (e.section || '') + ':' + (e.firstLevel || '')).sort();
@@ -392,7 +393,7 @@ function loadPage(idb, extra) {
     };
     return W;
   }
-  const manFor = (arena, crc, sig) => Object.assign({ arena, version: 7 }, sig ? { sig } : {}, { files: [{ name: 'space.bin/BWT2', path: 'spaces/' + arena + '/space.bin', pkg: arena + '.pkg', crc, part: 0 }], res: [{ path: 'p/m.model', crc: 5, part: 0 }], parts: ['part-000.js'] });
+  const manFor = (arena, crc, sig) => Object.assign({ arena, version: RAW_VERSION }, sig ? { sig } : {}, { files: [{ name: 'space.bin/BWT2', path: 'spaces/' + arena + '/space.bin', pkg: arena + '.pkg', crc, part: 0 }], res: [{ path: 'p/m.model', crc: 5, part: 0 }], parts: ['part-000.js'] });
 
   await test('backlog 222: a map without a minimap fit (real keys, which name one) is published whole; a map with one carries it', async () => {
     const W = world(); W.sig('S1'); W.raw(manFor('11_murovanka', 11, 'S1')); W.raw(manFor('05_prohorovka', 12, 'S1'));

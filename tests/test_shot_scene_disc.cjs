@@ -8,7 +8,7 @@
 // Wanted: the ring is the circle the shell was placed in, as Bullba Hits draws it - the shell's point q radii from its
 // centre, q = the launch velocity against the server update's vector over its dispersion - at release, in flight and at the
 // scene's end, from wherever the eye stands.
-// The REAL code: web/playback/shot-view.js hud (the HUD frame), discOf, worldRing, ring, toScreen, and the scene's camera
+// The REAL code: web/playback/shot-view.js hud (the HUD frame), aimHud (its drawing), discOf, and the scene's camera
 // (camera, linePose, episode); web/shot-context.js. Played at 60 frames a second; the ring is measured as DRAWN, on the
 // HUD canvas: the end's screen point against the drawn closed curve.
 'use strict';
@@ -50,6 +50,7 @@ if (!sb.THREE) sb.THREE = sb.window.THREE;
 vm.runInContext(fs.readFileSync(path.join(WEB, 'shot-context.js'), 'utf8'), sb);
 vm.runInContext(fs.readFileSync(path.join(WEB, 'playback', 'battle.js'), 'utf8'), sb);
 vm.runInContext(fs.readFileSync(path.join(WEB, 'playback', 'shot-view.js'), 'utf8'), sb);
+sb.document = { createElement: () => ({ hidden: false, width: 0, height: 0, getContext: () => sb.HUD2D }) };   // the HUD's canvas (aimHud)
 sb.SH = SH; sb.SERVER = new Float32Array([UPD.gameTime - START].concat(UPD.origin, UPD.vector, [UPD.dispersionAngle]));
 
 function num(name) { const m = new RegExp('\\b' + name + ' = ([\\d.e-]+)').exec(SV_SRC); if (!m) throw new Error('no ' + name); return m[1]; }
@@ -64,12 +65,12 @@ sb.AIM = new Float32Array(aim); sb.NA = aim.length / 13;
 vm.runInContext([
   'var T = THREE, root = window, PB = PlaybackBattle, ARTY = BullbaShotView.arty, shellTau = ARTY.shellTau, episodeEnd = ARTY.episodeEnd, serverRing = ARTY.serverRing;',
   ['LINE_MIN', 'LINE_NEAR', 'STUB', 'STUB_EYE', 'AFTER', 'BEFORE', 'SPEED', 'BACK_FRAME'].map((n) => 'var ' + n + ' = ' + num(n) + ';').join(' '),
-  line(/var AIM_COLOUR = [^\n]*/, 'AIM_COLOUR'), line(/var DASH_SERVER = [^\n]*/, 'DASH_SERVER'), line(/var P3 = new T\.Vector3\(\)[^\n]*/, 'P3'),
-  line(/var circlePoint = [^\n]*/, 'circlePoint'), line(/var discRgb = [^\n]*/, 'discRgb'), line(/var AS = new Float32Array\(13\);/, 'AS'),
+  line(/var AIM_COLOUR = [^\n]*/, 'AIM_COLOUR'), line(/var DASH_SERVER = [^\n]*/, 'DASH_SERVER'),
+  line(/var Q3 = new T\.Vector3\(\), R3 = [^\n]*/, 'Q3'), line(/var discRgb = [^\n]*/, 'discRgb'), line(/var AS = new Float32Array\(13\);/, 'AS'),
   ['shotLine', 'lineLook', 'lineStart', 'lineDepth', 'prepareLens', 'backReach', 'scenePt', 'linePose', 'camera', 'clamp', 'episode', 'takeCamera',
-    'heldPose', 'sceneEnd', 'lineFlight', 'travelTime', 'shotClock', 'sampleAt', 'discOf', 'toScreen', 'ring', 'worldRing', 'mark', 'discColour', 'discRing', 'hud']
+    'heldPose', 'sceneEnd', 'lineFlight', 'travelTime', 'shotClock', 'discOf', 'discColour', 'discRing', 'hud']
     .map((n) => cutMaybe(SV_SRC, n)).join('\n'),
-  'var SNIPER = ' + num('SNIPER') + ', ALT_COLOUR = "#0ff", sightImg = { arcade: null, sniper: null }, G = new T.Matrix4(), A = new T.Matrix4();',
+  'var ALT_COLOUR = "#0ff", G = new T.Matrix4(), A = new T.Matrix4();',
   'function shellClock() { return false; } function altStop() {} function syncTop() {} function reconShow() {} function focusScene() { return null; } function flightOn() { return false; }',
   'function close() {} var playing = true, t = 0;',
   'var pose = {}, fpPos = new T.Vector3(), fpQ = new T.Quaternion(), fpLook = new T.Vector3(), fpFocus = new T.Vector3();',
@@ -79,12 +80,14 @@ vm.runInContext([
   'var hud2d = { setTransform: function () {}, clearRect: function () { paths = []; }, setLineDash: function (d) { dash = d.slice(); },',
   '  beginPath: function () { cur = { dash: dash.slice(), arcs: [], pts: [] }; paths.push(cur); }, arc: function (x, y, r) { cur.arcs.push([x, y, r]); },',
   '  moveTo: function (x, y) { cur.pts.push([x, y]); }, lineTo: function (x, y) { cur.pts.push([x, y]); }, stroke: function () {}, drawImage: function () {}, save: function () {}, restore: function () {} };',
-  'var hudCanvas = { hidden: true, width: 0, height: 0 };',
+  'window.HUD2D = hud2d;',
   'var cam = new T.PerspectiveCamera(60, 16 / 9, 0.1, 5000);',
   'var o = { battle: { shots: [SH], server: SERVER, ns: 1, aim: AIM, na: NA }, trajectory: function (i) { return PB.trajectory(SH, null, {}); },',
   '  vehicle: function (id) { return { v: { own: true } }; }, delay: function () { return 0; }, targetBounds: null, gunAt: function () { return null; },',
   '  recorded: function (id, at, p, q) { p.set(SH[3], SH[4] + 1.5, -SH[5] - 3); q.identity(); return 40; },',
-  '  camera: cam, renderer: { domElement: { clientWidth: 1600, clientHeight: 900 } }, seek: function (x) { t = x; }, play: function (on) { playing = !!on; }, speed: function () {}, take: function () {} };',
+  '  view: { appendChild: function () {} }, camera: cam, renderer: { domElement: { clientWidth: 1600, clientHeight: 900 } }, seek: function (x) { t = x; }, play: function (on) { playing = !!on; }, speed: function () {}, take: function () {} };',
+  // the page's own drawing (aimHud), as create() takes it
+  line(/var H = aimHud\(o\)[^\n]*/, 'aimHud').replace('aimHud(o)', 'BullbaShotView.aimHud(o)').replace(' hud2d = H.g,', ''),
   // the row as the shots panel hands it (no hit), opened as shot-view.js open does
   'var row = { t: SH[0], shooter: SH[1], target: null, hits: [], shot: { index: 0, start: [SH[3], SH[4], SH[5]], end: [SH[11], SH[12], SH[13]], tEnd: SH[10] } };',
   'var S = { row: row, hitT: null, stop: row.shot.tEnd, start: Math.max(0, row.t - BEFORE), target: null, mode: "replay", view: { kind: "camera", words: "" },',

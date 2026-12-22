@@ -23,6 +23,7 @@
                                                `far.ring`; `outside`: the ground's uOutside uniform - dimmed beyond the
                                                border as the map's own ground)
    BullbaFarRelief.split(view, layers)      -> the two passes' depth ranges (below)
+   BullbaFarRelief.slices(view, exts, over) -> the passes' depth ranges of a map with mountains of its own (below)
    BullbaFarRelief.depthStep(z, near, far, bits) -> metres between two depth values at view depth z (a standard, not
                                                reversed, perspective depth buffer of `bits` bits; 24 by default) */
 (function (G) {
@@ -59,6 +60,8 @@
     tex.minFilter = T.LinearMipmapLinearFilter; tex.magFilter = T.LinearFilter; tex.needsUpdate = true;
     return tex;
   }
+  // the ground beyond the border dimmed as the map's own there (playback.js buildTerrain); the backdrop's too (withBackdrop)
+  var OUT_DIM = 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))), 0.7) * 0.55;';
   function mesh(T, r, outside, name) {
     var g = new T.BufferGeometry(), tx = texUsable(r.tex) ? r.tex : null;
     g.setAttribute('position', new T.BufferAttribute(r.pos, 3));
@@ -75,8 +78,7 @@
     mat.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outside;
       sh.fragmentShader = 'uniform float uOutside;\n' + sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' +
-        // all of it lies beyond the border: dimmed as the map's own ground there (playback.js buildTerrain)
-        ' if (uOutside > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))), 0.7) * 0.55;');
+        ' if (uOutside > 0.5) ' + OUT_DIM);   // all of it lies beyond the border
     };
     mat.customProgramCacheKey = function () { return tx ? 'far148t' : 'far148'; };
     var m = new T.Mesh(g, mat);
@@ -133,6 +135,24 @@
     var fn = any ? Math.max(NEAR, farD / k) : 1, R = Math.max(v.skyR || 3000, fn * k * 1.1);
     return { main: main, far: [fn, Math.max(farF * 1.01, v.sky ? R * 1.02 : 0, fn * 10)], skyR: R, shown: shown, inFar: inFar };
   }
+  /* slices(view, exts, over) (22.12.2026): a map with mountains of its own (mapbuild9.js "the backdrop"). They begin on the map's
+     ground, run out to 20 km and stand round the camera in most of its places, so no whole mesh lies behind the map: the far scene
+     - the relief, the mountains, their forest - is cut by view depth instead and drawn twice: what lies beyond the map's pass
+     (`far`, with the sky), then, the depth cleared, in the map's pass's own range (`main`), into one depth with the map, so that
+     each hides the other as they stand. `main` is what the map alone asks for (split without layers) - its depth is as sharp as
+     without them -, only its near plane comes down where the camera is close over them: over, its clearance above them
+     (`clearance` by the backdrop's `tops`). The ranges overlap by OVERLAP: no seam between them.
+     view: as split's; exts: the shown layers' [x0, y0, z0, x1, y1, z1], none: the relief is off -> { main, far or null, skyR } */
+  var OVERLAP = 0.02;
+  function slices(v, exts, over) {
+    var S = split(v, []), k = Math.max(1, v.k || 1), end = 0;
+    if (!exts.length) return { main: S.main, far: S.far, skyR: S.skyR };
+    exts.forEach(function (b) { end = Math.max(end, cornerFar(v.p, b)); });
+    if (v.fogEnd != null) end = Math.min(end, v.fogEnd);
+    var fn = S.main[1] * (1 - OVERLAP), R = Math.max(v.skyR || 3000, fn * k * 1.1), beyond = end > S.main[1];
+    return { main: [Math.max(NEAR, Math.min(S.main[0], over / k)), S.main[1]], skyR: R,
+      far: beyond || v.sky ? [fn, Math.max(beyond ? end * 1.01 : 0, v.sky ? R * 1.02 : 0, fn * 1.1)] : null };
+  }
   // the camera's clearance above the map: the map's terrain's highest point per TOP.cell square (once per map), and from a
   // camera the clearance over the squares within TOP.r (+ TOP.over for what leans in from beyond) less TOP.pad for what
   // stands on the ground (houses, trees, vehicles, their markers) - at most TOP.r, since anything farther is that far.
@@ -152,6 +172,6 @@
     for (var j = j0; j <= j1; j++) for (var i = i0; i <= i1; i++) m = Math.max(m, g.top[j * g.nx + i]);
     return m === -Infinity ? TOP.r : Math.max(0, Math.min(TOP.r, p[1] - m - TOP.pad));
   }
-  G.BullbaFarRelief = { usable: usable, ringUsable: ringUsable, fade: fade, FADE_AT: FADE_AT, colours: colours, texUsable: texUsable, texUv: texUv, mesh: mesh, split: split, depthStep: depthStep,
+  G.BullbaFarRelief = { usable: usable, ringUsable: ringUsable, fade: fade, FADE_AT: FADE_AT, colours: colours, texUsable: texUsable, texUv: texUv, mesh: mesh, OUT_DIM: OUT_DIM, split: split, slices: slices, depthStep: depthStep,
     topGrid: topGrid, clearance: clearance, NEAR: NEAR, NEAR_CAP: NEAR_CAP, PAD: PAD, TOP: TOP };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

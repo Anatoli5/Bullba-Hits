@@ -62,7 +62,7 @@ ok(!/<div id="help">/.test(HTML) && !/#help \{/.test(HTML) && !/drag: orbit/.tes
 // (3) the bubble follows the panel opacity
 // 21.12: the tile layer has its own strength (tile shading); the bubble is a panel of its own - the tile colour at the
 // panel opacity, written out
-ok(/--tile:rgba\(23,35,48,var\(--tile-s\)\); --tip-bg:rgba\(23,35,48,var\(--panel-s\)\);/.test(HTML), 'the help bubble wears the tile colour at the panel opacity');
+ok(/--tile:rgba\(23,35,48,var\(--tile-s\)\); --tip-bg:var\(--surface\);/.test(HTML), 'the help bubble is a surface, as the panels');
 ok(/background:var\(--tip-bg,#172330\)/.test(fs.readFileSync(path.join(WEB, 'tooltips.js'), 'utf8')), 'tooltips.js takes the page\'s --tip-bg, solid without one (Hits)');
 
 // (4) the hover run of the tooltips' stub DOM test

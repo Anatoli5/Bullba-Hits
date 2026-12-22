@@ -289,10 +289,10 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(m, 'Hits: Panel opacity, Hits\' slider row, default 100 %');
   const box = index.indexOf('id="hits-settings"');   // Hits' Settings box (BACKLOG 171: opened by the top line's Settings)
   ok(index.indexOf('id="panel-opacity"') > box && index.indexOf('id="panel-opacity"') < index.indexOf('id="reset-settings"'), 'inside Hits\' Settings box (remembered with the rest)');
-  ok(/:root\{--panel-s:calc\(var\(--panel-k,1\)\*var\(--panel-a,1\)\)\}/.test(rows), 'rows.css: the one derivation');
+  ok(/:root\{--lay-s:calc\(var\(--panel-k,1\)\*var\(--panel-a,1\)\);--panel-s:calc\(1 - \(1 - var\(--lay-s\)\)\*\(1 - var\(--lay-s\)\)\);--surface:rgba\(22,31,41,var\(--panel-s\)\);/.test(rows), 'rows.css: the one derivation');
   // BACKLOG 171: Hits' Settings stand in the top line's panel - its backing the line's --panel at the page's --panel-s
   const tl = fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  ok(/--panel:rgba\(21,33,46,var\(--panel-s\)\)/.test(style) && /\.bb-tl\{--bb-tl-s:var\(--panel-s,[.\d]+\);[^}]*--panel:rgba\(20,24,28,var\(--bb-tl-s\)\)[^}]*background:var\(--panel\)/.test(tl)
+  ok(/--panel:rgba\(21,33,46,var\(--panel-s\)\)/.test(style) && /\.bb-tl\{--bb-tl-s:var\(--panel-s,[.\d]+\);[^}]*--panel:var\(--surface,rgba\(22,31,41,var\(--bb-tl-s\)\)\)[^}]*background:var\(--panel\)/.test(tl)
     && /\.bb-tl-panel>\.settings-content\{[^}]*background:transparent/.test(style) && !/--panel-a:/.test(style), 'Hits: the Settings on the top line\'s panel at --panel-s, no --panel-a of its own (1)');
   ok(/--panel-a:\.55; --panel-k:\.86;/.test(html) && !/--panel-s:/.test(html.slice(html.indexOf('<style>'), html.indexOf('</style>')).replace(/\/\*[\s\S]*?\*\//g, '').replace(/var\(--panel-s\)/g, '')), 'Replays: .55 x .86 as before, --panel-s not defined twice');
   const hb = {}, props = {}, label = { textContent: '' };
@@ -308,22 +308,28 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const css = html.slice(html.indexOf('<style>'), html.indexOf('</style>')) + '\n' + fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8');
   const rule = (sel) => { const at = css.indexOf(sel + ' {') >= 0 ? css.indexOf(sel + ' {') : css.indexOf(sel + '{'); assert.ok(at >= 0, sel + ' has a rule'); return css.slice(at, css.indexOf('}', at)); };
   const bg = (sel) => (/background(?:-color)?:\s*([^;}]+)/.exec(rule(sel)) || [])[1];
-  ok(/--panel-k:\.86;/.test(css) && /--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(css) && /--tile:rgba\(23,35,48,var\(--tile-s\)\)/.test(css), 'one strength: --panel on --panel-s, --tile on --tile-s (rows.css: --panel-k x --panel-a, x --tile-k)');
+  ok(/--panel-k:\.86;/.test(css) && /--panel:var\(--surface\);/.test(css) && /--tile:rgba\(23,35,48,var\(--tile-s\)\)/.test(css), 'the surface: --panel; the raised layer: --tile');
   for (const sel of ['.panel', '#follow-note', '.sp-tools']) ok(bg(sel) === 'var(--panel)', sel + ': the panels\' background', bg(sel));
   // the top line (BACKLOG 171, web/topline.css): the page's --panel-s through its own --panel
   ok(/\.bb-tl\{--bb-tl-s:var\(--panel-s/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8')), '#bb-tl: the panels\' strength');
   // 29.11 after 1.43: through the four states' normal fill (rows.css --ctl-fill = var(--tile))
-  // 21.12 (the user: the team tiles more see-through than the menus, the buttons beside them nearly solid): a thing that
-  // stands ALONE over the scene - a team tile, a shot chip, the shots button, a shot row, the Bullba Hits icon - is as dense
-  // as a tile inside a menu (a tile over the menu's panel = two layers of --panel-s): rows.css --solo-s, --ctl-fill-solo
+  // 22.12 (the user: the menu, the tiles and the dead tiles each of a transparency of its own): three levels, rows.css "THE
+  // LEVELS OF OPACITY" - what lies over the scene wears --surface, the menus and the team tiles alike
   const rowsCss = fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8');
-  // 21.12: the two layers at their own strengths (panel --panel-s, tile --tile-s): 1-(1-p)(1-t)
-  ok(/--solo-s:calc\(var\(--panel-s\) \+ var\(--tile-s\) - var\(--panel-s\)\*var\(--tile-s\)\)/.test(rowsCss) && /--ctl-fill-solo:rgba\(\d+,\d+,\d+,var\(--solo-s\)\)/.test(rowsCss), 'rows.css: the alone-over-the-scene strength from the panel and tile strengths');
-  for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])', '.sp-btn', '.shot-hits', '.veh-chip']) ok(bg(sel) === 'var(--ctl-fill-solo)', sel + ': alone over the scene, a menu tile\'s density', bg(sel));
+  const bare = (t) => t.replace(/\/\*[\s\S]*?\*\//g, ''), web = (p) => fs.readFileSync(path.join(__dirname, '..', 'web', p), 'utf8');
+  ok(!/solo/.test(bare(rowsCss) + bare(css)), 'no second strength for what stands alone over the scene');
+  for (const sel of ['.tlist .veh-tile', '.shots-panel .hit:not([aria-pressed=true])', '.sp-btn', '.shot-hits', '.veh-chip']) ok(bg(sel) === 'var(--surface)', sel + ': the surface, as a menu', bg(sel));
   ok(!/background(?:-color)?:\s*rgba\(\d+,\d+,\d+,\.\d+\)/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')), 'shots-panel.css: no background with a fixed transparency');
   ok(/--ctl-fill:var\(--tile[,)]/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8')), 'rows.css --ctl-fill is the tiles\' --tile');
   ok(bg('.shots-panel') === 'transparent', 'the shots panel box itself: none (its rows are the layer)', bg('.shots-panel'));
-  ok(/--solo-s/.test(bg('.veh.out .veh-tile')) && /--solo-s/.test(bg('.veh.dead .veh-tile')), 'out of sight and dead tiles relative to the alone-over-the-scene strength');
+  // a vehicle out of sight or destroyed: no backing and no name colour of its own (a tile that lost its backing could not be
+  // read); the tier, the class icon and the shots button's sight alone are quieter, at the one --mute
+  const muted = /\.veh\.out \.vt-tier, ([^{}]*)\{ opacity:var\(--mute\); \}/.exec(css);
+  ok(muted && ['.veh.out .vt-class', '.veh.out .sp-btn::before', '.veh.dead .vt-tier', '.veh.dead .vt-class', '.veh.dead .sp-btn::before'].every((s) => muted[1].includes(s)), 'out, dead: tier, class and sight at --mute', muted);
+  ok(!/\.veh(\.follow)?\.(out|dead)[^{},]*(\.veh-tile|\.nm|\.vt-player)[^{}]*\{/.test(bare(css)), 'out, dead: the tile\'s backing and its names as on every tile');
+  // no background with a transparency written as a number, on the page and in every style file it loads but Hits' own
+  for (const [n, t] of [['playback.html', bare(html.slice(html.indexOf('<style>'), html.indexOf('</style>')))], ['shot-view.css', bare(web('playback/shot-view.css'))], ['topline.css', bare(web('topline.css'))]])
+    ok(!/background(?:-color)?:\s*rgba\([\d, ]+,\s*0?\.\d+\)/.test(t), n + ': no background with a transparency of its own', /[^{}]*\{[^}]*background(?:-color)?:\s*rgba\([\d, ]+,\s*0?\.\d+\)/.exec(t));
 }
 // 29.11: a stored layer "off" (1.40 and before) and the marker opacity are dropped on read, at any version - no layer stays
 // hidden with no control to show it; the rest of the box is kept
@@ -469,10 +475,10 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   ok(fp['--flag-a'] === '0.3' && fp['--flag-s'] === '1' && flagEls['flag-a-v'].textContent === '0.30' && flagEls['flag-s-v'].textContent === '1.00', 'a slider sets its variable and read-out at once', fp);
   const spCss = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8');
   ok(/\.tlist \.veh-tile::before\{[^}]*opacity:var\(--flag-a,\.5\);filter:saturate\(var\(--flag-s,\.5\)\)/.test(spCss), 'the flag rule reads them, 0.5 before any setting');
-  // 21.12 (the user on 1.65): Settings > tile shading - the tile layer's own strength against its panel, 0..2, 1 by default;
+  // 21.12 (the user on 1.65): Settings > control shading - the tile layer's own strength against its panel, 0..2, 1 by default;
   // in #settings (kept and reset by id), set from the first paint with the panel opacity
-  ok(/<input type="range" id="rng-tile-k" min="0" max="2" step="0\.05" value="1">/.test(inside) && /<span id="tile-k-v" class="dim val">100 %<\/span>/.test(html), 'tile shading: 0..2, default 1, read-out 100 %');
-  ok(/<label title="Tile shading&#10;[^"&]+\.&#10;• 100 % \(default\)/.test(html), 'tile shading: tooltip title, one sentence, the default');
+  ok(/<input type="range" id="rng-tile-k" min="0" max="2" step="0\.05" value="1">/.test(inside) && /<span id="tile-k-v" class="dim val">100 %<\/span>/.test(html), 'control shading: 0..2, default 1, read-out 100 %');
+  ok(/<label title="Control shading&#10;[^"&]+\.&#10;• 100 % \(default\)/.test(html), 'control shading: tooltip title, one sentence, the default');
   ok(/\['rng-panel-a', 'rng-tile-k'\]\.forEach\(function \(id\) \{ var pa = \$\(id\); pa\.value = settingStore\.peek\(pa\); pa\.oninput\(\); \}\);/.test(pb), 'both restored before the first paint');
   const tkSrc = /(  \$\('rng-tile-k'\)\.oninput = function \(\) \{[\s\S]*?\n  \};)/.exec(pb);
   ok(!!tkSrc, 'its handler found');
@@ -483,13 +489,13 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   // the strengths, computed as the CSS writes them: the default is the look before (tile = panel, alone = s(2-s)); the
   // slider scales the tile layer, at most solid
   const rows = fs.readFileSync(path.join(__dirname, '..', 'web', 'rows.css'), 'utf8');
-  ok(/--tile-s:min\(1, calc\(var\(--panel-s\)\*var\(--tile-k,1\)\)\)/.test(rows), 'rows.css --tile-s = min(1, --panel-s x --tile-k)');
-  const tileS = (p, k) => Math.min(1, p * k), solo = (p, k) => p + tileS(p, k) - p * tileS(p, k);
-  for (const p of [0.2 * 0.86, 0.55 * 0.86, 0.86, 1]) {
-    ok(Math.abs(tileS(p, 1) - p) < 1e-12 && Math.abs(solo(p, 1) - p * (2 - p)) < 1e-12, 'default: today\'s tile and alone strengths at panel ' + p.toFixed(3));
-    ok(tileS(p, 0) === 0 && Math.abs(solo(p, 0) - p) < 1e-12 && tileS(p, 2) >= tileS(p, 1) && tileS(p, 2) <= 1 && solo(p, 2) >= solo(p, 1), 'the slider scales the tile layer at panel ' + p.toFixed(3));
-  }
-  ok(/--ctl-fill-hover:rgba\(38,55,73,calc\(\.35 \+ \.65\*var\(--tile-s\)\)\)/.test(rows), 'the hover fill from the tile strength (the same at the default)');
+  ok(/--tile-s:min\(1, calc\(var\(--lay-s\)\*var\(--tile-k,1\)\)\)/.test(rows), 'rows.css --tile-s = min(1, one layer x --tile-k)');
+  // computed as the CSS writes it: the surface keeps the density the team tiles had since 21.12 (two layers, s(2-s)), solid
+  // at Hits' default; what lies on it is denser still, and only that follows control shading
+  const surface = (l) => 1 - (1 - l) * (1 - l), tileS = (l, k) => Math.min(1, l * k);
+  ok(Math.abs(surface(0.55 * 0.86) - 0.722) < 0.001 && surface(1) === 1, 'the surface at the defaults: .72 in Replays, solid in Hits');
+  for (const l of [0.2 * 0.86, 0.55 * 0.86, 0.86, 1]) ok(tileS(l, 0) === 0 && tileS(l, 2) >= tileS(l, 1) && tileS(l, 2) <= 1 && surface(l) >= l, 'the slider scales the raised layer at ' + l.toFixed(3));
+  ok(/--ctl-fill-hover:#263749;/.test(rows), 'the hover fill: solid');
   ok(/--tile:rgba\(23,35,48,var\(--tile-s,var\(--bb-tl-s\)\)\)/.test(fs.readFileSync(path.join(__dirname, '..', 'web', 'topline.css'), 'utf8')), 'the top line\'s tiles at the tile strength');
   // no field, button or list of the page's panels with a solid colour of its own (the open native list's options excepted:
   // the browser draws them in a window of their own; a pressed button keeps its solid fill, as every pressed thing does)

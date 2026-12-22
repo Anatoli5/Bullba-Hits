@@ -24,7 +24,7 @@ import array, bisect, io, json, logging, math, os, re, shutil, struct, sys, thre
 LOG = logging.getLogger('local.armor_inspector')
 PART_BYTES = 8 << 20       # raw bytes per part script (~11 MB of base64 text)
 INDEX_VERSION = 3
-MANIFEST_VERSION = 7       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json
+MANIFEST_VERSION = 8       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json; 8 (22.12): the normal maps of the cut-out materials
 #                            5 (29.11, BACKLOG 148): sky.dds (the forward sky panorama) and the objects / plants to the chunks' end
 #                            6 (29.11, BACKLOG 148): outland/height_0.png and outland/height_1.png (the outland cascades'
 #                              height maps, their boxes; format 6 was never built, so cascade 1 joined it unbumped)
@@ -457,9 +457,25 @@ def space_strings(d):
     return out
 
 
-def space_objects(bsmi, bsmo, st, box):
+# 22.12.2026: a map's own backdrop - the outland mountains the game stands round it and the far forest on them -, taken
+# wherever they lie, beyond the terrain too. Switched on per map and per model folder: the same mountains stand in
+# 212_epic_random_valley too, left as it was. The same table: map-raw.js, mapbuild9.js
+BACKDROP = {'07_lakeville': dict(mountains=('content/outland/hd_out_eu_003_swissmountains/', 'content/outland/hd_out_eu_003_swissmountains_cut/'),
+                                 forest=('content/decor/hd_dec_uni_014_outtrees/',))}
+# the largest levels copied for the mountains (px): the colour of a whole mountain (a texture of the outland's own folders),
+# the rock shader's tiles, its blend mask and global texture (one texel of a mask covers 2-10 m)
+BACKDROP_TEX, BACKDROP_ROCK, BACKDROP_MASK, BACKDROP_OWN = 1024, 256, 1024, 'content/outland/'
+
+
+def of_backdrop(arena, prim, part=None):
+    """Is `prim` a model of the arena's backdrop (part 'mountains' or 'forest'; None: either)?"""
+    b, low = BACKDROP.get(arena), (prim or '').lower()
+    return bool(b) and any(low.startswith(f) for k in (part and (part,) or ('mountains', 'forest')) for f in b[k])
+
+
+def space_objects(bsmi, bsmo, st, box, arena=None):
     """(primitives path, havok path) of every static model instance inside the box, any gameplay (a superset: the
-    copy is per arena, the builder picks the gameplay's visibility bit)."""
+    copy is per arena, the builder picks the gameplay's visibility bit), and of the arena's backdrop wherever it is."""
     s, n, ta, p = vec(bsmi, 0)
     s2, n2, a2, p = vec(bsmi, p)
     s3, n3, va, p = vec(bsmi, p)
@@ -474,10 +490,13 @@ def space_objects(bsmi, bsmo, st, box):
     out = set()
     for i in range(n):
         tx, tz = struct.unpack_from('<f', bsmi, ta + i * s + 48)[0], struct.unpack_from('<f', bsmi, ta + i * s + 56)[0]
-        if not (x0 <= tx <= x1 and z0 <= tz <= z1):
+        inside = x0 <= tx <= x1 and z0 <= tz <= z1
+        if not inside and arena not in BACKDROP:
             continue
         m = struct.unpack_from('<I', bsmi, ma + i * s4)[0]
         prim = st.get(struct.unpack_from('<I', bsmo, ba + m * bs + 24)[0])
+        if not inside and not of_backdrop(arena, prim):
+            continue
         hh = struct.unpack_from('<I', bsmo, ca + m * cs)[0]
         out.add((prim, st.get(hh) if hh else None))
     return sorted(out, key=lambda x: (x[0] or '', x[1] or ''))
@@ -706,8 +725,8 @@ class Resources(object):
     would read is held is listed in the manifest (path, crc, held) but not copied. The rock shader's inputs are read raw
     by the builder (no product of their own): always copied."""
 
-    def __init__(self, pk, parts, index_dir, held=None, resv=None, whole_only=False):
-        self.pk, self.parts, self.whole_only = pk, parts, whole_only
+    def __init__(self, pk, parts, index_dir, held=None, resv=None, whole_only=False, arena=None):
+        self.pk, self.parts, self.whole_only, self.arena = pk, parts, whole_only, arena
         self.held, self.resv = held or set(), resv
         self.deps = References(index_dir)
         self.entries = {}       # lower path -> manifest entry
@@ -982,6 +1001,28 @@ def visual_textures(b):
     return out
 
 
+def visual_cuts(b):
+    """The normal maps of a visual's groups whose material asks for the alpha test (alphaTestEnable true): the cut-out is
+    their red channel (22.12, mapbuild9.js cutOf reads the same materials)."""
+    out = []
+    v = packed_xml(b) if b'alphaTestEnable' in b else None
+    if v is None:
+        return out
+    for rs in [k for k in v.kids if k.tag == 'renderSet']:
+        for g in [k for k in rs.kids if k.tag == 'geometry']:
+            for pg in [k for k in g.kids if k.tag == 'primitiveGroup']:
+                m = pg.find('material')
+                if m is None:
+                    continue
+                props = {}
+                for pp in [k for k in m.kids if k.tag == 'property']:
+                    props[(pp.text or '').strip()] = (pp.findtext('Texture') or pp.findtext('Bool') or '').strip()
+                n = props.get('normalMap')
+                if props.get('alphaTestEnable') == 'true' and props.get('diffuseMap') and n and n not in out:
+                    out.append(n)
+    return out
+
+
 # ---------------------------------------------------------------- 19.11: the rock shader's inputs (objects_visual.Rocks)
 ROCK_FX = 'pbs_tiled_atlas_global'
 ROCK_SIZE = 128                      # objects_visual.ROCK_SIZE: every layer is copied at the mip where it is 128 px
@@ -1058,23 +1099,24 @@ def atlas_tiles(R, data):
     return out
 
 
-def rock_textures(R, item):
+def rock_textures(R, item, size=ROCK_SIZE, mask=ROCK_SIZE):
     """Copy what the rock stage reads for one rock material: the atlas' tiles (an .atlas) or the atlas texture (a .dds,
-    at the levels where a cell is ROCK_SIZE px), the blend mask (likewise), the global texture and the dirt map."""
+    at the levels where a cell is `size` px), the blend mask (likewise, `mask` px), the global texture (`mask` px) and the
+    dirt map (`size` px)."""
     alb, blend, glob, dirt, grid, bgrid = item
     if alb.lower().endswith('.atlas'):
         ap = alb.rsplit('.', 1)[0] + '.atlas_processed'
         if R.exists(ap):
             for t in R.refs(ap, lambda b: atlas_tiles(R, b), 'rock-tiles'):
-                R.add(t, texture=ROCK_SIZE)
+                R.add(t, texture=size)
     elif alb:
         d = dds_of(R, alb)
         if d:
-            R.add(d, texture=ROCK_SIZE * grid)
-    for p, size in ((blend, ROCK_SIZE * bgrid), (glob, ROCK_SIZE), (dirt, ROCK_SIZE)):
+            R.add(d, texture=size * grid)
+    for p, px in ((blend, mask * bgrid), (glob, mask), (dirt, size)):
         d = dds_of(R, p)
         if d:
-            R.add(d, texture=size)
+            R.add(d, texture=px)
 
 
 # 19.11: the builder's LOD choice (mapbuild9.js chooseLod): along a model's LOD chain, the first LOD whose textured
@@ -1227,6 +1269,7 @@ def collect_resources(R, objects, plants):
             R.add(hav, cover=[R.key('hav', hav)])
         if not prim or not prim.endswith('.primitives') or prim.lower().startswith(SKIP_PREFIX) or 'null_model' in prim.lower():
             continue
+        far = of_backdrop(R.arena, prim, 'mountains')
         stem = prim.rsplit('.', 1)[0]
         R.add(stem + '.visual_processed', cover=(R.lod_cover(stem) or [])[:1] or None)
         seen, chain, textures = set(), [], {}
@@ -1248,7 +1291,7 @@ def collect_resources(R, objects, plants):
                 else:
                     own.append(tex)
             for item in R.refs(vs + '.visual_processed', visual_rocks, 'rock1', cover=lod[:1] if lod else None):   # 19.11: the rock shader's inputs
-                rock_textures(R, item)
+                rock_textures(R, item, *((BACKDROP_ROCK, BACKDROP_MASK) if far else ()))
             stem = r[1]
         # the LODs that can be drawn whole (and their visual for the geometry product) with their colour textures (23.11:
         # from VIS_TEX_MAX px down, only a drawn LOD's), the others' counts only
@@ -1259,6 +1302,9 @@ def collect_resources(R, objects, plants):
                 R.add(vs + '.visual_processed', cover=lod)
                 R.add(vs + '.primitives_processed', cover=lod)
                 for t in textures.get(vs, ()):
+                    if far and t.lower().startswith(BACKDROP_OWN): R.add(t, texture=BACKDROP_TEX, cover=[R.key('tex', t, BACKDROP_TEX)])
+                    else: R.add(t, texture=VIS_TEX_MAX, cover=[R.key('tex', t)])
+                for t in R.refs(vs + '.visual_processed', visual_cuts, 'cut1', cover=lod):   # 22.12: the cut-out's normal maps
                     R.add(t, texture=VIS_TEX_MAX, cover=[R.key('tex', t)])
             else:
                 R.add_sparse(vs + '.primitives_processed', info[1], cover=R.lod_cover(vs)[:1])
@@ -1422,7 +1468,7 @@ def collect(pk, arena, minimap, out, found):
     box = chunk_box(names, sp) or (bb[0] - 60.0, bb[1] - 60.0, bb[2] + 60.0, bb[3] + 60.0)
     st = space_strings(secs['BWST'])
     yield
-    found['objects'] = space_objects(secs['BSMI'], secs['BSMO'], st, box)
+    found['objects'] = space_objects(secs['BSMI'], secs['BSMO'], st, box, arena)
     yield
     # 21.11: the scenarios' standing and ruin models - their files through the same per-model copy, their placements
     # in scenario.json (the builder adds them to the BSMI instances)
@@ -1707,7 +1753,7 @@ def copy_steps(client, root, arena, report, held=None, resv=None, whole=False, s
         found, pk.lookups = {}, {}
         report.update(stage='terrain')
         for _ in collect(pk, arena, arena in MINIMAP_RENDERED, put, found): yield
-        R = Resources(pk, parts, index_dir, None if whole else held, resv, whole_only=whole)
+        R = Resources(pk, parts, index_dir, None if whole else held, resv, whole_only=whole, arena=arena)
         report.update(stage='objects', done=0, total=len(found['objects']) + len(found['plants']))
         for _ in collect_resources(R, found['objects'], found['plants']):
             report['done'] += 1
@@ -1756,7 +1802,8 @@ def add_steps(client, root, arena, report, paths, sig):
         yield
         for path in paths:
             old = entries.get(path.lower())
-            new = R.add(path, texture=VIS_TEX_MAX if path.lower().endswith('.dds') else False) if old else None
+            px = BACKDROP_TEX if arena in BACKDROP and path.lower().startswith(BACKDROP_OWN) else VIS_TEX_MAX
+            new = R.add(path, texture=px if path.lower().endswith('.dds') else False) if old else None
             if new is None or new['crc'] != old['crc']: raise ValueError('not a resource of the set: %s' % path)
             old.clear()
             old.update(new)

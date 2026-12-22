@@ -63,7 +63,7 @@ ok('each backing wears the panels\' --panel with no border; the bar itself is no
   assert.ok(bar.background === 'none' && bar.border === '0' && bar.padding === '0', 'the bar transparent', bar);
   assert.ok(parseFloat(bar.gap) > 0 && bar['flex-direction'] === 'column', 'a gap between the parts', bar);
   assert.ok(bar.left === '12px' && bar.bottom === '52px' && bar.width === 'min(880px, calc(100% - 340px))', 'its place and width kept');
-  assert.ok(/--panel:rgba\(20,24,28,var\(--panel-s\)\)/.test(PAGE), 'the page\'s --panel at the one strength --panel-s');
+  assert.ok(/--panel:var\(--surface\)/.test(PAGE), 'the page\'s --panel is the one surface');
 });
 
 // ---- (c) the shell tiles ------------------------------------------------------------------------------------------

@@ -47,7 +47,7 @@ function page() {
   vm.createContext(box);
   vm.runInContext('var pickRay = null, pickNdc = null, fp = null;\n' + cut('screenRay') + '\n' + cut('glideAt') + '\n' +
     POINTER + '\n' + BLOCK + '\n' +
-    'this.api = { isClick: isClick, insideBox: insideBox, groundAlong: groundAlong, focusPoint: focusPoint, focus: function () { return focusGlide; }, glideAt: glideAt, outlineColor: outlineColor, smoothNormals: smoothNormals, outline: outline, hoverWant: hoverWant, hoverStep: hoverStep, hovered: function () { return hovered; }, CLICK: CLICK };', box);
+    'this.api = { isClick: isClick, insideBox: insideBox, groundAlong: groundAlong, focusPoint: focusPoint, focus: function () { return focusGlide; }, glideAt: glideAt, outlineColor: outlineColor, smoothNormals: smoothNormals, outline: outline, hoverWant: hoverWant, hoverStep: hoverStep, hovered: function () { return hovered; }, overTile: function (r) { hoverTile = r; }, CLICK: CLICK };', box);
   return box;
 }
 function fire(box, n, e) { (box.listeners[n] || []).forEach((f) => f(e)); }
@@ -149,10 +149,19 @@ ok('hover: the vehicle under the pointer outlined in its team\'s colour, picked 
   // the outline is never picked and casts no shadow
   assert.ok(outlineOf(A).castShadow === false && outlineOf(A).raycast() === undefined);
 });
-ok('no outline on a wreck or on the vehicle the eye is inside (first person, the shot view\'s shooter), nor while a button is held', () => {
-  const box = page(), api = box.api, W = vehicleRec('enemy'), V = vehicleRec('ally');
+ok('22.12: a wreck is outlined too; the vehicle whose team tile is under the pointer is outlined, before the scene\'s own; not drawn: none', () => {
+  const box = page(), api = box.api, W = vehicleRec('enemy'), A = vehicleRec('ally');
   W.dead = true; box.under = W; api.hoverWant(1, 1); api.hoverStep(1);
-  assert.ok(!outlineOf(W) && api.hovered() === null, 'a wreck: none');
+  assert.ok(outlineOf(W).visible, 'a wreck under the pointer');
+  api.hoverWant(null); api.hoverStep(2); assert.ok(!outlineOf(W).visible);
+  api.overTile(W); api.hoverStep(3); assert.ok(outlineOf(W).visible, 'the wreck\'s tile');
+  box.under = W; api.hoverWant(1, 1); api.overTile(A); api.hoverStep(4); assert.ok(outlineOf(A).visible && !outlineOf(W).visible, 'the tile first');
+  A.visible = false; api.hoverStep(5); assert.ok(!outlineOf(A).visible && api.hovered() === null, 'not drawn: none');
+  api.overTile(null); api.hoverWant(null); api.hoverStep(6); assert.strictEqual(api.hovered(), null, 'the pointer left the lists');
+  assert.ok(/box\.addEventListener\('pointerover'[\s\S]{0,160}x\.el\.contains\(e\.target\)[\s\S]{0,60}hoverTile = row \? row\.r : null/.test(SRC) && /box\.addEventListener\('pointerleave', function \(\) \{ hoverTile = null; \}\)/.test(SRC), 'set by the two lists');
+});
+ok('no outline on the vehicle the eye is inside (first person, the shot view\'s shooter), nor while a button is held', () => {
+  const box = page(), api = box.api, V = vehicleRec('ally');
   V.veiled = true; box.under = V; api.hoverWant(2, 1); api.hoverStep(2);
   assert.ok(!outlineOf(V), 'veiled: none');
   V.veiled = false; box.clock += 1000; fire(box, 'pointerdown', { button: 0, shiftKey: false, clientX: 1, clientY: 1, pointerId: 1 });

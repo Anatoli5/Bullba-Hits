@@ -357,11 +357,15 @@
   // ring `far.ring`, mapbuild.js farOf; drawn by far-relief.js), Settings > Surroundings > far relief, off by default; a
   // map without it draws nothing. Each mesh a layer of the depth split (drawView): in the far pass (farRoot) while the
   // camera stands over its hole, else in the map's pass (root). farOn: shown - the switch and the surroundings (applySky)
-  var farOn = false, farLayers = [];
-  function buildFar(far) {
+  // 22.12 (the user's Lakeville): a map with mountains of its own (its `backdrop`, buildBackdrop): the relief taken down where it came
+  // through them, everything of the far scenery always in the far scene, drawn slice by slice (far-relief.js slices)
+  var farOn = false, farLayers = [], backdropMeshes = [];
+  function buildFar(far, backdrop) {
     if (!BullbaFarRelief.usable(far) || !groundUniforms) return;
     [far, BullbaFarRelief.ringUsable(far) ? far.ring : null].forEach(function (r, i) {
       if (!r) return;
+      var own = backdrop && backdrop[i ? 'ring' : 'far'];
+      if (own) r = Object.assign({}, r, { pos: own.pos });
       var m = BullbaFarRelief.mesh(T, r, groundUniforms.uOutside, i ? 'far ring' : 'far relief');
       // older records of r9.9 (built before the holes, never shipped): no hole - always in the map's pass
       farLayers.push({ mesh: m, ext: r.ext || [r.cascade[0], r.cascade[1], r.cascade[2], r.cascade[3], r.cascade[4], r.cascade[5]], hole: r.hole || null, inFar: null });
@@ -382,36 +386,50 @@
     camera.updateMatrixWorld();
     var p = [camera.position.x, camera.position.y, -camera.position.z];   // game axes (the root mirrors z)
     var ty = Math.tan(camera.fov * Math.PI / 360) / (camera.zoom || 1), tx = ty * camera.aspect;
-    var S = BullbaFarRelief.split({ p: p, k: Math.sqrt(1 + tx * tx + ty * ty), map: mapContent, clear: mapTop ? BullbaFarRelief.clearance(mapTop, p) : 0,
-      sky: !!(skyMesh && skyOn), fogEnd: scene.fog.near >= 0 ? scene.fog.far : null, skyR: 3000 },
-      farLayers.map(function (L) { return { ext: L.ext, hole: L.hole, on: farOn }; }));
-    farLayers.forEach(function (L, i) {
-      L.mesh.visible = S.shown[i];
-      if (S.inFar[i] !== L.inFar) { L.inFar = S.inFar[i]; (L.inFar ? farRoot : root).add(L.mesh); }
-    });
+    var view = { p: p, k: Math.sqrt(1 + tx * tx + ty * ty), map: mapContent, clear: mapTop ? BullbaFarRelief.clearance(mapTop, p) : 0,
+      sky: !!(skyMesh && skyOn), fogEnd: scene.fog.near >= 0 ? scene.fog.far : null, skyR: 3000 }, S;
+    if (backdropMeshes.length) {   // 22.12: all of it in the far scene, cut by depth
+      S = BullbaFarRelief.slices(view, farOn ? farLayers.map(function (L) { return L.ext; }).concat(backdropMeshes.map(function (m) { return m.userData.ext; })) : [], BullbaFarRelief.clearance(mapData.backdrop.tops, p));
+      farLayers.forEach(function (L) { L.mesh.visible = farOn; });
+      backdropMeshes.forEach(function (m) { m.visible = farOn; });
+      S.sliced = farOn;
+    } else {
+      S = BullbaFarRelief.split(view, farLayers.map(function (L) { return { ext: L.ext, hole: L.hole, on: farOn }; }));
+      farLayers.forEach(function (L, i) {
+        L.mesh.visible = S.shown[i];
+        if (S.inFar[i] !== L.inFar) { L.inFar = S.inFar[i]; (L.inFar ? farRoot : root).add(L.mesh); }
+      });
+    }
     if (camera.near !== S.main[0] || camera.far !== S.main[1]) { camera.near = S.main[0]; camera.far = S.main[1]; camera.updateProjectionMatrix(); }
     depthInfo = S;
     return S;
   }
-  // the view: the far pass (when the sky or a far layer is in it), the depth cleared, the map's pass
+  function farSlice(range) { farCam.near = range[0]; farCam.far = range[1]; farCam.updateProjectionMatrix(); renderer.render(farScene, farCam); }
+  // the view: the far pass (when the sky or a far layer is in it), the depth cleared, the map's pass; with a backdrop
+  // shown (S.sliced) the far scene also in the map's own range, into one depth with the map
   function drawView() {
     var S = fitDepth();
-    if (!S || !S.far) { renderer.render(scene, camera); return; }
+    if (!S || !S.far && !S.sliced) { renderer.render(scene, camera); return; }
     farCam.position.copy(camera.position); farCam.quaternion.copy(camera.quaternion);
-    farCam.fov = camera.fov; farCam.aspect = camera.aspect; farCam.zoom = camera.zoom; farCam.near = S.far[0]; farCam.far = S.far[1];
+    farCam.fov = camera.fov; farCam.aspect = camera.aspect; farCam.zoom = camera.zoom;
     if (camera.view && camera.view.enabled) farCam.setViewOffset(camera.view.fullWidth, camera.view.fullHeight, camera.view.offsetX, camera.view.offsetY, camera.view.width, camera.view.height); else farCam.clearViewOffset();
-    farCam.updateProjectionMatrix(); farCam.updateMatrixWorld();
+    farCam.updateMatrixWorld();
     if (skyMesh) skyMesh.scale.setScalar(S.skyR / 3000);
     farHemi.color.copy(hemi.color); farHemi.groundColor.copy(hemi.groundColor); farHemi.intensity = hemi.intensity;
     farSun.color.copy(sun.color); farSun.intensity = sun.intensity; farSun.position.copy(sun.position); farSun.target.position.copy(sun.target.position);
     farScene.background = scene.background;
     // the cost readouts (renderer.info: calls, triangles) count both passes
     var ar = renderer.info.autoReset; renderer.info.reset(); renderer.info.autoReset = false;
-    renderer.render(farScene, farCam);
+    if (S.far) farSlice(S.far);
     // the map's pass keeps the far pass's colour: depth and stencil cleared only (three.js clears by these flags, also
     // for a colour background)
-    var ac = renderer.autoClearColor; renderer.autoClearColor = false;
-    renderer.render(scene, camera);
+    var ac = renderer.autoClearColor; renderer.autoClearColor = !S.far;
+    if (S.sliced) {
+      var sky = skyMesh && skyMesh.visible; if (skyMesh) skyMesh.visible = false;
+      farSlice(S.main);
+      renderer.autoClearColor = renderer.autoClearDepth = false; renderer.render(scene, camera); renderer.autoClearDepth = true;
+      if (skyMesh) skyMesh.visible = sky;
+    } else renderer.render(scene, camera);
     renderer.autoClearColor = ac; renderer.info.autoReset = ar;
   }
   sun.castShadow = true;
@@ -825,10 +843,10 @@
     }
     return out;
   }
-  function bc1Texture(levels, repeat) {
+  function bc1Texture(levels, repeat, alpha) {   // alpha (22.12): BC1's transparent texels kept (the object atlas' cut-out)
     if (!repeat && levels.__tex) return levels.__tex;  // round 8: the JS path's first ground and its colour map are one texture
     var mips = levels.map(function (l) { return { data: u8(l.bc1), width: l.w, height: l.h }; }), tex;
-    if (s3tc) tex = new T.CompressedTexture(mips, levels[0].w, levels[0].h, T.RGB_S3TC_DXT1_Format);
+    if (s3tc) tex = new T.CompressedTexture(mips, levels[0].w, levels[0].h, alpha ? T.RGBA_S3TC_DXT1_Format : T.RGB_S3TC_DXT1_Format);
     else {
       tex = new T.DataTexture(bc1Decode(mips[0].data, mips[0].width, mips[0].height), levels[0].w, levels[0].h, T.RGBAFormat);
       tex.mipmaps = mips.map(function (m) { return { data: bc1Decode(m.data, m.width, m.height), width: m.width, height: m.height }; });
@@ -1403,21 +1421,25 @@
   // (rects[] of one BC1 atlas: x, y, w, h in 0..1), module code per vertex (as the collision's), placements. The atlas
   // tile is sampled at fract(uv): the game's textures repeat (walls, planks), the atlas cannot wrap by itself.
   var visRecs = [];
-  function withAtlas(material, depth) {
+  // 22.12 (the user's Lakeville on 1.68: far trees as opaque boards): the groups whose material the game cuts out draw from
+  // tiles with BC1's transparent texels (mapbuild9.js cutLevels; rec.cutAt - their indices, the last of the record). `cut`:
+  // the material of those groups, tested at 0.5 (a transparent texel is black: the colour is divided by the filtered
+  // alpha). `depth`: the shadow of a record that has such groups; a vertex of theirs has its aRect.w negative (buildVisual)
+  var ATLAS_AT = [' vec2 tUv = vRect.xy + uTexel + fract(vMapUv) * (tSize - 2.0 * uTexel);',
+    ' vec4 tc = textureGrad(map, tUv, dFdx(vMapUv) * tSize, dFdy(vMapUv) * tSize);'].join('\n');
+  function withAtlas(material, depth, cut) {
     material.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outsideU; sh.uniforms.uTexel = atlasTexel;
       sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nattribute vec4 aRect;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec4 vRect;\n' +
         sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + MOD_SHADER +
           '\n vRect = aRect; vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
-      if (!depth) sh.fragmentShader = 'uniform vec2 uTexel;\nvarying float vOutDim;\nvarying vec4 vRect;\n' + sh.fragmentShader
-        .replace('#include <map_fragment>', [
-          ' vec2 tUv = vRect.xy + uTexel + fract(vMapUv) * (vRect.zw - 2.0 * uTexel);',
-          ' vec4 tc = textureGrad(map, tUv, dFdx(vMapUv) * vRect.zw, dFdy(vMapUv) * vRect.zw);',
-          ' diffuseColor.rgb *= pow(tc.rgb, vec3(2.2));'].join('\n'))
-        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vOutDim;');
+      sh.fragmentShader = 'uniform vec2 uTexel;\nvarying float vOutDim;\nvarying vec4 vRect;\n' + sh.fragmentShader
+        .replace('#include <map_fragment>', depth ? ' if (vRect.w < 0.0) { vec2 tSize = vec2(vRect.z, -vRect.w);\n' + ATLAS_AT + '\n if (tc.a < 0.5) discard; }'
+          : ' vec2 tSize = vec2(vRect.z, abs(vRect.w));\n' + ATLAS_AT + (cut ? '\n if (tc.a < 0.5) discard;\n tc.rgb /= tc.a;' : '') + '\n diffuseColor.rgb *= pow(tc.rgb, vec3(2.2));');
+      if (!depth) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vOutDim;');
       if (!depth) withCut(sh);
     };
-    material.customProgramCacheKey = function () { return depth ? 'atlas-depth' : 'atlas'; };
+    material.customProgramCacheKey = function () { return depth ? 'atlas-depth' : cut ? 'atlas-cut' : 'atlas'; };
     return material;
   }
   // round 11: rocks and cliffs (the game's PBS_tiled_atlas_global, objects_visual.py Rocks): three tiles of the game's
@@ -1472,52 +1494,100 @@
     material.customProgramCacheKey = function () { return 'rock'; };
     return material;
   }
+  // 22.12: the materials of a map's backdrop (its own mountains and the far forest on them, buildBackdrop): the objects' own,
+  // dimmed beyond the border as the ground and the relief there; `hide`: gone with the hidden outside, as the
+  // objects are (the forest; the mountains are ground); `more`: its own uniforms - the atlas' texel, the rock shader's second array
+  // of layers (uRockBig: the blend masks and global textures, larger than its tiles)
+  function withBackdrop(material, hide, more) {
+    var compile = material.onBeforeCompile, key = material.customProgramCacheKey();
+    material.onBeforeCompile = function (sh) {
+      compile(sh); Object.assign(sh.uniforms, more);
+      sh.vertexShader = sh.vertexShader.replace('vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;', 'vOutDim = uOutside;')
+        .replace('if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);', hide ? 'if (uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);' : '');
+      sh.fragmentShader = sh.fragmentShader.replace('diffuseColor.rgb *= vOutDim;', 'if (vOutDim > 0.5) ' + BullbaFarRelief.OUT_DIM);
+      if (more.uRockBig) sh.fragmentShader = sh.fragmentShader.replace('uniform sampler2DArray uRockTex;', 'uniform sampler2DArray uRockTex, uRockBig;').replace(/uRockTex, vec3\(vUv2/g, 'uRockBig, vec3(vUv2');
+    };
+    material.customProgramCacheKey = function () { return key + (hide ? '-forest' : '-mountains'); };
+    return material;
+  }
+  // the map's own mountains and the far forest on them (mapbuild9.js "the backdrop"), in the far scene: shown with the far relief
+  // (fitDepth), no shadow cast or taken, never picked, shot at or destroyed - nothing but the drawing knows them.
+  // The mountains are drawn from both sides: their backs are open (the game's camera never sees them, the page's flies there)
+  function buildBackdrop(B) {
+    if (!B || !farLayers.length) return;
+    var A = B.atlas, R = A.rocks, tex = bc1Texture(A.levels, false, true), texel = { uTexel: { value: new T.Vector2(0.5 / A.w, 0.5 / A.h) } };
+    var lit = function (side) { return new T.MeshLambertMaterial({ map: tex, side: side }); };
+    var plain = withBackdrop(withAtlas(lit(T.DoubleSide)), false, texel), forest = withBackdrop(withAtlas(lit(T.DoubleSide), false, true), true, texel), rock = null;
+    if (R && s3tc) rock = withBackdrop(withRock(lit(T.DoubleSide), rockTexture(R), R.mats), false, R.big ? { uRockBig: { value: rockTexture(R.big) } } : {});
+    B.visual.forEach(function (rec) {
+      var im = visualMesh(rec, rock && rec.rock ? rock : null, plain, forest).mesh, b = new T.Box3().setFromObject(im);
+      im.castShadow = im.receiveShadow = false; im.visible = false;
+      im.userData.ext = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z];   // game axes: not yet under farRoot
+      backdropMeshes.push(im); farRoot.add(im);
+      info.farTris += rec.nt * rec.n;
+    });
+  }
   var rockTex = null;   // 19.11: the rock layers' array texture once made (MapBench.rocks)
   function rockTexture(R) {
     var mips = R.levels.map(function (l) { return { data: u8(l.dxt5), width: l.w, height: l.h }; });
     var t = new T.CompressedArrayTexture(mips, R.size, R.size, R.n, T.RGBA_S3TC_DXT5_Format);
     t.wrapS = t.wrapT = T.RepeatWrapping; t.minFilter = T.LinearMipmapLinearFilter; t.magFilter = T.LinearFilter;
     t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.colorSpace = T.NoColorSpace; t.needsUpdate = true;
-    rockTex = t;
     return t;
   }
   var atlasTexel = { value: new T.Vector2(0, 0) };
+  // one mesh of an object model's record over its placements (game axes): { mesh, base: the placements' matrices, dead, gone: their
+  // instance attributes }; the rock shader's `rockMat` where it is given, else the atlas': `mat`, its cut groups (rec.cutAt) `cutMat`
+  function visualMesh(rec, rockMat, mat, cutMat) {
+    var g = new T.BufferGeometry();
+    g.setAttribute('position', new T.BufferAttribute(deq(rec.p, rec.pmin, rec.prange), 3));
+    g.setAttribute('uv', new T.BufferAttribute(deq(rec.uv, rec.umin, rec.urange), 2));
+    var tile = rec.tile16 ? u16(rec.tile) : u8(rec.tile), rect = new Float32Array(rec.nv * 4);
+    for (var v = 0; v < rec.nv; v++) { var r = rec.rects[tile[v]]; rect[v * 4] = r[0]; rect[v * 4 + 1] = r[1]; rect[v * 4 + 2] = r[2]; rect[v * 4 + 3] = r[3]; }
+    if (rec.cutAt != null) {
+      for (var ci = rec.cutAt, idx = rec.i32 ? u32(rec.i) : u16(rec.i); ci < idx.length; ci++) rect[idx[ci] * 4 + 3] = -Math.abs(rect[idx[ci] * 4 + 3]);
+      if (rec.cutAt > 0) { g.addGroup(0, rec.cutAt, 0); g.addGroup(rec.cutAt, idx.length - rec.cutAt, 1); }
+    }
+    g.setAttribute('aRect', new T.BufferAttribute(rect, 4));
+    g.setAttribute('aMod', new T.BufferAttribute(new Float32Array(rec.mod ? i8(rec.mod) : new Int8Array(rec.nv)), 1));
+    g.setIndex(new T.BufferAttribute(rec.i32 ? u32(rec.i) : u16(rec.i), 1));
+    // 23.11 (D3): the normals the map builder stored (mapbuild9.js r9.5, int16 normalised), not recomputed on every open
+    if (rec.nrm) g.setAttribute('normal', new T.BufferAttribute(new Int16Array(bytes(rec.nrm)), 3, true)); else g.computeVertexNormals();
+    var a = f32(rec.m), base = [];
+    for (var k = 0; k < rec.n; k++) base.push(placementMatrix(a, k * 12));
+    if (rockMat) {
+      g.setAttribute('aUv2', new T.BufferAttribute(deq(rec.rock.uv2, rec.rock.u2min, rec.rock.u2range), 2));
+      g.setAttribute('aRockMat', new T.BufferAttribute(new Float32Array(u8(rec.rock.mat)), 1));
+    }
+    var im = new T.InstancedMesh(g, rockMat || (rec.cutAt == null ? mat : rec.cutAt ? [mat, cutMat] : cutMat), rec.n), dead = new Float32Array(rec.n), gone = new Float32Array(rec.n);
+    g.setAttribute('iDead', new T.InstancedBufferAttribute(dead, 1));
+    g.setAttribute('iGone', new T.InstancedBufferAttribute(gone, 1));
+    g.setAttribute('iOut', new T.InstancedBufferAttribute(rec.out ? new Float32Array(u8(rec.out)) : new Float32Array(rec.n), 1));
+    for (k = 0; k < rec.n; k++) im.setMatrixAt(k, base[k]);
+    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.name = rec.name;
+    return { mesh: im, base: base, dead: dead, gone: gone };
+  }
   function buildVisual(visual, atlas) {
     if (!visual || !atlas) return;
-    var tex = bc1Texture(atlas.levels);
+    var tex = bc1Texture(atlas.levels, false, true), cutMat = null, cutDepth = null;   // 22.12: the cut groups' materials, made when a record has some
     atlasTexel.value.set(0.5 / atlas.w, 0.5 / atlas.h);
     var mat = withAtlas(new T.MeshLambertMaterial({ map: tex }));
-    var R = atlas.rocks, rockMat = R && s3tc ? withRock(new T.MeshLambertMaterial({ map: tex }), rockTexture(R), R.mats) : null;
+    var R = atlas.rocks, rockMat = R && s3tc ? withRock(new T.MeshLambertMaterial({ map: tex }), rockTex = rockTexture(R), R.mats) : null;
     var depth = withModules(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking }), true);
     visual.forEach(function (rec, vi) {
-      var g = new T.BufferGeometry();
-      g.setAttribute('position', new T.BufferAttribute(deq(rec.p, rec.pmin, rec.prange), 3));
-      g.setAttribute('uv', new T.BufferAttribute(deq(rec.uv, rec.umin, rec.urange), 2));
-      var tile = rec.tile16 ? u16(rec.tile) : u8(rec.tile), rect = new Float32Array(rec.nv * 4);
-      for (var v = 0; v < rec.nv; v++) { var r = rec.rects[tile[v]]; rect[v * 4] = r[0]; rect[v * 4 + 1] = r[1]; rect[v * 4 + 2] = r[2]; rect[v * 4 + 3] = r[3]; }
-      g.setAttribute('aRect', new T.BufferAttribute(rect, 4));
-      g.setAttribute('aMod', new T.BufferAttribute(new Float32Array(rec.mod ? i8(rec.mod) : new Int8Array(rec.nv)), 1));
-      g.setIndex(new T.BufferAttribute(rec.i32 ? u32(rec.i) : u16(rec.i), 1));
-      // 23.11 (D3): the normals the map builder stored (mapbuild9.js r9.5, int16 normalised), not recomputed on every open
-      if (rec.nrm) g.setAttribute('normal', new T.BufferAttribute(new Int16Array(bytes(rec.nrm)), 3, true)); else g.computeVertexNormals();
-      var a = f32(rec.m), base = [];
-      for (var k = 0; k < rec.n; k++) base.push(placementMatrix(a, k * 12));
-      var rock = rockMat && rec.rock;
-      if (rock) {
-        g.setAttribute('aUv2', new T.BufferAttribute(deq(rec.rock.uv2, rec.rock.u2min, rec.rock.u2range), 2));
-        g.setAttribute('aRockMat', new T.BufferAttribute(new Float32Array(u8(rec.rock.mat)), 1));
-        info.rockModels = (info.rockModels || 0) + 1;
+      if (rec.cutAt != null) {
+        if (!cutMat) {
+          cutMat = withAtlas(new T.MeshLambertMaterial({ map: tex, side: T.DoubleSide }), false, true);
+          cutDepth = withAtlas(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: tex }), true);
+        }
+        info.cutModels = (info.cutModels || 0) + 1; info.cutInstances = (info.cutInstances || 0) + rec.n;
       }
-      var im = new T.InstancedMesh(g, rock ? rockMat : mat, rec.n), dead = new Float32Array(rec.n), gone = new Float32Array(rec.n);
-      im.customDepthMaterial = depth;
-      g.setAttribute('iDead', new T.InstancedBufferAttribute(dead, 1));
-      g.setAttribute('iGone', new T.InstancedBufferAttribute(gone, 1));
-      g.setAttribute('iOut', new T.InstancedBufferAttribute(rec.out ? new Float32Array(u8(rec.out)) : new Float32Array(rec.n), 1));
-      for (k = 0; k < rec.n; k++) im.setMatrixAt(k, base[k]);
-      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.name = rec.name;
+      var rock = rockMat && rec.rock, vm = visualMesh(rec, rock ? rockMat : null, mat, cutMat), im = vm.mesh;
+      if (rock) info.rockModels = (info.rockModels || 0) + 1;
+      im.customDepthMaterial = rec.cutAt == null ? depth : cutDepth;
       im.castShadow = true; im.receiveShadow = true;
       layers.visual.add(im);
-      visRecs[vi] = { rec: rec, base: base, mesh: im, dead: dead, gone: gone };
+      visRecs[vi] = { rec: rec, base: vm.base, mesh: im, dead: vm.dead, gone: vm.gone };
       info.visualTris = (info.visualTris || 0) + rec.nt * rec.n; info.visualInstances = (info.visualInstances || 0) + rec.n;
     });
   }
@@ -2147,11 +2217,15 @@
     function fit(text, width) { while (text.length > 3 && ctx.measureText(text).width > width) text = text.slice(0, -2) + '…'; return text; }
     function line(text, y, color) { ctx.lineWidth = k; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.strokeText(text, W / 2, y); ctx.fillStyle = color; ctx.fillText(text, W / 2, y); }
     // the player's nickname on top (when the battle file names him), small and dim
+    // 22.12 (the user: whose wreck it is): over a wreck the names alone, quieter (rows.css --mute), no HP bar
+    ctx.globalAlpha = r.dead ? +cssColour('--mute', '.55') || 0.55 : 1;
     ctx.font = (L.nick.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
     if (r.v.player) line(fit(String(r.v.player), W - 4 * k), L.nick.y * k, MARKER_NICK);
     // the vehicle's short name alone, in the team's colour
     ctx.font = '600 ' + (L.name.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
     line(fit(tileOf(r).name || '', W - 4 * k), L.name.y * k, col.name);
+    ctx.globalAlpha = 1;
+    if (r.dead) return;
     // the HP bar under it: the dark empty part, the team's fill as long as the HP is of the vehicle's full HP
     var b = L.bar, bw = b.w * k, bh = b.h * k, bx = b.x * k, by = b.y * k, f = maxHp(r) > 0 && Number.isFinite(hp) ? Math.max(0, Math.min(1, hp / maxHp(r))) : 0;
     ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(bx, by, bw, bh);
@@ -2659,7 +2733,7 @@
         r.lastHp = hp; r.dead = Number.isFinite(hp) && hp <= 0;
         r.mat.userData.u.uDead.value = r.dead ? 1 : 0;
         drawMarker(r, hp);
-        r.tex.needsUpdate = true; r.bar.visible = !r.dead;
+        r.tex.needsUpdate = true; r.bar.visible = true;   // a wreck's too since 22.12: whose it is (drawMarker)
       }
     });
     poseHalo();
@@ -3304,6 +3378,7 @@
     return u >= 1;
   }
   function placeCamera() {
+    if (fp) fp.aim = null;   // the first person's sight: fpPlace's word each frame, none while another driver places the camera
     // the shot view (21.11, NOTEBOOK S2): during its episode the camera rides with the shooter (shot-view.js camera(): the
     // eye, its turn and field of view); after it the orbit's centre is on the target (its focus, ridden with it)
     var sp = shotView ? shotView.camera(t) : null;
@@ -3490,13 +3565,14 @@
     return true;
   }
   // THE VEHICLE UNDER THE POINTER (21.12.2026, the user: as the game outlines a target): its outline, green for an ally (the
-  // player's own included), red for an enemy - the team lists' own colours (rows.css --mint / --red); a wreck, a vehicle
-  // not drawn or one the eye is inside (veiled) is not outlined. The scene's own three.js renderer (Hits' viewer, which the
+  // player's own included), red for an enemy - the team lists' own colours (rows.css --mint / --red); a vehicle
+  // not drawn or one the eye is inside (veiled) is not outlined; a wreck is, since 22.12 (the user), and so is the vehicle
+  // whose row of the team lists the pointer is on (hoverTile, set by the lists), which goes before the scene's own. The scene's own three.js renderer (Hits' viewer, which the
   // shot view uses, is another renderer and draws its outline in its own pass): the inverted hull - each body mesh drawn once
   // more from its back faces, pushed out along smoothed normals by OUTLINE_PX screen pixels (a guess), so only a rim stands
   // round the silhouette. The pick is pickVehicle's, run at most once a frame (hoverStep, from frameBody) and only after the
   // pointer moved or every HOVER_MS while it rests (vehicles move under it); none while a button is held.
-  var OUTLINE_PX = 2, HOVER_MS = 200, hoverAt = null, hovered = null, hoverSeen = 0, outlineMats = {}, outlineView = { value: new T.Vector2(1, 1) };
+  var OUTLINE_PX = 2, HOVER_MS = 200, hoverAt = null, hoverTile = null, hovered = null, hoverSeen = 0, outlineMats = {}, outlineView = { value: new T.Vector2(1, 1) };
   // the outline's colour of a vehicle's role ('own' | 'ally' | 'enemy'), from the lists' colours css {mint, red} (pure)
   function outlineColor(role, css) { return role === 'enemy' ? css.red : css.mint; }
   // the vertex normals averaged over every face that meets at a place (a flat-faced model's split vertices made one), so the
@@ -3569,9 +3645,10 @@
   function hoverWant(x, y) { hoverAt = x == null ? null : { x: x, y: y, moved: true }; }
   function hoverStep(now) {
     var r = null;
-    if (hoverAt && !drag && (hoverAt.moved || now - hoverSeen > HOVER_MS)) { hoverAt.moved = false; hoverSeen = now; r = pickVehicle(hoverAt.x, hoverAt.y); }
+    if (hoverTile) r = hoverTile;
+    else if (hoverAt && !drag && (hoverAt.moved || now - hoverSeen > HOVER_MS)) { hoverAt.moved = false; hoverSeen = now; r = pickVehicle(hoverAt.x, hoverAt.y); }
     else if (hoverAt && !drag) r = hovered;
-    if (r && (r.veiled || !r.visible || tileState(r) === 'dead')) r = null;
+    if (r && (r.veiled || !r.visible)) r = null;
     if (r) renderer.getDrawingBufferSize(outlineView.value);   // the pixel width follows a resize
     if (r === hovered) return;
     if (hovered) outline(hovered, null);
@@ -3784,13 +3861,16 @@
     var why = !own ? null : md && md.cls === 'SPG' ? 'spg' : t < tBattle ? 'start' : 'arcade';
     var name = tileOf(r).name + (r.v.player ? ' (' + r.v.player + ')' : '');
     var c = fpChoice({ name: name, own: own, drawn: !!r.visible, dead: dead, record: own && !dead && !!r.visible && why === 'arcade' && fpRecordOk(r.v.id, t), why: why, had: fp.had });
-    var fov = null, ok = false;
+    var fov = null, ok = false, gun = false;
+    fp.aim = null;
     if (c.kind === 'record') { fov = shotRecordedCamera(r.v.id, t, fpPos, fpQuat); ok = fov != null; }
-    if (c.kind === 'gun' || (c.kind === 'record' && !ok)) { ok = !!shotGunAt(r.v.id, t, fpG) && fpGunPose(fpG, fpPos, fpQuat); fov = null; }
+    if (c.kind === 'gun' || (c.kind === 'record' && !ok)) { ok = !!shotGunAt(r.v.id, t, fpG) && fpGunPose(fpG, fpPos, fpQuat); fov = null; gun = ok; }
     if (ok) fp.had = true;
     else if (!fp.had) { fpBar(c.words); return false; }   // nothing yet: the camera stays where it is
     if (c.kind === 'hold' || !ok) c = fpChoice({ name: name, drawn: false, had: true });
-    fpBar(c.words);
+    else if (!dead) fp.aim = fpAimAt(r, own, !!md && md.cls === 'SPG', gun);
+    var aimWords = fpAimWords(fp.aim);
+    fpBar(c.words + (aimWords ? '; ' + aimWords : ''));
     // the wheel's zoom while turned (fpWheel), else the record's, else the lens the view started with
     var f = fp.fov != null ? fp.fov : fov != null ? fov : fp.saved.fov;
     camera.position.copy(fpPos); camera.quaternion.copy(fpQuat);
@@ -3801,12 +3881,82 @@
     if (r.visible) veil(r, true);
     return true;
   }
+  // THE SIGHT IN THE FIRST PERSON (22.12.2026, the user: no centre mark and no aim circle there though the shot view has
+  // them): the shot view's own drawing (shot-view.js aimHud), over the picture after each render (fpSight), from fp.aim -
+  // what fpPlace found for this frame; null (out of sight, destroyed, the shot view's camera): nothing drawn.
+  // The player's own vehicle: its recorded reticle at the clock it is drawn at (t - its delay, as the shot view takes it):
+  // the client circle (solid), the server's (dashed), the centre mark at the cursor point, the gun tag. Another vehicle:
+  // the marks on the gun's axis, and the circle ESTIMATED, dashed: the size series of its whole life (shot-view.js
+  // sizeTrack: the shot view's model over its track and all its shots), made once a life when first shown (fpSize), from
+  // the gun figures asked when the first person is entered (fpAsk, shotAimInputs). An SPG: the marks only.
+  // FP_AXIS m: where on the gun's axis they are put (any distance gives the same picture: the eye is on the axis).
+  var FP_AXIS = 100, fpHud = null, fpGuns = null, fpSizes = {};
+  function fpAsk(r) {
+    if (!battle || !window.BullbaShotView || !BullbaShotView.aimHud) return;
+    if (!fpHud) {
+      fpHud = BullbaShotView.aimHud({ view: $('view'), camera: camera, renderer: renderer, battle: battle });
+      shotSight().then(function (v) { fpHud.takeSight(v); requestRender(); });
+    }
+    if (r.v.own) return;
+    // an empty answer (not in the game, no reply in time) is asked again at the next entering
+    shotAimInputs().then(function (v) { fpGuns = v || {}; requestRender(); });
+  }
+  // the size series of vehicle id's life at the clock (battle.js lifeAt), kept; {at, why} as shot-view.js sizeTrack
+  function fpSize(id, clock) {
+    var life = PlaybackBattle.lifeAt(fxById[id].v, clock), key = id + ':' + (life ? life.index : ''), aim = life && fpGuns ? fpGuns[life.compDescr] : null;
+    if (fpSizes[key]) return fpSizes[key];
+    var from = BullbaShotView.shooterAt(battle, id, clock);
+    if (!from) return null;
+    var s = BullbaShotView.sizeTrack(from.track, aim, from.shots);
+    if (aim) fpSizes[key] = s;   // with no figures of the gun yet: asked again
+    return s;
+  }
+  // what the sight shows now -> {own, spg, gun (the eye is the rebuilt one: fpG its gun), clock (the record's), sample (own:
+  // the record holds a reticle then), angle (another vehicle's circle, rad) | null, why (no circle: a clause) | null}
+  var fpSample = new Float32Array(13);
+  function fpAimAt(r, own, spg, gun) {
+    var a = { own: own, spg: spg, gun: gun, clock: t - delayOf(r), sample: false, angle: null, why: null };
+    if (!fpHud) return null;
+    if (spg) a.why = 'the artillery sight is another view';
+    else if (own) { a.sample = fpHud.sampleAt(a.clock, fpSample); if (!a.sample) a.why = 'the replay holds no reticle at this moment'; }
+    else if (!fpGuns) a.why = 'its gun\u2019s data is being read';
+    else {
+      var s = fpSize(r.v.id, t);
+      a.angle = s ? s.at(t) : null;
+      if (a.angle == null) a.why = s ? s.why(t) : 'its configuration is not known now';
+    }
+    return a;
+  }
+  // the bar's clause about the circle, null: nothing to say (the player's own recorded one; nothing drawn)
+  function fpAimWords(a) {
+    if (!a) return null;
+    return a.why ? 'no aim circle: ' + a.why : a.own ? null : 'the dashed aim circle is an estimate';
+  }
+  // after this page's render (frameBody)
+  function fpSight() {
+    var a = fp && fp.aim, H = fpHud;
+    if (!H) return;
+    if (!a) { H.hide(); return; }
+    H.begin();
+    if (a.sample) {
+      var m = H.own(a.clock, true, true);
+      if (m && m.cursor) H.mark(m.cursor[0], m.cursor[1], 'centre');
+      if (m && m.tag) H.mark(m.tag[0], m.tag[1], 'tag');
+      return;
+    }
+    if (!a.gun) { H.mark(H.w / 2, H.h / 2, 'centre'); return; }   // the replay's camera with no reticle then: its own centre
+    fpDir.set(0, 0, 1).transformDirection(fpG); fpO.setFromMatrixPosition(fpG).addScaledVector(fpDir, FP_AXIS);
+    if (a.angle > 0) H.estimate(fpO, fpDir, a.angle * FP_AXIS);
+    if (!H.toScreen(fpO)) return;
+    H.mark(H.scr.x, H.scr.y, 'centre'); H.mark(H.scr.x, H.scr.y, 'tag');
+  }
   function fpEnter(r) {
     if (!r || (fp && fp.r === r)) return;
     if (fp) fpEnd(false);
     var saved = { fov: camera.fov, pitch: camGoal.pitch, dist: camGoal.dist };
     if (follow !== r) setFollow(r);   // the tile lit, a shot view's first person handed over (setFollow)
-    fp = { r: r, fov: null, had: false, words: null, saved: saved };
+    fp = { r: r, fov: null, had: false, words: null, saved: saved, aim: null };
+    fpAsk(r);
     renderList(false);   // its button pressed now, not at the next refresh
     requestRender();
   }
@@ -3815,6 +3965,7 @@
   function fpEnd(orbit) {
     var s = fp; if (!s) return;
     fp = null;
+    if (fpHud) fpHud.hide();
     if (orbit && s.had) fpOrbit(s);
     camera.fov = s.saved.fov; camera.updateProjectionMatrix();
     veil(s.r, false);
@@ -4079,7 +4230,7 @@
     document.documentElement.style.setProperty('--panel-a', String(a));
     $('panel-a-v').textContent = Math.round(a * 100) + ' %';
   };
-  // 21.12 (the user on 1.65): the tile layer's own strength against its panel (rows.css --tile-s = --panel-s x --tile-k)
+  // 21.12 (the user on 1.65): the strength of what lies on a panel (rows.css --tile-s, the raised level)
   $('rng-tile-k').oninput = function () {
     var k = Math.max(0, Math.min(2, +this.value));
     if (!isFinite(k)) k = 1;
@@ -4366,7 +4517,7 @@
     var own = r.mat;
     r.painted = !!mat;  // its floating damage hidden too (dmgStep)
     r.group.traverse(function (m) { if (m.isMesh && (m.material === own || m.material.userData.shotPaint)) m.material = mat || own; });
-    r.bar.visible = !mat && !r.dead && !r.veiled;
+    r.bar.visible = !mat && !r.veiled;
     fxMarkMeshes.forEach(function (m) { var p = m.parent; while (p && p !== r.group) p = p.parent; if (p) m.visible = mat ? false : (hitsOn && t >= m.userData.first); });
   }
   // THE EPISODE'S FOLIAGE (20.11, NOTEBOOK T2): the foliage slider (setFoliage) forced to k while the shot view's episode
@@ -4433,7 +4584,10 @@
         polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
       // the object as it stood: its remains' vertices (module code < 0, MOD_SHADER) left out
       pathMat.onBeforeCompile = function (sh) {
-        sh.vertexShader = 'attribute float aMod;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n if (aMod < -0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
+        // 22.12: a cut-out group (aRect.w negative, withAtlas) tinted only where it is drawn
+        sh.uniforms.map = { value: bc1Texture(mapData.atlas.levels) }; sh.uniforms.uTexel = atlasTexel;
+        sh.vertexShader = 'attribute float aMod;\nattribute vec4 aRect;\nvarying vec4 vRect;\nvarying vec2 vMapUv;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vRect = aRect; vMapUv = uv;\n if (aMod < -0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
+        sh.fragmentShader = 'uniform sampler2D map;\nuniform vec2 uTexel;\nvarying vec4 vRect;\nvarying vec2 vMapUv;\n' + sh.fragmentShader.replace('#include <map_fragment>', ' if (vRect.w < 0.0) { vec2 tSize = vec2(vRect.z, -vRect.w);\n' + ATLAS_AT + '\n if (tc.a < 0.5) discard; }');
         withCut(sh);   // 28.11 after 1.39: the same see-through cut as the objects, or the tint fills their holes again
       };
       pathMat.customProgramCacheKey = function () { return 'path-ghost'; };
@@ -4511,7 +4665,7 @@
   // which shows the marks again.
   function veil(r, on) {
     r.mat.colorWrite = !on; r.mat.depthWrite = !on; r.veiled = !!on;
-    r.bar.visible = !on && !r.dead;
+    r.bar.visible = !on;
     fxMarkMeshes.forEach(function (m) { var p = m.parent; while (p && p !== r.group) p = p.parent; if (p) m.visible = on ? false : (hitsOn && t >= m.userData.first); });
   }
 
@@ -4775,6 +4929,12 @@
       var row = listRows.filter(function (x) { return x.tile.contains(e.target); })[0];
       if (row) fpEnter(row.r);
     });
+    // 22.12 (the user): the row under the pointer - its vehicle outlined in the scene (hoverStep), a wreck too
+    box.addEventListener('pointerover', function (e) {
+      var row = listRows.filter(function (x) { return x.el.contains(e.target); })[0];
+      hoverTile = row ? row.r : null;
+    });
+    box.addEventListener('pointerleave', function () { hoverTile = null; });
   });
 
   var lastList = 0, lastMeter = 0;
@@ -4873,7 +5033,7 @@
       live: !!(shotView || sheetOn || fxLive || falling.length || costOn || benchBusy), idleMs: now - lastRenderAt })) {
       renderAsked = false; lastRenderAt = now; lastRenderT = t;
       // the shot view (shot-view.js): the target painted with Hits' map for this camera before the render, Hits' marks after it
-      if (sheetOn) renderer.render(sheetOn.scene, sheetOn.cam); else { fitDepth(); if (shotView) shotView.paint(t, now); cutUpdate(); drawView(); if (shotView) shotView.overlay(); placePointMarks(); }
+      if (sheetOn) renderer.render(sheetOn.scene, sheetOn.cam); else { fitDepth(); if (shotView) shotView.paint(t, now); cutUpdate(); drawView(); if (shotView) shotView.overlay(); fpSight(); placePointMarks(); }
     }
     if (inputPending.length) inputApplied(performance.now());
     if (cq) { gl.endQuery(timerExt.TIME_ELAPSED_EXT); costQ.push(cq); }
@@ -5225,7 +5385,7 @@
       var t = Object.assign({}, A.terrain, { groundGlobal: { x0: A.glob.x0, z0: A.glob.z0, px: A.glob.px, pz: A.glob.pz, w: A.glob.w, h: A.glob.h, bc1: A.glob.bc1 }, groundDefault: 'groundGlobal' });
       store['map:' + MAP] = { key: MAP, title: b.meta.mapTitle || arena.replace(/^\d+_/, '').replace(/_/g, ' '), arena: A.arenaBox, box: A.box, gameplay: gameplay,
         visibilityBit: M.visibilityBit, terrain: t, objects: M.objects, visual: M.visual, atlas: M.atlas, visualStats: M.visualStats, trees: M.trees,
-        water: A.water, mode: M.mode, sun: A.sun, lookup: M.lookup, sky: A.sky || null, far: A.far || null, extent: A.extent || 'border',
+        water: A.water, mode: M.mode, sun: A.sun, lookup: M.lookup, sky: A.sky || null, far: A.far || null, backdrop: M.backdrop || null, extent: A.extent || 'border',
         haze: HAZE_ENV[{ '05_prohorovka': 'prohorovka', '07_lakeville': 'lakeville' }[arena]] };  // the two maps the trial read fog values of
       store['ground5:' + MAP] = { key: MAP, glob: Object.assign({}, A.glob, { fit: M.globFit || null }), jsOnly: true };
       if (M.light) store['light5c:' + MAP] = Object.assign({ key: MAP }, M.light);
@@ -6597,8 +6757,8 @@
     $('msg').textContent = 'Building the scene...';
     return paintGap().then(function () {
       setupHaze();  // before any material compiles (it patches three.js's fog chunks)
-      buildTerrain(mapData.terrain); buildFar(mapData.far); return paintGap();
-    }).then(function () { buildVisual(mapData.visual, mapData.atlas); return paintGap();
+      buildTerrain(mapData.terrain); buildFar(mapData.far, mapData.backdrop); return paintGap();
+    }).then(function () { buildVisual(mapData.visual, mapData.atlas); buildBackdrop(mapData.backdrop); return paintGap();
     }).then(function () {
       buildObjects(mapData.objects);
       setObjectsMode(mapData.visual ? 'visual' : 'collision');

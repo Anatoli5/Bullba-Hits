@@ -7,22 +7,10 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="manifest" href="app.webmanifest">
 <style>
-  /* Z12 (23.11): --panel-a, Settings > panel opacity (0.2..1, default 1 = the look before it), scales the background of every
-     panel: .panel (time bar, cost readout, destruction list, shot bar), #meter (top line and settings), the team rows and the
-     shots panel (shots-panel.css); the special-mode warning and the battle menu stay opaque */
-  /* 28.11 (the user: with the slider moved the menu, the team tiles and the shots panel each read differently dark, the
-     shot rows not at all): ONE strength for all that lies over the scene, --panel-s (.86 x panel opacity: the panels'
-     own, kept); every panel box takes --panel, every tile (the team rows, the shots panel's rows: shots-panel.css) --tile,
-     each the one layer between the scene and the eye - a list area behind its tiles has no background of its own. The
-     out-of-sight and dead team tiles keep their ratio to the live tile (.3 / .72 and .25 / .72 before). */
-  /* 28.11 after 1.38: --panel-s is derived in web/rows.css (one rule with Bullba Hits' Settings > Panel opacity):
-     --panel-k x --panel-a; this page's panels were .86 solid, so --panel-k .86 here (Hits: 1) */
-  /* 21.12 (the user on 1.65): the tile layer - a tile, a field or a button lying on a panel, and the tile layer of the things
-     alone over the scene (rows.css --solo-s) - wears its own strength --tile-s = the panel's --panel-s x Settings > tile
-     shading (--tile-k, 1 by default = the look before it); web/rows.css derives both */
-  /* 29.11 after 1.44 (the user): the help's bubble (web/tooltips.js #page-tip, --tip-bg) is a panel too - it wears the
-     tile's colour at the panel opacity; Hits sets no --tip-bg (its bubble stays solid) */
-  :root { color-scheme:dark; --panel-a:.55; --panel-k:.86; --bg:#14171a; --panel:rgba(20,24,28,var(--panel-s)); --tile:rgba(23,35,48,var(--tile-s)); --tip-bg:rgba(23,35,48,var(--panel-s)); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
+  /* the opacity of everything over the scene: the three levels of web/rows.css "THE LEVELS OF OPACITY" (22.12) - --panel and
+     the help's bubble (web/tooltips.js #page-tip, --tip-bg) are its surface, --tile the layer raised over one; Settings >
+     panel opacity is --panel-a, control shading --tile-k. This page's full strength --panel-k is .86 (Hits: 1) */
+  :root { color-scheme:dark; --panel-a:.55; --panel-k:.86; --bg:#14171a; --panel:var(--surface); --tile:rgba(23,35,48,var(--tile-s)); --tip-bg:var(--surface); --text:#d8dde2; --dim:#8b949c; --line:#2c333a; --accent:#e0b44a; }
   /* R6 (20.11, one type scale on the whole page): 12 px on a 16 px line - every text one reads (top line, settings, time bar,
      destruction list, team rows, shot rows, shot-view bar); 11 px on the same line - a small mark inside a row or a small
      button (tier, shot time, 'shots', the Hits link); 13 px - a heading standing alone (special-mode warning, loading) */
@@ -43,7 +31,7 @@
   /* 28.11: every slider in Bullba Hits' gold (--gold, web/rows.css - the one owner both pages load) */
   input[type=range] { accent-color:var(--gold); }
   /* 21.12 (the user on 1.65: the fields and buttons of the panels were solid at any panel opacity): a button or a field
-     lies on a panel, so it wears the TILE layer over it - its colour at --tile-s (Settings > panel opacity x tile shading),
+     lies on a panel, so it wears the TILE layer over it - its colour at --tile-s (Settings > panel opacity x control shading),
      the four states of web/rows.css; pressed (.on) keeps its solid fill, as every pressed thing does */
   button { background:rgba(38,44,51,var(--tile-s)); color:var(--text); border:1px solid #3a434c; border-radius:4px; padding:3px 8px; font:inherit; cursor:pointer; }
   button.on { background:#4a3e1c; border-color:var(--accent); color:#fff; }
@@ -165,18 +153,16 @@
      at the tile's inner edge, its room kept always (nothing in the tile moves when it comes); a small drawing, its words in
      its tooltip (outWhy): on the minimap only (spotted beyond the draw range), not spotted (no place), destroyed (a
      cross; 21.12, BACKLOG 207, the user's pick M2: a muted red at a stroke of 1.5, no longer glaring); a vehicle drawn in
-     the world has none. The grey look (.out) and the dead look (.dead) come from the same state */
+     the world has none. The quieter look of .out and .dead comes from the same state */
   .veh-state { position:relative; flex:0 0 12px; width:12px; height:12px; align-self:center; color:#8a949e; cursor:help; }
   .veh-state svg { display:block; width:12px; height:12px; filter:drop-shadow(0 1px 1px #000); }
   .veh-state[data-state=minimap] { color:#9fb4c8; }
   .veh-state[data-state=dead] { color:#c0766e; }
   .veh-state::after { content:""; position:absolute; left:-3px; top:-3px; width:18px; height:18px; }
   .veh-state:not([data-state]), .veh-state[data-state=world] { cursor:inherit; pointer-events:none; }
-  .veh.out .veh-tile { background-color:rgba(12,14,16,calc(.417*var(--solo-s))); }
-  .veh.out .nm, .veh.out .vt-player { color:var(--dim); }
-  .veh.dead .veh-tile { background-color:rgba(12,14,16,calc(.347*var(--solo-s))); }
-  .veh.dead .nm, .veh.dead .vt-player { color:var(--dim); }
-  .veh.follow.out .veh-tile, .veh.follow.dead .veh-tile { background-color:var(--ctl-press); }
+  /* 22.12 (the user: a destroyed vehicle's tile lost its backing and could not be read): the backing and the names stay as on
+     every tile; only the tier, the class icon and the shots button's sight are quieter (rows.css --mute), beside the mark */
+  .veh.out .vt-tier, .veh.out .vt-class, .veh.out .sp-btn::before, .veh.dead .vt-tier, .veh.dead .vt-class, .veh.dead .sp-btn::before { opacity:var(--mute); }
   /* the hover and the linked look of a tile (and of its shots button while linked): playback/shots-panel.css "THE LINKED
      LOOK", the one rule (21.12, BACKLOG 206) */
   /* THE SHOT CHIPS (29.11 after 1.42, the user; playback.js paintChips, the model shots-panel.js chips): a strip beside each
@@ -191,7 +177,7 @@
   .chip-row { position:absolute; left:0; right:0; display:flex; align-items:center; gap:2px; }
   .tchips.enemy .chip-row { flex-direction:row-reverse; }
   .veh-chip { pointer-events:auto; display:flex; align-items:baseline; gap:2px; min-height:0; height:18px; --ctl-pad-r:4px; padding:0 var(--ctl-pad-r) 0 4px; font:inherit; font-size:11px; line-height:16px;
-    font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--text); background:var(--ctl-fill-solo); border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius);
+    font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--text); background:var(--surface); border:1px solid var(--ctl-frame); border-radius:var(--ctl-radius);
     text-shadow:0 1px 1px #000; cursor:pointer; opacity:var(--fade, 1); transition:opacity .25s linear; }
   /* .hot (29.11 after 1.44, the user): the chip of the shot under the pointer beside both its vehicles' tiles - the full
      hover look, as if the pointer were on each (playback.js pointShot, shots-panel.js chips' focus) - whole here, its
@@ -199,7 +185,7 @@
   .veh-chip:hover, .veh-chip.hot { opacity:1; }
   .veh-chip .chip-dir { font-size:12px; }
   .veh-chip .chip-fig { font-weight:600; }
-  .veh-chip .chip-fig.none { font-weight:400; opacity:.8; }
+  .veh-chip .chip-fig.none { font-weight:400; }
   .dim { color:var(--dim); }
   /* Z11 (23.11): the bottom-right column over the time bar - the cost readout (Settings > cost readout) above the destruction
      list (Settings > destruction list), both off by default; one column, so the two never overlap; the shot bar's width
@@ -238,20 +224,20 @@
   /* Z10 (23.11): a star that cannot act now is aria-disabled, not disabled - a disabled button gets no pointer events, so its
      tooltip (why it is off) could not be shown; the look of viewer.css's :disabled */
   .battle-option-keep[aria-disabled=true] { color:var(--muted); cursor:default; }
-  #keep-replay[aria-disabled=true] { opacity:.55; cursor:default; }
+  #keep-replay[aria-disabled=true] { opacity:var(--mute); cursor:default; }
   /* Reset to defaults: the main page's widget and look (style.css .settings-actions) */
   .settings-actions { display:flex; justify-content:flex-end; margin-top:16px; }
   .settings-actions button { min-height:34px; padding:7px 11px; }
   /* the game's browser: host.js draws a select's list as a DOM list (style.css .choice-list, in this page's colours) */
   /* 21.12 (the user on 1.65): the list is a panel of its own over the page (--panel, panel opacity) and its items tiles on
-     it (--ctl-fill, tile shading), hover lighter - the four states of web/rows.css */
+     it (--ctl-fill, control shading), hover lighter - the four states of web/rows.css */
   .choice-list { position:fixed; z-index:1000; display:flex; flex-direction:column; max-height:50vh; overflow:auto; background:var(--panel); border:1px solid var(--ctl-frame); border-radius:6px; box-shadow:0 10px 30px #000a; padding:4px; }
   .choice-item { flex:none; text-align:left; font:inherit; color:var(--text); background:var(--ctl-fill); border:0; border-radius:4px; padding:6px 10px; cursor:pointer; white-space:nowrap; }
   .choice-item:hover, .choice-item:focus-visible { background:var(--ctl-fill-hover); outline:none; }
   .choice-item[aria-selected=true] { color:var(--gold); }
   select[aria-expanded=true] { border-color:var(--gold); }
   /* R4 (BACKLOG 112): the special-mode warning, in the middle over the view, above the lists and the panel */
-  #special-warn { left:50%; top:40%; transform:translate(-50%,-50%); width:360px; max-width:calc(100% - 32px); box-sizing:border-box; z-index:20; padding:10px 12px; background:rgba(20,24,28,.96); border-color:var(--accent); }
+  #special-warn { left:50%; top:40%; transform:translate(-50%,-50%); width:360px; max-width:calc(100% - 32px); box-sizing:border-box; z-index:20; padding:10px 12px; background:#161f29; border-color:var(--accent); }
   #special-warn[hidden] { display:none; }
   #special-head { font-size:13px; line-height:16px; color:var(--accent); }
   #special-warn p { margin:6px 0 10px; }
@@ -266,7 +252,7 @@
 <div id="msg">Loading...</div>
 <div id="replay-home" hidden><div id="replay-home-source"></div><div id="replay-home-list" role="listbox" aria-label="Battles"></div></div>
 <div id="follow-note" hidden></div>
-<div id="fp-bar" hidden><span class="fp-words" title="First person&#10;The camera at the vehicle's gun, looking where the gun looks, as the battle plays.&#10;• Your own vehicle in the sniper view: the replay's own camera and zoom&#10;• Any other moment or vehicle: rebuilt from where the gun pointed - not what that player saw&#10;• Wheel: zoom&#10;• Drag, Esc or Leave: back to following the vehicle"></span><button type="button" id="fp-leave" title="Leave the first person&#10;Puts the camera back behind the vehicle, still following it.">Leave</button></div>
+<div id="fp-bar" hidden><span class="fp-words" title="First person&#10;The camera at the vehicle's gun, looking where the gun looks, as the battle plays.&#10;• Your own vehicle in the sniper view: the replay's own camera and zoom&#10;• Any other moment or vehicle: rebuilt from where the gun pointed - not what that player saw&#10;• Aim circle, your own vehicle: recorded - solid the client's, dashed the server's&#10;• Aim circle, another vehicle: dashed, an estimate of its size with a typical crew and equipment, on the gun's line - where that player aimed is not recorded&#10;• Wheel: zoom&#10;• Drag, Esc or Leave: back to following the vehicle"></span><button type="button" id="fp-leave" title="Leave the first person&#10;Puts the camera back behind the vehicle, still following it.">Leave</button></div>
 <div id="countdown" hidden><span class="cd-words">The battle starts in</span><span id="countdown-n"></span></div>
 <!-- BACKLOG 171 (the user 12-13.12): the top line is ONE block in both pages, built by web/topline.js (playback.js
      buildTopLine). What stands here is this page's part of it: the quick-settings slot (the surroundings switch, foliage,
@@ -336,7 +322,7 @@
            DEFAULT_LOOK), custom (the sliders), then a slot per look of the file (only the owner has one) -->
       <div class="srow" id="row-fog-look"><label title="Fog look (experimental)&#10;Chooses the look of the fog and the sky: the built-in one or the sliders below.&#10;• default: the built-in look; the sliders it replaces are greyed out&#10;• custom: the fog and sky sliders below&#10;• slot N (only with a looks file from the fog preview page): the look of that slot, kept up to date while it is edited there; a slot no longer in the file falls back to the default">fog look <select id="sel-fog-look"><option value="" selected>default</option><option value="custom">custom</option></select></label></div>
       <div class="srow"><label title="Sky (experimental)&#10;Chooses what is drawn round the map: the game's sky, a drawn sky or none.&#10;• off (default): black all round - the map hangs in the dark&#10;• game: the map's own sky picture from the game's standard graphics, its far surroundings painted in; a map without one shows the drawn sky&#10;• drawn: light overhead, grey below the horizon; the grey haze at the horizon is the fog's (on the sky)&#10;• with a sky the scenery beyond the drawn ground fades into its colours; the fog takes its horizon colour&#10;• shown only while the top line's surroundings switch is on">sky <select id="sel-sky"><option value="off" selected>off</option><option value="drawn">drawn</option><option value="game">game</option></select></label></div>
-      <div class="srow"><label title="Far relief (experimental)&#10;Draws the game's own coarse terrain round the map, out to about 2.8 km and then on to the far hills at 16-21 km, where the map's ground ends.&#10;• off (default): nothing beyond the map's edge, as before&#10;• it goes into the fog (Settings &gt; Surroundings: fog) and hides its far edge; with the sky off, into black&#10;• shown only while the top line's surroundings switch is on&#10;• low detail, coloured from the game's own ground maps of it (the mean colour of each ground kind, finer near, coarser far): distant ground, cheap to draw (two meshes, about 8 000 triangles, two small pictures), drawn in a depth range of its own so it does not cost the map's sharpness&#10;• the far hills' heights are read from the game's files in a way not yet confirmed: their shape may be off&#10;• a map whose files have no far terrain shows nothing"><input type="checkbox" id="sw-far"> far relief</label></div>
+      <div class="srow"><label title="Far relief (experimental)&#10;Draws the game's own coarse terrain round the map, out to about 2.8 km and then on to the far hills at 16-21 km, where the map's ground ends.&#10;• off (default): nothing beyond the map's edge, as before&#10;• it goes into the fog (Settings &gt; Surroundings: fog) and hides its far edge; with the sky off, into black&#10;• shown only while the top line's surroundings switch is on&#10;• low detail, coloured from the game's own ground maps of it (the mean colour of each ground kind, finer near, coarser far): distant ground, cheap to draw (two meshes, about 8 000 triangles, two small pictures), drawn in a depth range of its own so it does not cost the map's sharpness&#10;• Lakeville: also the game's own mountains round the map with the far forest on them (about 110 000 triangles more)&#10;• the far hills' heights are read from the game's files in a way not yet confirmed: their shape may be off&#10;• a map whose files have no far terrain shows nothing"><input type="checkbox" id="sw-far"> far relief</label></div>
       <div class="srow"><label title="Fog density (experimental)&#10;Sets how strong the fog beyond the map's border is where it is full.&#10;• 0: no fog; 1: nothing seen through it where it is full&#10;• 0.91 (default)&#10;• the fog never lies on the map itself, from wherever it is looked at: it veils only what lies beyond the border - the map's rim, the far relief, the sky under the horizon&#10;• it lies on the ground, so valleys fill and hills rise out of it; far out it turns into a haze in the sky's horizon colour">fog <input type="range" id="rng-fog"></label> <span id="fog-v" class="dim val"></span></div>
       <div class="srow sub"><label title="Fog start (experimental)&#10;Sets how far beyond the map's border the fog begins, in metres.&#10;• 0 m (default): right at the border; up to 4000 m&#10;• nearer than this the ground beyond the border stays clear">start <input type="range" id="rng-fog-start"></label> <span id="fog-start-v" class="dim val"></span></div>
       <div class="srow sub"><label title="Fog gradient (experimental)&#10;Sets how wide the passage from clear to full fog is, in metres beyond its start.&#10;• 100 m (default): an abrupt wall; up to 6000 m: a slow thickening&#10;• farther out, a few times this, the fog turns into the haze in the sky's horizon colour">gradient <input type="range" id="rng-fog-grad"></label> <span id="fog-grad-v" class="dim val"></span></div>
@@ -348,10 +334,9 @@
       <div class="srow"><label title="Picture share (experimental)&#10;Mixes the game's sky picture with the drawn sky.&#10;• 1 (default): the picture alone; 0: the drawn sky alone&#10;• between: the picture's mountains and clouds show through the drawn sky's haze&#10;• the game sky only">picture share <input type="range" id="rng-sky-mix"></label> <span id="sky-mix-v" class="dim val"></span></div>
     </section>
     <section class="set-block" id="set-panels"><h3 class="set-title">Panels</h3>
-      <div class="srow"><label title="Panel opacity&#10;How solid the backgrounds of all panels and tiles over the scene are, all alike: top line, settings, team lists, shots panel and its rows, shot bar, time bar, cost readout, destruction list, the follow note.&#10;• 55 % (default)&#10;• 100 %: solid, as before 1.30&#10;• lower: more of the view shows through; the text stays as it is">panel opacity <input type="range" id="rng-panel-a" min="0.2" max="1" step="0.05" value="0.55"></label> <span id="panel-a-v" class="dim val">55 %</span></div>
-      <!-- 21.12 (the user on 1.65): the shading a tile, a field or a button adds over its panel - its own strength against
-           the panel's (rows.css --tile-s = --panel-s x --tile-k); the things alone over the scene take it too (--solo-s) -->
-      <div class="srow sub"><label title="Tile shading&#10;How much darker the tiles, fields and buttons are than the panel they lie on: team tiles, shot rows and marks, battle menu rows, drop-down fields, buttons.&#10;• 100 % (default)&#10;• 0 %: only the panel's own shading&#10;• up to 200 %: twice the shading, at most solid&#10;• Panel opacity above sets the panels themselves">tile shading <input type="range" id="rng-tile-k" min="0" max="2" step="0.05" value="1"></label> <span id="tile-k-v" class="dim val">100 %</span></div>
+      <div class="srow"><label title="Panel opacity&#10;How solid the backgrounds of all panels and tiles over the scene are, all alike: top line, settings, team lists, shots panel and its rows, shot bar, time bar, cost readout, destruction list, the follow note. The flags on the team tiles are shaded with it.&#10;• 55 % (default)&#10;• 100 %: solid, as before 1.30&#10;• lower: more of the view shows through; the text stays as it is">panel opacity <input type="range" id="rng-panel-a" min="0.2" max="1" step="0.05" value="0.55"></label> <span id="panel-a-v" class="dim val">55 %</span></div>
+      <!-- 22.12: the raised level of web/rows.css "THE LEVELS OF OPACITY": what lies on a panel, over the panel's own strength -->
+      <div class="srow sub"><label title="Control shading&#10;How much darker the fields, buttons and rows lying on a panel are than the panel itself: Settings, the battle menu, the shot bar.&#10;• 100 % (default)&#10;• 0 %: no shading of their own&#10;• up to 200 %: twice the shading, at most solid&#10;• The panels, the team tiles and the shot rows follow Panel opacity alone">control shading <input type="range" id="rng-tile-k" min="0" max="2" step="0.05" value="1"></label> <span id="tile-k-v" class="dim val">100 %</span></div>
       <!-- 29.11 after 1.44 (the user): the team tiles' nation flag, at the tiles' other look setting (panel opacity) -->
       <div class="srow"><label title="Flag strength&#10;How strongly the nation flag shows behind each team tile, at its outer end after the tier column.&#10;• 0: no flag; 1: the flag whole&#10;• 0.50 (default)&#10;• the vehicle, the player and the state mark stay over it">flag strength <input type="range" id="rng-flag-a" min="0" max="1" step="0.05" value="0.5"></label> <span id="flag-a-v" class="dim val">0.50</span></div>
       <div class="srow sub"><label title="Flag saturation&#10;How bright the colours of the team tiles' flags are.&#10;• 0: grey; 1: the flag's own colours&#10;• 0.50 (default)">saturation <input type="range" id="rng-flag-s" min="0" max="1" step="0.05" value="0.5"></label> <span id="flag-s-v" class="dim val">0.50</span></div>

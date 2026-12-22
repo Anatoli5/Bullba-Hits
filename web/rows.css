@@ -17,40 +17,37 @@
               playback/shots-panel.css "THE LINKED LOOK"; the team tiles, the shot rows and the chips wear it under the
               pointer too (as on the preview). The orange stays clearly apart from the one gold of pressed / open /
               followed (hue about 25 against the gold's 41, and far more saturated). Not a gold frame (1.43's rejected).
-   one corner radius --ctl-radius. --ctl-fill-hover: Bullba Hits' hover colour (#263749, viewer.css .battle-option:hover)
-   at the panels' strength raised by .35 - always lighter than a tile at any panel opacity (a guess, not measured). */
-:root{--ctl-frame:#35475a;--ctl-fill:var(--tile,#172330);--ctl-frame-hover:#8094a7;--ctl-fill-hover:rgba(38,55,73,calc(.35 + .65*var(--tile-s)));
+   one corner radius --ctl-radius. --ctl-fill-hover: Bullba Hits' hover colour (viewer.css .battle-option:hover), solid */
+:root{--ctl-frame:#35475a;--ctl-fill:var(--tile,#172330);--ctl-frame-hover:#8094a7;--ctl-fill-hover:#263749;
   --ctl-frame-press:var(--gold);--ctl-press:#302d25;--ctl-radius:4px;
   --ctl-fill-link:#3b4f64;--ctl-frame-link:#d5dee7;--ctl-link:#ff7a1a;--ctl-link-w:3px}
-/* Panel opacity, one rule for both pages (28.11 after 1.38): --panel-a is the page's Settings slider (Bullba Hits: Panel
-   opacity, 1 by default = its solid menus; Bullba Replays: panel opacity, .55), --panel-k the page's own full strength
-   (Replays' panels were .86 solid, Hits' menus 1), --panel-s the strength each page's --panel (and Replays' --tile) wears */
-:root{--panel-s:calc(var(--panel-k,1)*var(--panel-a,1))}
-/* 21.12 (the user on 1.65: the shading a tile adds over its panel, adjustable): the tile layer's own strength --tile-s =
-   --panel-s x --tile-k (Bullba Replays' Settings > tile shading, 0..2, 1 by default = the look before it; Bullba Hits sets
-   none, so 1), at most 1 */
-:root{--tile-s:min(1, calc(var(--panel-s)*var(--tile-k,1)))}
-/* 21.12 (the user: the team tiles are more see-through than the menus, the buttons beside them nearly solid): a thing that
-   stands ALONE over the scene (Replays: a team tile, a shot chip, the shots button, a shot row, the Bullba Hits icon) wears
-   the density of a tile INSIDE a menu - there a tile lies over the menu's panel, two layers of --panel-s, 1-(1-s)^2 =
-   s*(2-s); the colour is the two layers' mix at the default strength (--tile over --panel; Chromium 109 has no color-mix).
-   Nothing alone over the scene takes a transparency of its own. 21.12: the two layers at their own strengths - the panel
-   --panel-s, the tile --tile-s (tile shading): 1-(1-p)(1-t) = p + t - p*t (= s*(2-s) at the default). Test:
-   tests/test_playback_settings.cjs */
-:root{--solo-s:calc(var(--panel-s) + var(--tile-s) - var(--panel-s)*var(--tile-s));--ctl-fill-solo:rgba(22,31,41,var(--solo-s))}
+/* THE LEVELS OF OPACITY (22.12, the user: a few clear levels for everything, no element with a transparency of its own),
+   one rule for both pages. What lies over the scene wears one of three:
+     1 surface  whatever lies directly over the scene - a menu, a panel, a team tile (alive, out of sight or destroyed), a shot
+                row, a chip, a button standing alone, a bubble: ONE colour at ONE strength, --surface (--panel-s). Its strength is
+                Settings > panel opacity (--panel-a, x the page's full strength --panel-k: Replays .86, Hits 1) laid twice,
+                1-(1-l)^2 - the density the team tiles had since 21.12; the menus, one layer until 22.12, came up to them
+     2 raised   a field, a button or a tile lying ON a surface: one more layer over it, --tile-s = l x Settings > control
+                shading (--tile-k, 0..2)
+     3 solid    what is under the pointer, linked, pressed, open or a warning: no transparency
+   What is only quieter (the tier, class and shots button of a vehicle out of sight or destroyed, a disabled button) keeps its
+   backing and takes the one --mute on its drawing. The sliders of their own: the flags (--flag-a), a chip's fade in time.
+   Test: tests/test_playback_settings.cjs */
+:root{--lay-s:calc(var(--panel-k,1)*var(--panel-a,1));--panel-s:calc(1 - (1 - var(--lay-s))*(1 - var(--lay-s)));--surface:rgba(22,31,41,var(--panel-s));
+  --tile-s:min(1, calc(var(--lay-s)*var(--tile-k,1)));--mute:.55}
 .hit{display:flex;align-items:center;gap:5px;width:100%;text-align:left;margin-bottom:6px;border:1px solid #293849;border-left:3px solid #3a4a5c;padding:4px 6px 4px 5px;background:#172330;min-height:0}
 .hit[data-direction=outgoing]{border-left-color:var(--mint)}
 .hit[data-direction=incoming]{border-left-color:var(--red)}
 .hit[data-result=none]{color:var(--muted)}
 .hit[data-result=none][data-direction=outgoing]{border-left-color:rgba(104,215,190,.35)}
 .hit[data-result=none][data-direction=incoming]{border-left-color:rgba(251,133,128,.35)}
-.hit[data-result=none] .direction-icon{opacity:.55}
+.hit[data-result=none] .direction-icon{opacity:var(--mute)}
 .hit-outcome{flex:0 0 auto;width:auto;min-width:46px;display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:2px;text-align:right;font-variant-numeric:tabular-nums}
 .outcome-line{display:flex;justify-content:space-between;align-items:baseline;gap:0}
 .outcome-dir{font-size:15px;line-height:1}
 .hit[data-direction=incoming] .outcome-dir{color:var(--red)}
 .hit[data-direction=outgoing] .outcome-dir{color:var(--mint)}
-.hit[data-result=none] .outcome-dir{opacity:.6}
+.hit[data-result=none] .outcome-dir{opacity:var(--mute)}
 .hit-damage{font-weight:600;font-size:15px}
 .hit[data-direction=incoming] .hit-damage{color:var(--red)}
 .hit[data-direction=outgoing] .hit-damage{color:var(--mint)}

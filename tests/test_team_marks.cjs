@@ -273,6 +273,8 @@ ok('(2b) the team tile\'s flag: on the .veh-tile, behind the state mark, from ro
   // 21.12 (the user): at the OUTER end, starting after the tier and class column (--vt-col), fading toward the inner end
   assert.ok(fl.left === 'calc(4px + var(--vt-col,23px))' && fl.right === 'auto' && fl.width === '52px' && fl.top === '0' && fl.bottom === '0' && fl['z-index'] === '1', 'after the column, 52 px, the tile\'s height ' + JSON.stringify(fl));
   assert.ok(fl.opacity === 'var(--flag-a,.5)' && fl.filter === 'saturate(var(--flag-s,.5))', 'strength and saturation from the sliders, 0.5 by default');
+  // 22.12 (the user: words unreadable on light flags): the tile's shade over the flag, following the panel opacity
+  assert.ok(fl['box-shadow'] === 'inset 0 0 0 60px rgba(22,31,41,calc(.85*var(--panel-s)))', 'the shade over the flag ' + fl['box-shadow']);
   assert.ok(/linear-gradient\(to left,transparent,#000 45%\)/.test(fl['mask-image']) && en.left === 'auto' && en.right === 'calc(var(--ctl-pad-r,4px) + var(--vt-col,23px))' && /to right/.test(en['mask-image']), 'fading toward the inner end; mirrored in the enemy list');
   assert.ok(rule(CSS, '.tlist .veh-tile>.nm')['z-index'] === '2' && rule(CSS, '.tlist .veh-tile>.veh-state')['z-index'] === '2' && rule(HTML, '.veh-tile').isolation === 'isolate', 'the name, the player and the mark over it');
   assert.ok(/background-image/.test(JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before'))) && JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before')) === JSON.stringify(rule(ROWS_CSS, '.vehicle-tile[data-nation=ussr]::before')), 'the one picture table of rows.css');
@@ -406,7 +408,7 @@ ok('(6) one set of values in rows.css (both pages load it); Replays\' clickable 
   const v = rule(ROWS_CSS, ':root');
   assert.deepStrictEqual([v['--ctl-frame'], v['--ctl-frame-hover'], v['--ctl-press'], v['--ctl-radius']], ['#35475a', '#8094a7', '#302d25', '4px']);
   // 29.11 after 1.43 (the user: four defined states in one place): normal / hover / pressed fills and frames
-  assert.ok(/^var\(--tile/.test(v['--ctl-fill']) && /^rgba\(38,55,73,/.test(v['--ctl-fill-hover']) && v['--ctl-frame-press'] === 'var(--gold)', JSON.stringify(v));
+  assert.ok(/^var\(--tile/.test(v['--ctl-fill']) && v['--ctl-fill-hover'] === '#263749' && v['--ctl-frame-press'] === 'var(--gold)', JSON.stringify(v));
   const hovers = [rule(TLC, '.bb-tl .bb-tl-battle.heading-tile:hover'), rule(TLC, '.bb-tl .bb-tl-menu .battle-option:hover'),
     rule(CSS, '.shots-panel .filters button:hover'), rule(CSS, '.sp-btn:hover'), rule(SV_CSS, '.sv-shells .aim-shell:hover')];
   hovers.forEach((p, i) => assert.strictEqual(p.background || p['background-color'], 'var(--ctl-fill-hover)', 'hover fill #' + i));

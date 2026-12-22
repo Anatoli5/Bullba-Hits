@@ -10,6 +10,10 @@
 //   the sniper view the replay's own camera (shotRecordedCamera) against the page's rebuilt eye at the gun pivot - the
 //   measurement that says the rebuilt eye is the game's sniper eye. Geometry: first-person-geometry.json beside the
 //   replays (the client's statics through web/battle/vehicles.js, written 21.12 from the game folder).
+// 22.12 (the user: no centre mark and no aim circle in that view): the sight over it, on the real drawing and size model of
+// web/playback/shot-view.js (aimHud, sizeTrack) over a canvas that keeps what is drawn; in part 2 the size of the whole
+// life's series at every other vehicle's shot against the shot view's one-shot series (the guns' figures:
+// replay-aim-other-2026-11-12/guns.json, skipped when absent).
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm'), zlib = require('zlib'), assert = require('assert');
 const WEB = path.join(__dirname, '..', 'web');
@@ -32,21 +36,36 @@ const FP = between('  // FIRST PERSON FROM A VEHICLE', '  // R7 (20.11');
 const POINTER = between('  var drag = null;', '  // the drawn vehicle under a screen point');
 const LISTS = between("  ['list-own', 'list-enemy'].forEach", '  var lastList = 0');
 const DEG = 180 / Math.PI;
+// the shot view's module as the page has it, its canvas keeping the frame's strokes: {dash, arc: [x, y, r] | null, pts}
+const drawn = { strokes: [], canvas: null };
+const SV = (() => {
+  let dash = [], cur = null;
+  const g = { setTransform() {}, clearRect() { drawn.strokes = []; }, setLineDash(d) { dash = d.slice(); }, beginPath() { cur = { dash: dash.slice(), arc: null, pts: [] }; },
+    arc(x, y, r) { cur.arc = [x, y, r]; }, moveTo(x, y) { cur.pts.push([x, y]); }, lineTo(x, y) { cur.pts.push([x, y]); }, stroke() { if (drawn.strokes.indexOf(cur) < 0) drawn.strokes.push(cur); },
+    save() {}, restore() {}, drawImage() {} };
+  const sb = { console, THREE: T, PlaybackBattle: PB, document: { createElement: () => (drawn.canvas = { getContext: () => g, hidden: false, width: 0, height: 0 }) } };
+  sb.window = sb; vm.createContext(sb);
+  ['ballistics.js', 'playback/shot-view.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(WEB, f), 'utf8'), sb));
+  return sb.BullbaShotView;
+})();
 
 // ---- the page over stubs ----------------------------------------------------------------------------------------------
 function page() {
   const listeners = { window: {}, canvas: {}, lists: {} }, els = {};
   function on(where) { return function (n, f) { (listeners[where][n] = listeners[where][n] || []).push(f); }; }
-  const camera = new T.PerspectiveCamera(55, 1, 0.25, 4000);
+  const camera = new T.PerspectiveCamera(55, 16 / 9, 0.25, 4000);
   const box = {
     T, Math, Number, Infinity, camera,
     window: { addEventListener: on('window') },
-    renderer: { domElement: { addEventListener: on('canvas'), setPointerCapture() {} } },
+    renderer: { domElement: { addEventListener: on('canvas'), setPointerCapture() {}, clientWidth: 1600, clientHeight: 900 } },
+    PlaybackBattle: PB, Float32Array, BullbaShotView: SV, sightAsks: 0, inputAsks: 0, inputs: Promise.resolve({}),
+    shotSight() { box.sightAsks++; return Promise.resolve(null); }, shotAimInputs() { box.inputAsks++; return box.inputs; },
     performance: { now: () => box.clock },
     clock: 0, under: null, listRows: [],
     $: function (id) {
       if (id === 'list-own' || id === 'list-enemy') return { addEventListener: on('lists') };
       if (id === 'fp-bar') return els.bar || (els.bar = { hidden: true, querySelector: () => (els.words = els.words || { textContent: '' }) });
+      if (id === 'view') return { appendChild() {} };
       if (id === 'fp-leave') return els.leave || (els.leave = {});
       return null;
     },
@@ -68,10 +87,11 @@ function page() {
     followPoint: () => null, followWarn() {}, renderList() { box.lists++; }, lists: 0,
     document: { createElement: () => { const cls = new Set(), at = {}; return { classList: { contains: (c) => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) }, setAttribute: (k, v) => { at[k] = v; }, attr: at, set className(v) { v.split(' ').forEach((c) => cls.add(c)); } }; } },
   };
+  box.window.BullbaShotView = SV;
   vm.createContext(box);
   vm.runInContext('var follow = null, followSmooth, followKey, followGlide, followSrcShown;\n' + cut('search') + '\n' +
     cut('setFollow') + '\n' + cut('followFromList') + '\n' + cut('zoomBy') + '\n' + FP + '\n' + POINTER + '\n' + LISTS +
-    '\nthis.api = { button: fpButton, light: fpLight, follow: function () { return follow; }, fp: function () { return fp; }, place: fpPlace, choice: fpChoice, gunPose: fpGunPose, recordOk: fpRecordOk, enter: fpEnter, tile: function (r) { followFromList(follow === r ? null : r); }, setFollow: setFollow, zoomBy: zoomBy, FP_FOV: FP_FOV };', box);
+    '\nthis.api = { button: fpButton, light: fpLight, follow: function () { return follow; }, fp: function () { return fp; }, place: fpPlace, choice: fpChoice, gunPose: fpGunPose, recordOk: fpRecordOk, enter: fpEnter, tile: function (r) { followFromList(follow === r ? null : r); }, setFollow: setFollow, zoomBy: zoomBy, FP_FOV: FP_FOV, sight: fpSight, words: fpAimWords };', box);
   return box;
 }
 function fire(box, where, n, e) { (box.listeners[where][n] || []).forEach((f) => f(e)); }
@@ -202,7 +222,7 @@ ok('own vehicle: the record only in the sniper view after the start, alive, not 
   box.battle = { camera: new Float64Array([0, 0, 0, 0, 1, 0, 2.5, 0.5, 0.17, 45, 0, 0, 0, 1, 0, 2.5, 0.5, 0.17, 50, 0, 0, 0, 1, 0, 3, -20, 1.178]), nc: 3 };
   const A = vehicle(box, 1, { own: true, rec: { pos: new T.Vector3(9, 4, -5), quat: q, fov: 9.7 } });
   box.t = 40; api.enter(A); api.place();
-  assert.strictEqual(box.els.words.textContent, 'Tank 1: the replay\u2019s own camera (sniper view)');
+  assert.strictEqual(box.els.words.textContent.split(';')[0], 'Tank 1: the replay\u2019s own camera (sniper view)');
   box.t = 60; api.place();
   assert.ok(/not in the sniper view/.test(box.els.words.textContent) && box.camera.position.x === 10, 'arcade: rebuilt at the gun');
   box.t = 20; api.place(); assert.ok(/battle has not started/.test(box.els.words.textContent), 'before the start');
@@ -222,18 +242,120 @@ ok('out of sight: the last place held and said; never seen since the double clic
   assert.ok(box2.camera.position.x === 1 && /starts when it is seen/.test(box2.els.words.textContent));
 });
 
+// THE SIGHT (22.12). A battle of one other vehicle: at rest, driving from 20 to 24 s, shots at 40 and 46 s, no positions between
+// 60 and 70 s; its gun looks along -z from (10, 2, -5) as vehicle() puts it
+const GUN = { dispersion: 0.004, aimingTime: 2.0, movementFactor: 0.6, rotationFactor: 9, turretRotationFactor: 3.4, afterShotFactor: 4, pitchLimits: [-0.3, 0.1], gunTags: [], hasSiegeMode: false };
+function fight(o) {
+  const pos = [], gun = [];
+  for (let i = 0; i <= 900; i++) { const t = i / 10; if (t > 60 && t < 70) continue; pos.push(t, Math.max(0, Math.min(4, t - 20)) * 10, 0, 0, 0, 0, 0); gun.push(t, 0, 0.5); }
+  const shot = (t) => [t, 1, 0];
+  return Object.assign({ vehicles: [{ id: 1, own: false, type: 'x:y', compDescr: 'G', pos: new Float32Array(pos), np: pos.length / 7, gun: new Float32Array(gun), ng: gun.length / 3 }],
+    shots: [shot(40), shot(46)], camera: null, nc: 0 }, o || {});
+}
+const tick = () => new Promise((f) => setImmediate(f));
+// one frame: the camera placed, the picture rendered, the sight over it -> {rings: circles (dash, centre, radius in px), marks: other strokes, shown}
+function frame(box, t) {
+  box.t = t; drawn.strokes = []; const placed = box.api.place(); box.camera.updateMatrixWorld(true); box.api.sight();
+  const rings = [], marks = [];
+  drawn.strokes.forEach((q) => {
+    if (q.arc) { rings.push({ dash: q.dash, x: q.arc[0], y: q.arc[1], r: q.arc[2] }); return; }
+    if (q.pts.length < 60) { marks.push(q); return; }
+    const n = q.pts.length - 1, c = q.pts.slice(0, n).reduce((a, p) => [a[0] + p[0] / n, a[1] + p[1] / n], [0, 0]);
+    rings.push({ dash: q.dash, x: c[0], y: c[1], r: Math.max.apply(null, q.pts.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))) });
+  });
+  return { placed, rings, marks, shown: !drawn.canvas.hidden, words: box.els.words.textContent };
+}
+const near = (a, b, e, what) => assert.ok(Math.abs(a - b) <= e, what + ': ' + a + ' / ' + b);
+async function sightTests() {
+  // another vehicle
+  const box = page(), api = box.api;
+  box.battle = fight(); box.inputs = new Promise((f) => { box.answer = f; });
+  const V = vehicle(box, 1, {}); V.v = box.battle.vehicles[0];
+  assert.ok(box.sightAsks === 0 && box.inputAsks === 0);
+  api.enter(V); const reading = frame(box, 15);
+  box.answer({ G: GUN }); await tick();
+  const f = frame(box, 15), focal = 450 * box.camera.projectionMatrix.elements[5];
+  ok('the sight, another vehicle: the marks at the picture\'s centre at once, the figures asked at the entering; the dashed circle once they are there, called an estimate', () => {
+    assert.ok(box.sightAsks === 1 && box.inputAsks === 1, 'asked at the entering, once');
+    assert.ok(reading.marks.length >= 2 && !reading.rings.length && /; no aim circle: its gun\u2019s data is being read$/.test(reading.words), 'before: the marks alone, said');
+    assert.strictEqual(f.rings.length, 1); same(f.rings[0].dash, [5, 4]); assert.ok(f.marks.length >= 2 && f.shown);
+    near(f.rings[0].x, 800, 0.01, 'centre x'); near(f.rings[0].y, 450, 0.01, 'centre y');
+    assert.ok(/; the dashed aim circle is an estimate$/.test(f.words), f.words);
+  });
+  ok('its size: the aimed one at rest, wide on the move and after each shot, settling between; the same at the same time however reached; it follows the zoom', () => {
+    const at = (t) => frame(box, t).rings[0].r / (450 * box.camera.projectionMatrix.elements[5]), rest = at(15);
+    near(rest, SV.sizeTrack(PB.trackOf(V.v, PB.lifeAt(V.v, 15), true), GUN, [40, 46]).at(15), 1e-6, 'the series\' angle on the picture');
+    const move = at(22), aimed = at(39.9), shot = at(40.1), later = at(41), again = at(46.1);
+    assert.ok(move > 2 * rest && aimed < 1.01 * rest && shot > 3 * rest && later < shot && later > rest && again > 3 * rest, [rest, move, aimed, shot, later, again].join(' '));
+    at(80); at(5); assert.strictEqual(at(41), later, 'back at the same time: the same size');
+    const wide = frame(box, 43).rings[0].r, f0 = 450 * box.camera.projectionMatrix.elements[5];
+    api.zoomBy(-3); const zoomed = frame(box, 43), f1 = 450 * box.camera.projectionMatrix.elements[5];
+    assert.ok(f1 > 1.2 * f0); near(zoomed.rings[0].r / wide, f1 / f0, 1e-6, 'zoomed in as the picture');
+  });
+  ok('no circle, never a frozen one: a gap of the track; destroyed, out of sight, left - nothing drawn at all', () => {
+    let g = frame(box, 65); assert.ok(!g.rings.length && g.marks.length >= 2 && /no aim circle: its track has a gap now/.test(g.words), g.words);
+    V.deadNow = true; g = frame(box, 43); assert.ok(!g.shown && !/circle/.test(g.words), 'destroyed'); V.deadNow = false;
+    assert.ok(frame(box, 43).shown);
+    V.visible = false; g = frame(box, 43); assert.ok(g.placed && !g.shown && !/circle/.test(g.words), 'held out of sight'); V.visible = true;
+    assert.ok(frame(box, 43).shown);
+    fire(box, 'window', 'keydown', { key: 'Escape', preventDefault() {}, stopImmediatePropagation() {} });
+    assert.ok(drawn.canvas.hidden, 'left');
+  });
+  // guns and vehicles without a circle
+  const why = [];
+  for (const [inputs, cls] of [[{ G: Object.assign({}, GUN, { gunTags: ['autoShoot'] }) }], [{ G: Object.assign({}, GUN, { hasSiegeMode: true }) }], [{}], [{ G: GUN }, 'SPG']]) {
+    const b = page(); b.battle = fight(); b.inputs = Promise.resolve(inputs);
+    const X = vehicle(b, 1, { cls: cls }); X.v = b.battle.vehicles[0]; b.api.enter(X); await tick();
+    const q = frame(b, 15); assert.ok(!q.rings.length && q.marks.length >= 2, 'the marks alone'); why.push(q.words.split('no aim circle: ')[1]);
+  }
+  ok('no circle for a gun the estimate does not model, a gun not read, an SPG: the marks alone, the reason said', () => same(why, ['an automatic gun is not modelled', 'a vehicle with a second mode is not modelled', 'its gun\u2019s data could not be read', 'the artillery sight is another view']));
+  ok('a burst gun: no circle from its second round to the burst\'s end, a circle before and after', () => {
+    const k = PB.trackOf(V.v, PB.lifeAt(V.v, 15), true), s = SV.sizeTrack(k, Object.assign({}, GUN, { burst: [3, 0.5, false] }), [40, 40.5, 41]);
+    assert.ok(s.at(39.9) > 0 && s.at(40.4) === null && /burst/.test(s.why(41.5)) && s.at(43) > 0);
+  });
+  // the player's own vehicle: the reticle recorded, 100 m ahead of the gun and 2 m right, moving 1 m/s; the server's 1 m right of it
+  const own = page(), A = vehicle(own, 1, { own: true }), aim = [];
+  for (let i = 0; i <= 200; i++) { const t = i / 10; aim.push(t, 12 + t, 2, 105, 0.9, 13 + t, 2, 105, 0, 0, 1, 1.5, 1); }
+  own.battle = { camera: null, nc: 0, aim: new Float32Array(aim), na: aim.length / 13 }; own.tBattle = 0;
+  own.api.enter(A); await tick();
+  const o = frame(own, 5), late = frame(own, 30);
+  ok('the player\'s own vehicle: the recorded client circle (solid) and server circle (dashed) at the recorded points, at the clock the vehicle is drawn at; no estimate, no inputs asked', () => {
+    const F = 450 * own.camera.projectionMatrix.elements[5], c = o.rings.find((q) => !q.dash.length), s = o.rings.find((q) => q.dash.length);
+    assert.strictEqual(own.inputAsks, 0); assert.strictEqual(o.rings.length, 2); same(s.dash, [6, 4]);
+    near(c.x, 800 + (2 + 5 - 0.21) * F / 100, 0.05, 'client x (0.21 s back)'); near(c.r, 0.75 * F / 100, 0.01, 'client radius');
+    near(s.x, 800 + (3 + 5 - 0.21) * F / 100, 0.05, 'server x'); near(s.r, 0.45 * F / 100, 0.01, 'server radius');
+    assert.ok(o.marks.length >= 2 && !/circle/.test(o.words), o.words);
+    assert.ok(!late.rings.length && /no aim circle: the replay holds no reticle at this moment/.test(late.words), 'past the record: said');
+  });
+  ok('the page draws it after its render, and another camera\'s frame has none', () => {
+    assert.ok(/drawView\(\); if \(shotView\) shotView\.overlay\(\); fpSight\(\);/.test(SRC));
+    assert.ok(/^function placeCamera\(\) \{\s*if \(fp\) fp\.aim = null;/.test(cut('placeCamera')));
+  });
+}
+
 // ---- part 2: his replays ---------------------------------------------------------------------------------------------
 const FIX = path.join(__dirname, 'fixtures-local', 'follow-wrecks-2026-11-23'), GEO = path.join(FIX, 'first-person-geometry.json');
-if (!fs.existsSync(GEO)) { console.log('SKIP his replays: no local fixture (' + GEO + ')'); console.log('first person: ' + passed + ' passed'); process.exit(0); }
 PB.setInflate((b) => Promise.resolve(new Uint8Array(zlib.inflateSync(b))));
 function data(file) { let out; vm.runInNewContext(fs.readFileSync(file, 'utf8'), { ArmorInspectorData: { receive: (kv) => { out = kv[1]; } } }); return out; }
-const geo = JSON.parse(fs.readFileSync(GEO, 'utf8'));
+const GUNS = path.join(__dirname, 'fixtures-local', 'replay-aim-other-2026-11-12', 'guns.json');
 (async () => {
-  const lines = [];
+  await sightTests();
+  if (!fs.existsSync(GEO)) { console.log('SKIP his replays: no local fixture (' + GEO + ')'); console.log('first person: ' + passed + ' passed'); return; }
+  const geo = JSON.parse(fs.readFileSync(GEO, 'utf8')), guns = fs.existsSync(GUNS) ? JSON.parse(fs.readFileSync(GUNS, 'utf8')) : null;
+  const lines = [], sizes = [], count = { shots: 0, none: 0, disagree: 0 };
   for (const B of Object.keys(geo)) {
     if (!fs.existsSync(path.join(FIX, B + '.wotreplay'))) continue;
     const info = data(path.join(FIX, B + '.js')), defs = data(path.join(FIX, info.defs + '.js'));
     const b = PB.build(defs, info, await PB.source('wotreplay', new Uint8Array(fs.readFileSync(path.join(FIX, B + '.wotreplay'))), info.id)).battle;
+    // the circle's size at every other vehicle's shot: the whole life's series just before the shot against the one-shot series
+    if (guns) b.shots.filter((x) => !x[2] && !b.vehicles.find((q) => q.id === x[1] && q.own)).forEach((x) => {
+      const s = SV.shooterAt(b, x[1], x[0]), g = s && guns[s.config.compDescr]; if (!g) return;
+      const one = SV.sizeSeries(s.track, g, s.shots, x[0]), all = SV.sizeTrack(s.track, g, s.shots).at(x[0] - 2e-4);
+      count.shots++;
+      if (!one && all == null) { count.none++; return; }
+      if (!one || all == null) { count.disagree++; lines.push('one series only at ' + x[0].toFixed(3) + ': ' + s.config.type + ' one-shot ' + !!one + ', whole ' + (all != null)); return; }
+      sizes.push({ r: all / one.release, t: x[0], type: s.config.type, since: x[0] - s.track.pos[0] });
+    });
     const v = b.vehicles.find((q) => q.own), md = geo[B], start = b.meta.periods.find((q) => q[1] === 3)[0];
     // the page's real pose and camera functions; the vehicle drawn under the scene's mirrored root, as buildVehicles does
     const rootM = new T.Object3D(); rootM.scale.set(1, 1, -1);
@@ -271,6 +393,13 @@ const geo = JSON.parse(fs.readFileSync(GEO, 'utf8'));
       lines.push(md.type + ': ' + d.length + ' of ' + sniper + ' sniper samples; eye apart median ' + med(d).toFixed(3) + ' m, p90 ' + p90(d).toFixed(3) + '; view apart median ' + med(ang).toFixed(1) + ' mrad, p90 ' + p90(ang).toFixed(1));
     });
   }
+  if (guns) ok('his replays: the whole life\'s size at other vehicles\' shots is the one-shot series\'', () => {
+    const off = sizes.slice().sort((p, q) => Math.abs(Math.log(q.r)) - Math.abs(Math.log(p.r))), rs = sizes.map((q) => q.r).sort((p, q) => p - q);
+    lines.push('size at ' + sizes.length + ' of ' + count.shots + ' other vehicles\' shots (' + count.none + ' with no circle in both, ' + count.disagree + ' in one only): ratio median ' + rs[rs.length >> 1].toFixed(5) + ', worst ' + off[0].r.toFixed(5) +
+      ' (' + off[0].type + ' at ' + off[0].t.toFixed(2) + ' s)');
+    assert.ok(sizes.length > 100 && count.disagree === 0, sizes.length + ' ' + count.disagree);
+    assert.ok(Math.abs(off[0].r - 1) < 0.02, 'worst ' + off.slice(0, 5).map((q) => q.r.toFixed(4) + ' ' + q.type + ' ' + q.t.toFixed(2)).join(', '));
+  });
   lines.forEach((l) => console.log('  ' + l));
   console.log('first person: ' + passed + ' passed');
 })().catch((e) => { console.error(e); process.exit(1); });

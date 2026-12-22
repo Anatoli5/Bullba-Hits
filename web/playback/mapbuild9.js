@@ -13,7 +13,7 @@
 (function (G) {
   'use strict';
   var MB = G.MapBuild, f = Math.fround, C = MB.counts;
-  MB.VERSION = 'r9.10';   // r9.10 (29.11 after 1.43): the far relief coloured from the outland's own tile maps (arena.far.tex, far.ring.tex; mapbuild.js tileColour).  r9.9 (29.11, BACKLOG 148): the far relief (arena.far, the outland's near cascade; later the same day, still unbuilt so not bumped: its far cascade arena.far.ring, its holes, water rectangles at one level cut apart); the panorama's colour bands at sky.js HORIZON_V
+  MB.VERSION = 'r9.11';   // r9.11 (22.12): the cut-out of the objects' materials (alphaTestEnable: rec.cutAt, the atlas' cut tiles)   // r9.10 (29.11 after 1.43): the far relief coloured from the outland's own tile maps (arena.far.tex, far.ring.tex; mapbuild.js tileColour).  r9.9 (29.11, BACKLOG 148): the far relief (arena.far, the outland's near cascade; later the same day, still unbuilt so not bumped: its far cascade arena.far.ring, its holes, water rectangles at one level cut apart); the panorama's colour bands at sky.js HORIZON_V
   //   // r9.8 (29.11, BACKLOG 148): the arena's sky (arena.sky, the game's panorama) and extent; maps of extent 'chunks'
   //   // r9.7 (28.11, after 1.38): a structure's materials by module id and its carried modules (lookup.carry)   // r9.6 (28.11): plant kinds drawn with their render states' textures, no collision meshes (KIND_V 2)   // r9.5 (23.11, outputs/reopen-audit-2026-11-23.md D3): each visual record's vertex normals stored (rec.nrm)   // r9.2 (19.11): the rock shader's data (atlas.rocks, rec.rock); r9.3 (21.11): the map's scenarios (lookup.scenario); r9.4 (23.11): no impostor LODs, atlas tiles at one texel density
   var RESV = 'p3';   // version of the per-resource products (p2: a LOD's numeric material properties and uv2; p3 (23.11): textures from 512 px down)
@@ -111,6 +111,14 @@
     this.cache.put(k, v); C.cacheBuilt[type] = (C.cacheBuilt[type] || 0) + 1;
     return v;
   };
+  // 22.12.2026: a map's own backdrop - the outland mountains the game stands round it and the far forest on them -, built
+  // wherever they lie into a record of its own (M.backdrop, "the backdrop" below). Switched on per map and per model folder: the
+  // same mountains stand in 212_epic_random_valley too, left as it was. The same table: map-raw.js, map_raw.py (which copies the
+  // mountains' textures with BACKDROP_TEX, BACKDROP_ROCK, BACKDROP_MASK px and down)
+  var BACKDROP = { '07_lakeville': { mountains: ['content/outland/hd_out_eu_003_swissmountains/', 'content/outland/hd_out_eu_003_swissmountains_cut/'],
+    forest: ['content/decor/hd_dec_uni_014_outtrees/'] } };
+  var BACKDROP_TEX = 1024, BACKDROP_ROCK = 256, BACKDROP_MASK = 1024, BACKDROP_OWN = 'content/outland/';
+  function inFolders(prim, list) { var low = (prim || '').toLowerCase(); return list.some(function (p) { return low.indexOf(p) === 0; }); }
   // every product key a manifest can need (the worker reads them from IndexedDB in one transaction before the build)
   MB.productKeys = function (man) {
     var out = [], byPath = {};
@@ -121,7 +129,7 @@
       if (/\.model$/.test(p)) k('mdl', e);
       else if (/\.visual_processed$/.test(p)) { var pr = byPath[p.replace(/\.visual_processed$/, '.primitives_processed')]; if (pr) { k('lod', e, pr.crc); k('geo', e, pr.crc); } }
       else if (/\.atlas_processed$/.test(p)) k('atl', e);
-      else if (/\.dds$/.test(p)) { k('tex', e); k('ptex', e, 128); k('ptex', e, 64); }
+      else if (/\.dds$/.test(p)) { k('tex', e); k('ptex', e, 128); k('ptex', e, 64); if (p.indexOf(BACKDROP_OWN) === 0) k('tex', e, BACKDROP_TEX); }
       else if (/\.havok$/.test(p)) k('hav', e);
       else if (/\.srt$/.test(p)) k('kind', e, KIND_V);
       else if (/destructibles\.xml$/.test(p)) k('destr', e);
@@ -715,7 +723,12 @@
     memo.set(path, out);
     return out;
   }
-  function Rocks(P) { this.P = P; this.layers = new Map(); this.keys = []; this.mats = new Map(); this.vecs = []; this.stats = {}; this.atlases = new Map(); }
+  // 22.12: `size`, `mask` (the backdrop): the tiles' and the dirt's layers at `size` px, the blend masks and global textures in an
+  // array of their own at `mask` px (the page's uRockBig): one of their texels covers metres of a mountain
+  function Rocks(P, size, mask) {
+    this.size = size || ROCK_SIZE; this.big = mask ? new Rocks(P, mask) : null;
+    this.P = P; this.layers = new Map(); this.keys = []; this.mats = new Map(); this.vecs = []; this.stats = {}; this.atlases = new Map();
+  }
   Rocks.prototype.stat = function (k) { this.stats[k] = (this.stats[k] || 0) + 1; };
   Rocks.prototype.layer = function (key, fn) {
     if (!this.layers.has(key)) {
@@ -726,19 +739,19 @@
     return this.keys.indexOf(key);
   };
   Rocks.prototype.full = function (path) {
-    var P = this.P;
+    var P = this.P, size = this.size;
     return this.layer(JSON.stringify(['full', path.toLowerCase()]), function () {
       var data = P.raw.res(path), hd = rockHead(data);
-      return hd ? dxt5Region(data, 0, 0, hd.w, hd.h) : null;
+      return hd ? dxt5Region(data, 0, 0, hd.w, hd.h, size) : null;
     });
   };
   Rocks.prototype.cell = function (path, cols, rows, i) {
-    var P = this.P;
+    var P = this.P, size = this.size;
     return this.layer(JSON.stringify(['cell', path.toLowerCase(), cols, rows, i]), function () {
       var data = P.raw.res(path), hd = rockHead(data);
       if (!hd) return null;
       var cw = Math.floor(hd.w / cols), ch = Math.floor(hd.h / rows);
-      return dxt5Region(data, (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch);
+      return dxt5Region(data, (i % cols) * cw, Math.floor(i / cols) * ch, cw, ch, size);
     });
   };
   // -> material index, or null when its textures cannot be had (the group keeps the atlas look)
@@ -762,9 +775,9 @@
     }
     var inset = at[0] === 'dds' ? 0.0625 : 0.0, bl = ddsOf(this.P, t.atlasBlend);
     if (bl == null || Math.min.apply(null, tl) < 0) { this.stat('no blend or tile'); return null; }
-    var bi = this.cell(bl, bcols, brows, Math.max(0, rhe(idx[3])));
+    var M = this.big || this, bi = M.cell(bl, bcols, brows, Math.max(0, rhe(idx[3])));
     if (bi < 0) return null;
-    var gt = ddsOf(this.P, t.globalTex), dt = ddsOf(this.P, t.dirtMap), gi = gt ? this.full(gt) : -1, di = dt ? this.full(dt) : -1;
+    var gt = ddsOf(this.P, t.globalTex), dt = ddsOf(this.P, t.dirtMap), gi = gt ? M.full(gt) : -1, di = dt ? this.full(dt) : -1;
     var sc = rockVec(t, 'g_tileUVScale'), dc = rockVec(t, 'g_dirtColor'), t0 = rockVec(t, 'g_tile0Tint'), t1 = rockVec(t, 'g_tile1Tint'), t2 = rockVec(t, 'g_tile2Tint');
     var v = [tl[0], tl[1], tl[2], di, bi, gi, sc[0], sc[1], t0[0], t0[1], t0[2], inset, t1[0], t1[1], t1[2], dc[3], t2[0], t2[1], t2[2], 0.0];
     this.vecs.push(v.map(function (x) { return pyRound(x, 5); }));
@@ -773,14 +786,16 @@
   };
   Rocks.prototype.out = function () {
     var n = this.keys.length; if (!n) return null;
-    var lv = this.keys.map(function (k) { return this.layers.get(k); }, this), levels = [], s_ = ROCK_SIZE;
+    var lv = this.keys.map(function (k) { return this.layers.get(k); }, this), levels = [], s_ = this.size;
     for (var l = 0; l < lv[0].length; l++) {
       var len = 0; lv.forEach(function (x) { len += x[l].length; });
       var b = new Uint8Array(len), at = 0; lv.forEach(function (x) { b.set(x[l], at); at += x[l].length; });
       levels.push({ w: s_, h: s_, dxt5: b }); s_ >>= 1;
     }
     var names = this.keys.map(function (k) { var a = JSON.parse(k); return a[1].split('/').pop() + (a[0] === 'full' ? '' : '#' + a[4]); });
-    return { size: ROCK_SIZE, n: n, levels: levels, mats: this.vecs, layers: names };
+    var out = { size: this.size, n: n, levels: levels, mats: this.vecs, layers: names };
+    if (this.big) out.big = this.big.out();
+    return out;
   };
   MB.dxt5Region = dxt5Region;
 
@@ -791,6 +806,146 @@
   // SLOT_MIN grid, so that every one of the LEVELS mip levels keeps it in whole 4 x 4 blocks of its own
   var TEXEL_DENSITY = 32, TILE_MAX = 512, SLOT_MIN = 4 << (LEVELS - 1), ATLAS_WIDTHS = [1024, 2048, 4096];
   MB.TEXEL_DENSITY = TEXEL_DENSITY;
+  // ---------------------------------------------------------------- 22.12: the cut-out of an object's material
+  // The user's Lakeville (build 1.68): far trees drawn as dark opaque boards. A material of the game may ask for the alpha
+  // test (alphaTestEnable true, alphaReference 0..255), and its opacity is NOT in the colour texture, which is opaque (padded
+  // around the leaves): it is the RED channel of the material's normal map (its normal in A and G, B unused) - so in every
+  // one of the 814 such groups of 14 maps. The tile of such a group is the colour's own blocks with the texels below the
+  // reference made transparent (BC1's 3-colour mode, index 3): no second atlas. PBS_tiled's materials name the setting
+  // too, but have no such normal map (their colour's alpha is a height): drawn whole, as before.
+  // CUT_REF: the reference of a material that gives none (51 of 14 maps; 64 is the commonest one given; the shader's own
+  // default was not read). CUT_WHOLE: a group with at least this share of its area passing is drawn whole.
+  var CUT_REF = 64, CUT_WHOLE = 0.998;
+  // {mask: the normal map's path, ref} of a group whose material asks for the cut-out and whose normal map is at hand
+  function cutOf(P, gr) {
+    var t = gr.tex, n = t.normalMap, r = parseInt(t['#alphaReference'], 10);
+    if (t['#alphaTestEnable'] !== 'true' || !t.diffuseMap || !n || !P.raw.resEntry(n)) return null;
+    return { mask: n.toLowerCase(), ref: isNaN(r) ? CUT_REF : Math.max(1, Math.min(255, r)) };
+  }
+  // the red channel of a stored level (texLevels' BC1 blocks) as {w, h, a: bytes}
+  function redOf(L) {
+    var w = L.w, h = L.h, a = new Uint8Array(w * h), P = new Float64Array(12), b = L.b;
+    for (var by = 0, p = 0; by < L.bh; by++) for (var bx = 0; bx < L.bw; bx++, p += 8) {
+      pal(b[p] | b[p + 1] << 8, b[p + 2] | b[p + 3] << 8, P);
+      var bits = (b[p + 4] | b[p + 5] << 8 | b[p + 6] << 16 | b[p + 7] << 24) >>> 0;
+      for (var t = 0; t < 16; t++) { var x = bx * 4 + (t & 3), y = by * 4 + (t >> 2); if (x < w && y < h) a[y * w + x] = Math.round(P[((bits >>> (2 * t)) & 3) * 3]); }
+    }
+    return { w: w, h: h, a: a };
+  }
+  // the share of a group's drawn area whose texels pass the reference (sampled about two texels apart; 1: nothing is cut);
+  // `use`: how often each texel was asked, added up
+  function cutShare(geo, gi, R, ref, use) {
+    var t = geo.tris[gi], u = geo.sets[t.rs].uv, tri = t.tri, pass = 0, all = 0;
+    if (!u) return 1;
+    for (var q = 0; q + 2 < tri.length; q += 3) {
+      var a = tri[q] * 2, b = tri[q + 1] * 2, c = tri[q + 2] * 2, x = u[a] * R.w, y = u[a + 1] * R.h;
+      var x1 = u[b] * R.w - x, y1 = u[b + 1] * R.h - y, x2 = u[c] * R.w - x, y2 = u[c + 1] * R.h - y, area = Math.abs(x1 * y2 - x2 * y1);
+      var n = Math.max(1, Math.min(48, Math.ceil(Math.max(Math.hypot(x1, y1), Math.hypot(x2, y2), Math.hypot(x2 - x1, y2 - y1)) / 2))), k = 0;
+      for (var i = 0; i < n; i++) for (var j = 0; j < n - i; j++) {
+        var s = (i + 1 / 3) / n, v = (j + 1 / 3) / n, tx = Math.floor(x + s * x1 + v * x2) % R.w, ty = Math.floor(y + s * y1 + v * y2) % R.h;
+        var o = (ty < 0 ? ty + R.h : ty) * R.w + (tx < 0 ? tx + R.w : tx);
+        if (R.a[o] >= ref) k++;
+        if (use) use[o]++;
+      }
+      all += area; pass += area * k / (n * (n + 1) / 2);
+    }
+    return all > 0 ? pass / all : 1;
+  }
+  // a red channel at another size: averaged where smaller, the nearest texel where larger
+  function resized(R, w, h) {
+    if (R.w === w && R.h === h) return R;
+    var a = new Float32Array(w * h), sx = R.w / w, sy = R.h / h, nx = Math.max(1, Math.round(sx)), ny = Math.max(1, Math.round(sy));
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var s = 0, X = Math.floor(x * sx), Y = Math.floor(y * sy);
+      for (var j = 0; j < ny; j++) for (var i = 0; i < nx; i++) s += R.a[Math.min(R.h - 1, Y + j) * R.w + Math.min(R.w - 1, X + i)];
+      a[y * w + x] = s / (nx * ny);
+    }
+    return { w: w, h: h, a: a };
+  }
+  // the value at or above which the share of R's texels (by their use U) is the nearest to `share`
+  function shareRef(R, U, share) {
+    var N = 4096, hist = new Float64Array(N), all = 0, sum = 0, best = N;
+    for (var i = 0; i < R.a.length; i++) { hist[Math.floor(R.a[i] * 16)] += U.a[i]; all += U.a[i]; }
+    var err = share * all;
+    for (var v = N - 1; v >= 0; v--) { if (!hist[v]) continue; sum += hist[v]; var e = Math.abs(sum - share * all); if (e < err) { err = e; best = v; } }
+    return best / 16;
+  }
+  // a colour block with the texels of `cut` (16 bits) transparent: BC1's 3-colour mode, the endpoints kept (the two mixed
+  // colours of a 4-colour block become their middle); nothing cut: opaque whatever its mode
+  function cutBlock(b, p, cut, out, o) {
+    var c0 = b[p] | b[p + 1] << 8, c1 = b[p + 2] | b[p + 3] << 8, four = c0 > c1, bits = (b[p + 4] | b[p + 5] << 8 | b[p + 6] << 16 | b[p + 7] << 24) >>> 0, v = 0;
+    if (cut === 0xffff) { for (var k = 0; k < 8; k++) out[o + k] = k < 4 ? 0 : 255; return; }
+    if (four && !cut) { for (k = 0; k < 8; k++) out[o + k] = b[p + k]; return; }
+    for (var t = 0; t < 16; t++) {
+      var i = (bits >>> (2 * t)) & 3;
+      if (cut >> t & 1) i = 3; else if (four) i = i > 1 ? 2 : 1 - i; else if (i === 3) i = 0;   // a 3-colour block's black, kept: its darker end
+      v |= i << (2 * t);
+    }
+    var e0 = four ? c1 : c0, e1 = four ? c0 : c1;
+    out[o] = e0 & 255; out[o + 1] = e0 >> 8; out[o + 2] = e1 & 255; out[o + 3] = e1 >> 8;
+    out[o + 4] = v & 255; out[o + 5] = v >>> 8 & 255; out[o + 6] = v >>> 16 & 255; out[o + 7] = v >>> 24;
+  }
+  // a tile's levels with the cut-out in them: the first by the material's own reference, each smaller one at the reference
+  // that keeps the first's share of passing texels, by the texels the groups draw (R.use) - the red channel averaged down
+  // against one fixed reference thins the leaves out or fills the gaps between them from level to level
+  function cutLevels(levels, R, ref) {
+    var U = { w: R.w, h: R.h, a: R.use || new Uint8Array(R.a.length).fill(1) }, pass = 0, all = 0, F = R;
+    for (var i = 0; i < R.a.length; i++) { all += U.a[i]; if (R.a[i] >= ref) pass += U.a[i]; }
+    return levels.map(function (L) {
+      F = resized(F, L.w, L.h); U = resized(U, L.w, L.h);
+      var at = F === R ? ref : shareRef(F, U, all ? pass / all : 1), out = new Uint8Array(L.b.length);
+      for (var by = 0, p = 0; by < L.bh; by++) for (var bx = 0; bx < L.bw; bx++, p += 8) {
+        var cut = 0;
+        for (var t = 0; t < 16; t++) if (F.a[Math.min(L.h - 1, by * 4 + (t >> 2)) * L.w + Math.min(L.w - 1, bx * 4 + (t & 3))] < at) cut |= 1 << t;
+        cutBlock(L.b, p, cut, out, p);
+      }
+      return { size: L.size, w: L.w, h: L.h, bw: L.bw, bh: L.bh, b: out };
+    });
+  }
+  MB.cutLevels = cutLevels; MB.redOf = redOf; MB.cutShare = cutShare;
+  // a red channel's texels below `ref` and those within `m` texels of one (wrapping: the texture repeats) as 0, the rest 255
+  function cutNear(R, ref, m) {
+    var w = R.w, h = R.h, a = new Uint8Array(w * h), o = new Uint8Array(w * h), win = 2 * m + 1;
+    for (var i = 0; i < a.length; i++) a[i] = R.a[i] < ref ? 1 : 0;
+    function pass(from, to, n, lines, step, next) {   // a sliding count along each line of n texels
+      for (var l = 0; l < lines; l++) {
+        var at = l * next, c = 0;
+        for (var k = -m; k <= m; k++) c += from[at + ((k % n + n) % n) * step];
+        for (var x = 0; x < n; x++) { to[at + x * step] = c ? 1 : 0; c += from[at + (x + m + 1) % n * step] - from[at + ((x - m) % n + n) % n * step]; }
+      }
+    }
+    if (w >= win && h >= win) { pass(a, o, w, h, 1, w); pass(o, a, h, w, w, 1); }
+    for (i = 0; i < a.length; i++) a[i] = a[i] ? 0 : 255;
+    return { w: w, h: h, a: a };
+  }
+  // the fewest tiles for the groups that cut (part[5]: {mask, ref, red}) and those that do not; sets part[1], the tile's key.
+  // Materials of one texture whose references cut all but the same texels (CUT_SAME of the texture apart) share the tile of
+  // the reference most groups use; the opaque groups of a texture draw from its cut tile where none of them comes near a
+  // cut texel (CUT_MARGIN texels), else the texture has its opaque tile beside it
+  var CUT_SAME = 0.01, CUT_MARGIN = 4;
+  function cutKeys(pending, geometry) {
+    var by = new Map();
+    pending.forEach(function (pd) { pd.parts.forEach(function (pt) { var p = pt[1].toLowerCase(); if (!by.has(p)) by.set(p, { cut: [], whole: [] }); by.get(p)[pt[5] ? 'cut' : 'whole'].push([pd, pt]); }); });
+    by.forEach(function (T) {
+      if (!T.cut.length) return;
+      var uses = new Map(), kept = [];
+      T.cut.forEach(function (x) { var c = x[1][5], k = c.mask + '|' + c.ref; if (!uses.has(k)) uses.set(k, { c: c, n: 0 }); uses.get(k).n++; });
+      Array.from(uses.values()).sort(function (a, b) { return b.n - a.n || a.c.ref - b.c.ref; }).forEach(function (u) {
+        var to = kept.filter(function (c) {
+          if (c.mask !== u.c.mask) return false;
+          var lo = Math.min(c.ref, u.c.ref), hi = Math.max(c.ref, u.c.ref), n = 0, a = c.red.a;
+          for (var i = 0; i < a.length; i++) if (a[i] >= lo && a[i] < hi) n++;
+          return n <= CUT_SAME * a.length;
+        })[0];
+        if (!to) kept.push(to = u.c);
+        u.to = to;
+      });
+      T.cut.forEach(function (x) { var pt = x[1], to = uses.get(pt[5].mask + '|' + pt[5].ref).to; pt[5] = to; pt[1] = pt[1] + '|' + to.mask + '|' + to.ref; });
+      if (!T.whole.length || kept.length !== 1) return;
+      var near = cutNear(kept[0].red, kept[0].ref, CUT_MARGIN);
+      if (T.whole.every(function (x) { return cutShare(geometry(x[0].vs), x[1][0], near, 1) >= 1; })) T.whole.forEach(function (x) { x[1][1] = T.cut[0][1][1]; });
+    });
+  }
   // the world area (over every placement: |det|^(2/3) of its matrix) and the texture-space area (in repeats, once per
   // placement) of each drawn texture's triangles in one model
   function textureAreas(P, pd, tiles) {
@@ -814,10 +969,10 @@
   }
   // the size (larger side, px) of the stored level whose density is nearest to `density` (TEXEL_DENSITY by default);
   // without areas: 64 px at TEXEL_DENSITY, scaled with the density
-  function tileSize(L, aw, au, density) {
+  function tileSize(L, aw, au, density, most) {
     var D = density || TEXEL_DENSITY, plain = 64 * D / TEXEL_DENSITY, best = null, err = Infinity;
     for (var l = 0; l < L.length; l++) {
-      if (L[l].size > TILE_MAX) continue;
+      if (L[l].size > (most || TILE_MAX)) continue;
       if (!(aw > 0 && au > 0)) { if (L[l].size <= plain) return L[l].size; best = L[l].size; continue; }
       var e = Math.abs(Math.log2(Math.sqrt(au * L[l].w * L[l].h / aw) / D));
       if (e < err - 1e-9) { err = e; best = L[l].size; }
@@ -825,31 +980,43 @@
     return best == null ? L[L.length - 1].size : best;
   }
   MB.tileSize = tileSize;
-  // shelf packing on the SLOT_MIN grid: slots by height, then width, then path; the narrowest width of ATLAS_WIDTHS
-  // (those within maxTexture) whose height does not exceed it, else the widest -> {w, h}, each tile's xy set
+  // shelf packing on the SLOT_MIN grid: slots by height, then width, then path, each into the smallest space left on the
+  // shelves so far that holds it (22.12: a lower tile left the shelf above it empty before), else on a new shelf; the width of ATLAS_WIDTHS (those within
+  // maxTexture) whose atlas is the smallest, the height no more than twice it (22.12: the narrowest no higher than wide
+  // before - never smaller), else the widest -> {w, h}, each tile's xy set
   function packTiles(tiles, maxTexture) {
     var list = Array.from(tiles.keys()).map(function (p) { var t = tiles.get(p); return { p: p, t: t, sw: Math.max(SLOT_MIN, t.levels[0].w), sh: Math.max(SLOT_MIN, t.levels[0].h) }; });
     list.sort(function (a, b) { return b.sh - a.sh || b.sw - a.sw || (a.p < b.p ? -1 : a.p > b.p ? 1 : 0); });
     var widths = ATLAS_WIDTHS.filter(function (w) { return w <= maxTexture; });
     if (!widths.length) widths = [Math.max(SLOT_MIN, Math.floor(maxTexture / SLOT_MIN) * SLOT_MIN)];
-    for (var k = 0; k < widths.length; k++) {
-      var W = widths[k], x = 0, y = 0, rowH = 0;
-      list.forEach(function (s) {
-        if (x + s.sw > W) { x = 0; y += rowH; rowH = 0; }
-        s.xy = [x, y]; x += s.sw; rowH = Math.max(rowH, s.sh);
+    function placed(W) {
+      var y = 0, free = [], xy = list.map(function (s) {   // free: [x, y, w, h] left on the shelves
+        var at = -1, fit = Infinity;
+        free.forEach(function (r, i) { if (r[2] >= s.sw && r[3] >= s.sh && r[2] * r[3] < fit) { fit = r[2] * r[3]; at = i; } });
+        var r = at < 0 ? [0, y, W, s.sh] : free.splice(at, 1)[0];
+        if (at < 0) y += s.sh;
+        if (r[2] > s.sw) free.push([r[0] + s.sw, r[1], r[2] - s.sw, s.sh]);
+        if (r[3] > s.sh) free.push([r[0], r[1] + s.sh, r[2], r[3] - s.sh]);
+        return [r[0], r[1]];
       });
-      var H = Math.max(SLOT_MIN, Math.ceil((y + rowH) / SLOT_MIN) * SLOT_MIN);
-      if (H <= W || k === widths.length - 1) { list.forEach(function (s) { s.t.xy = s.xy; }); return { w: W, h: H }; }
+      return { w: W, h: Math.max(SLOT_MIN, Math.ceil(y / SLOT_MIN) * SLOT_MIN), xy: xy };
     }
+    var best = null;
+    widths.forEach(function (W, k) {
+      var A = placed(W);
+      if ((A.h <= Math.min(2 * W, maxTexture) || k === widths.length - 1) && (!best || A.w * A.h < best.w * best.h)) best = A;
+    });
+    list.forEach(function (s, i) { s.t.xy = best.xy[i]; });
+    return { w: best.w, h: best.h };
   }
   // 23.11: the atlas within the renderer's largest texture (gl MAX_TEXTURE_SIZE, the page hands it; 4096 by default):
   // tiles chosen at TEXEL_DENSITY and packed; while the atlas would be larger, the density lowered by a factor of
   // sqrt(2) for the whole map, so that a map never fails to build for its atlas. tiles: Map(path -> {L: stored levels,
   // aw, au}) -> {w, h, density, max}; each tile's want, levels, xy set
-  function fitAtlas(tiles, maxTexture) {
+  function fitAtlas(tiles, maxTexture, tileMax) {   // tileMax(tile): the largest level it may take (TILE_MAX by default)
     var max = maxTexture > 0 ? maxTexture : 4096, D = TEXEL_DENSITY, packed;
     for (;;) {
-      tiles.forEach(function (t) { t.want = tileSize(t.L, t.aw, t.au, D); t.levels = bc1Levels(t.L, t.want, LEVELS); });
+      tiles.forEach(function (t) { t.want = tileSize(t.L, t.aw, t.au, D, tileMax && tileMax(t)); t.levels = bc1Levels(t.L, t.want, LEVELS); });
       packed = packTiles(tiles, max);
       if ((packed.w <= max && packed.h <= max) || D < 0.01) break;
       D /= Math.SQRT2;
@@ -891,11 +1058,21 @@
     }
     return pick ? { pick: pick, tried: tried } : null;
   }
-  function visualModels(P, objs, destr, arena, stats, maxTexture) {
+  // `far` (22.12): the map's backdrop - models of any size, the outland's own colour textures up to BACKDROP_TEX px, the rock
+  // shader's layers in the backdrop's sizes (a texture only it uses: a tile of ROCK_SPARE px, never drawn where it works)
+  var ROCK_SPARE = 64;
+  function visualModels(P, objs, destr, arena, stats, maxTexture, far) {
     var byprim = new Map();
     objs.forEach(function (o, key) { var p = o.k0; if (p && /\.primitives$/.test(p) && !skipPath(p)) { var pk = o.ruin ? p + '|ruin' : p; if (!byprim.has(pk)) byprim.set(pk, []); byprim.get(pk).push([key, o]); } });
-    var tiles = new Map(), pending = [], rocks = new Rocks(P);
-    function want(path) { if (!tiles.has(path)) tiles.set(path, { want: 0, aw: 0, au: 0 }); }
+    var tiles = new Map(), pending = [], rocks = far ? new Rocks(P, BACKDROP_ROCK, BACKDROP_MASK) : new Rocks(P), reds = new Map();
+    function want(key, path, cut) { if (!tiles.has(key)) tiles.set(key, { path: path, cut: cut, want: 0, aw: 0, au: 0 }); }
+    // 22.12: the cut-out of a group (cutOf) with its red channel, null when nothing of what it draws is cut
+    function cutting(vs, gr, gi) {
+      var c = cutOf(P, gr); if (!c) return null;
+      if (!reds.has(c.mask)) { var L = P.get('tex', c.mask, null, function (data) { return texLevels(data, c.mask); }); if (L) { L = redOf(L[0]); L.use = new Uint32Array(L.a.length); } reds.set(c.mask, L || null); }
+      c.red = reds.get(c.mask);
+      return c.red && cutShare(lodGeometry(P, vs), gi, c.red, c.ref, c.red.use) < CUT_WHOLE ? c : null;
+    }
     byprim.forEach(function (items) {
       var ruin = !!items[0][1].ruin, prim = items[0][1].k0, stem = prim.slice(0, prim.lastIndexOf('.'));
       if (!P.raw.resEntry(stem + '.visual_processed')) { stats['no visual'] = (stats['no visual'] || 0) + 1; return; }
@@ -903,18 +1080,19 @@
       var geo = lodGeometry(P, c0.pick.vs), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       geo.tris.forEach(function (t) { var S = geo.sets[t.rs].pos; for (var i = 0; i < S.length; i++) { var k = i % 3; if (S[i] < lo[k]) lo[k] = S[i]; if (S[i] > hi[k]) hi[k] = S[i]; } });
       var dx = f(hi[0] - lo[0]), dy = f(hi[1] - lo[1]), dz = f(hi[2] - lo[2]), diag = f(Math.sqrt(f(f(f(dx * dx) + f(dy * dy)) + f(dz * dz))));
-      if (diag > 400) { stats['outland giant skipped'] = (stats['outland giant skipped'] || 0) + 1; return; }
+      if (diag > 400 && !far) { stats['outland giant skipped'] = (stats['outland giant skipped'] || 0) + 1; return; }
       var ch = chooseLod(P, stem, diag, items.length), vs = ch.pick.vs;
       var d = destr[stem.toLowerCase()] || {}, mods = d.modules || {}, parts = [];
       ch.pick.info.groups.forEach(function (gr, gi) {
         var tex = textureOf(P, gr);
         if (!tex || gr.fx.toLowerCase().indexOf('distortion') >= 0) { stats['groups without texture'] = (stats['groups without texture'] || 0) + 1; return; }
-        want(tex);
+        var cut = cutting(vs, gr, gi);
         // 19.11 (round 11): a group drawn by the rock shader whose render set has a second texcoord stream
         var rm = null;
         if (gr.fx.toLowerCase().indexOf(ROCK_FX) >= 0 && lodGeometry(P, vs).sets[gr.rs].uv2) rm = rocks.material(gr);
-        parts.push([gi, tex, ruin ? MOD_WHOLE_REMAINS : moduleOf(gr.material, mods), rm]);
+        parts.push([gi, tex, ruin ? MOD_WHOLE_REMAINS : moduleOf(gr.material, mods), rm, !!cut, cut]);
       });
+      parts = parts.filter(function (p) { return !p[4]; }).concat(parts.filter(function (p) { return p[4]; }));   // the cut groups last (rec.cutAt)
       if (!parts.length) { stats['models without textured groups'] = (stats['models without textured groups'] || 0) + 1; return; }
       pending.push({ prim: prim, items: items, vs: vs, tried: ch.tried, parts: parts, d: d, ruin: ruin });
     });
@@ -922,15 +1100,19 @@
     // the world and texture-space areas of its triangles over every placement, then the stored mip level nearest to the
     // density (no larger than TILE_MAX). Before, every tile was 64 or 128 px whatever it covered: a house's baked texture
     // got 1 px per metre beside the 30 of its neighbour's tiled walls.
+    cutKeys(pending, function (vs) { return lodGeometry(P, vs); });
+    pending.forEach(function (pd) { pd.parts.forEach(function (pt) { want(pt[1], pt[1].split('|')[0], pt[5]); if (pt[5]) tiles.get(pt[1]).cut = pt[5]; if (pt[3] == null) tiles.get(pt[1]).drawn = true; }); });
     pending.forEach(function (pd) { textureAreas(P, pd, tiles); });
     var bad = 0, sizes = {};
-    tiles.forEach(function (t, path) {
-      var L = P.get('tex', path, null, function (data) { return texLevels(data, path); });
-      if (!L) { tiles.delete(path); bad++; return; }
+    tiles.forEach(function (t, key) {
+      t.big = !!far && t.path.toLowerCase().indexOf(BACKDROP_OWN) === 0;
+      var L = P.get('tex', t.path, t.big ? BACKDROP_TEX : null, function (data) { return texLevels(data, t.path); });
+      if (!L) { tiles.delete(key); bad++; return; }
       t.L = L;
     });
     stats['textures unreadable'] = bad;
-    var packed = fitAtlas(tiles, maxTexture), W = packed.w, H = packed.h;
+    var packed = fitAtlas(tiles, maxTexture, far && function (t) { return !t.drawn ? ROCK_SPARE : t.big ? BACKDROP_TEX : TILE_MAX; }), W = packed.w, H = packed.h;
+    tiles.forEach(function (t) { if (t.cut) { t.levels = cutLevels(t.levels, t.cut.red, t.cut.ref); stats['atlas cut tiles'] = (stats['atlas cut tiles'] || 0) + 1; } });
     tiles.forEach(function (t) { delete t.L; var k = t.levels[0].w + 'x' + t.levels[0].h; sizes[k] = (sizes[k] || 0) + 1; });
     stats['texel density (px per metre)'] = +packed.density.toFixed(2); stats['atlas tile sizes'] = sizes;
     if (packed.density < TEXEL_DENSITY) {
@@ -949,10 +1131,11 @@
     function rect(p) { var t = tiles.get(p); return [f(t.xy[0] / W), f(t.xy[1] / H), f(t.levels[0].w / W), f(t.levels[0].h / H)]; }
     var recs = [], index = new Map(), ax0 = arena[0], az0 = arena[1], ax1 = arena[2], az1 = arena[3];
     pending.forEach(function (pd) {
-      var geo = lodGeometry(P, pd.vs), info = lodInfo(P, pd.vs), Ps = [], Us = [], Rs = [], Ms = [], Is = [], base = 0, nv = 0, ni = 0;
+      var geo = lodGeometry(P, pd.vs), info = lodInfo(P, pd.vs), Ps = [], Us = [], Rs = [], Ms = [], Is = [], base = 0, nv = 0, ni = 0, cutAt = -1;
       pd.parts.forEach(function (pt) {
         var tex = pt[1]; if (!tiles.has(tex)) return;
         var gr = info.groups[pt[0]], tri = geo.tris[pt[0]].tri, set = geo.sets[gr.rs];
+        if (pt[4] && cutAt < 0) cutAt = ni;
         var used = Array.from(new Set(tri)).sort(function (a, b) { return a - b; }), remap = new Map();
         used.forEach(function (u, i) { remap.set(u, i); });
         Ps.push({ set: set, used: used, rm: pt[3] }); Rs.push(rect(tex)); Ms.push([pt[2], used.length]);
@@ -988,6 +1171,10 @@
         rects: rects.map(function (r) { return r.map(function (x) { return pyRound(x, 6); }); }), i: I, i32: nv >= 65536, m: mats,
         collision: pd.items.some(function (it) { return !!it[1].havok; }), destructible: pd.d.kind || null };
       rec.nrm = storedNormals(q, I);
+      if (cutAt >= 0) {   // 22.12: the indices from here on draw the cut groups (the page's cut-out material, both sides)
+        rec.cutAt = cutAt;
+        stats['cut models'] = (stats['cut models'] || 0) + 1; stats['cut instances'] = (stats['cut instances'] || 0) + pd.items.length;
+      }
       if (Mi.some(function (x) { return x !== 0; })) rec.mod = Mi;
       if (pd.ruin) { rec.ruin = 1; stats['scenario ruin models'] = (stats['scenario ruin models'] || 0) + 1; }
       var allRock = nv > 0, anyRock = false;
@@ -1008,6 +1195,9 @@
     Object.keys(rocks.stats).forEach(function (k) { stats['rocks: ' + k] = rocks.stats[k]; });
     return { recs: recs, atlas: atl, index: index };
   }
+  // the visual records and the atlas of a few objects alone (tests/test_object_cutout.cjs): objs - Map(key -> {k0: the
+  // .primitives path, t: a 4 x 4 placement})
+  MB.objectModels = function (raw, objs, maxTexture, cache) { var stats = {}, V = visualModels(new Products(raw, cache), objs, {}, [-500, -500, 500, 500], stats, maxTexture); V.stats = stats; return V; };
   // u16 over the float32 range (objects_visual: (P - lo) / rng * 65535 in float32, np.round)
   // A RECORD'S VERTEX NORMALS AS THE PAGE DREW THEM (23.11): the page's positions (playback.js deq: min + q / 65535 * range, in
   // float32) and three.js's computeVertexNormals (each triangle's cb x ab added to its corners, then normalised), stored as
@@ -1055,13 +1245,14 @@
     if (p.indexOf('bridge') >= 0 || p.indexOf('rail') >= 0 || p.indexOf('road') >= 0 || p.indexOf('pier') >= 0) return 3;
     return 4;
   }
-  function physicalObjects(S, bit, box) {
+  function physicalObjects(S, bit, box, only) {   // only(primitives path): those alone (the backdrop's, 22.12)
     var objs = new Map(), I = S.bsmi, x0 = box[0], z0 = box[1], x1 = box[2], z1 = box[3];
     for (var n = 0; n < I.n; n++) {
       var tx = I.t[n * 16 + 12], tz = I.t[n * 16 + 14];
       if (!((I.vis[n] >>> bit) & 1 && x0 <= tx && tx <= x1 && z0 <= tz && tz <= z1)) continue;
       var m = I.model[n], ph = S.bsmo.prim[m], hh = S.bsmo.havok[m];
       var prim = S.st.has(ph) ? S.st.get(ph) : null, hav = hh ? (S.st.has(hh) ? S.st.get(hh) : null) : null;
+      if (only && !only(prim)) continue;
       var k0 = prim || hav, ruin = ruinRow(S, n), key = (ruin ? 'ruin|' : '') + String(k0) + '|' + key2(I.t, n);
       var o = objs.get(key);
       if (!o) { o = { havok: null, t: Array.prototype.slice.call(I.t, n * 16, n * 16 + 16), bsmi: [], k0: k0, ruin: ruin }; objs.set(key, o); }
@@ -1397,8 +1588,83 @@
     return { trees: { kinds: kinds, groups: out, stats: stats }, treeRef: treeRef, kindKeys: kindKeys };
   }
 
+  // ---------------------------------------------------------------- the backdrop (22.12.2026, the user's Lakeville)
+  // The game stands its own mountains round the map (BACKDROP: outland models of up to 22 km) and the far forest on them: flat
+  // cards, 23 a model, whose models lie on the map's ground, on its edge and beyond it alike. A CARD goes by what is under its
+  // foot (the middle of its lower edge): no more than SEAT_REACH m above the map's own terrain - it stays with the map's
+  // objects (M.visual, drawn always); else it stands on the mountains and goes with them to M.backdrop, which the page draws with the
+  // far relief alone. Each part of a model's placements is one baked record (one placement, positions in game axes).
+  var SEAT_REACH = 3;
+  var UNIT = [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0];
+  // the ground's height at (x, z) on the built terrain grid (bilinear), or null beyond it
+  function gridHeight(t, x, z) {
+    var a = (x - t.x0) / t.cell, b = (z - t.z0) / t.cell; if (!(a >= 0 && b >= 0 && a <= t.nx - 1 && b <= t.nz - 1)) return null;
+    var i = Math.min(t.nx - 2, Math.floor(a)), j = Math.min(t.nz - 2, Math.floor(b)), u = a - i, v = b - j, h = t.heights, q = j * t.nx + i;
+    return t.hmin + ((h[q] * (1 - u) + h[q + 1] * u) * (1 - v) + (h[q + t.nx] * (1 - u) + h[q + t.nx + 1] * u) * v) / 100;
+  }
+  // the cards of a record (visualModels'): triangles joined by a common corner -> [[index of rec.i, ...], ...]
+  function cardsOf(rec) {
+    var of = [], at = new Map(), cards = [];
+    for (var q = 0; q < rec.i.length; q += 3) {
+      var ks = [0, 1, 2].map(function (c) { var v = rec.i[q + c] * 3; return rec.p[v] + ',' + rec.p[v + 1] + ',' + rec.p[v + 2]; }), to = null;
+      ks.forEach(function (k) { var c = at.get(k); if (c === undefined) return; while (of[c] !== c) c = of[c]; if (to === null) to = c; else of[Math.max(c, to)] = to = Math.min(c, to); });
+      if (to === null) { to = cards.length; of.push(to); cards.push([]); }
+      ks.forEach(function (k) { at.set(k, to); }); cards[to].push(q);
+    }
+    cards.forEach(function (c, n) { var r = n; while (of[r] !== r) r = of[r]; if (r !== n) { cards[r] = cards[r].concat(c); cards[n] = null; } });
+    return cards.filter(Boolean);
+  }
+  // the cards of rec for which want(foot [x, y, z], k its placement) holds, over all its placements, as one record; null: none
+  function bakeCards(rec, want) {
+    var cards = cardsOf(rec), pos = [], src = [], I = [], n = 0;
+    for (var k = 0; k < rec.n; k++) {
+      var m = rec.m.subarray(k * 12, k * 12 + 12);
+      cards.forEach(function (c) {
+        var own = new Map(), tri = [], low = [];
+        c.forEach(function (q) { for (var j = 0; j < 3; j++) { var v = rec.i[q + j]; if (!own.has(v)) own.set(v, own.size); tri.push(own.get(v)); } });
+        var P = Array.from(own.keys()).map(function (v) {
+          var p = [0, 1, 2].map(function (a) { return rec.pmin[a] + rec.p[v * 3 + a] / 65535 * rec.prange[a]; });
+          return [0, 1, 2].map(function (a) { return p[0] * m[a] + p[1] * m[3 + a] + p[2] * m[6 + a] + m[9 + a]; });
+        });
+        P.slice().sort(function (a, b) { return a[1] - b[1]; }).forEach(function (p) {   // the two lowest corners
+          if (low.length < 2 && !low.some(function (o) { return Math.hypot(o[0] - p[0], o[1] - p[1], o[2] - p[2]) < 0.05; })) low.push(p);
+        });
+        if (!want([0, 1, 2].map(function (a) { return (low[0][a] + low[low.length - 1][a]) / 2; }), k)) return;
+        n++;
+        tri.forEach(function (t) { I.push(src.length + t); });
+        P.forEach(function (p) { pos.push(p[0], p[1], p[2]); }); own.forEach(function (_, v) { src.push(v); });
+      });
+    }
+    if (!n) return null;
+    var q = quant32(Float32Array.from(pos), 3, f(1e-4)), idx = src.length < 65536 ? Uint16Array.from(I) : Uint32Array.from(I);
+    var pick = function (a, w) { var o = new a.constructor(src.length * w); src.forEach(function (v, i) { for (var c = 0; c < w; c++) o[i * w + c] = a[v * w + c]; }); return o; };
+    var out = Object.assign({}, rec, { n: 1, nv: src.length, nt: idx.length / 3, pmin: q.min, prange: q.range, p: q.q, uv: pick(rec.uv, 2), tile: pick(rec.tile, 1),
+      i: idx, i32: src.length >= 65536, m: Float32Array.from(UNIT), nrm: storedNormals(q, idx), cards: n });
+    if (rec.out && Array.from(rec.out).every(Boolean)) out.out = Uint8Array.of(1); else delete out.out;
+    if (rec.cutAt != null) out.cutAt = 0;
+    return out;
+  }
+  // the map's records without the cards that stand on the mountains, and the backdrop's: { visual, atlas, stats }
+  function backdropOf(P, S, bit, B, terrain, arena, vis, objs, stats, maxTexture) {
+    var seated = function (p) { var h = gridHeight(terrain, p[0], p[2]); return h !== null && p[1] - h <= SEAT_REACH; }, forest = function (o) { return inFolders(o.k0, B.forest); };
+    // the forest's records of V replaced by their cards that want(foot, the placement's key); a record left empty goes
+    function bake(V, placed, want, count) {
+      var recs = new Map(), to = [], kept = [];
+      placed.forEach(function (o, key) { var r = forest(o) && V.index.get(key); if (r) { if (!recs.has(r[0])) recs.set(r[0], []); recs.get(r[0])[r[1]] = key; } });
+      V.recs.forEach(function (r, i) { var b = recs.has(i) ? bakeCards(r, function (p, k) { return want(p, recs.get(i)[k]); }) : r; to[i] = b ? kept.length : -1; if (b) kept.push(b); if (b && recs.has(i)) stats[count] = (stats[count] || 0) + b.cards; });
+      V.recs = kept;
+      V.index.forEach(function (r, key) { if (to[r[0]] < 0 || recs.has(r[0])) V.index.delete(key); else r[0] = to[r[0]]; });
+    }
+    var all = physicalObjects(S, bit, [-Infinity, -Infinity, Infinity, Infinity], function (prim) { return inFolders(prim, B.mountains.concat(B.forest)); });
+    bake(vis, objs, seated, 'forest cards on the terrain');
+    var own = {}, V = visualModels(P, all, {}, arena, own, maxTexture, true);
+    bake(V, all, function (p, key) { return !(objs.has(key) && seated(p)); }, 'forest cards of the backdrop');
+    stats['backdrop models'] = V.recs.length; stats['backdrop triangles'] = V.recs.reduce(function (s, r) { return s + r.nt * r.n; }, 0);
+    return { visual: V.recs, atlas: V.atlas, stats: own };
+  }
+
   // ---------------------------------------------------------------- the objects, plants and lookup of one gameplay
-  MB.buildObjects = function (raw, opts, box, arenaBox, bit, times) {
+  MB.buildObjects = function (raw, opts, box, arenaBox, bit, times, terrain) {
     var P = new Products(raw, opts.cache), t = now();
     var S = { st: strings(raw.get('space.bin/BWST')), bsmi: bsmi(raw.get('space.bin/BSMI')), bsmo: bsmo(raw.get('space.bin/BSMO')), sptr: sptr(raw.get('space.bin/SpTr')) };
     scenarioRows(raw, S);
@@ -1406,12 +1672,16 @@
     var destr = P.get('destr', 'scripts/destructibles.xml', null, function (d) { return destructibles(d); }) || {};
     var bush = P.get('bush', 'vegetation/bushes.xml', null, function (d) { return bushNames(d); }) || [];
     times.spaceAndTables = now() - t; t = now();
-    var objs = physicalObjects(S, bit, box), ostats = {}, vstats = {};
+    var B = BACKDROP[raw.manifest.arena];   // 22.12: the mountains are the backdrop's alone
+    var objs = physicalObjects(S, bit, box, B && function (prim) { return !inFolders(prim, B.mountains); }), ostats = {}, vstats = {};
     times.physicalObjects = now() - t; t = now();
     var col = collisionRecords(P, objs, destr, arenaBox, ostats);
     times.havok = now() - t; t = now();
     var vis = visualModels(P, objs, destr, arenaBox, vstats, opts.maxTexture);
     times.visual = now() - t; t = now();
+    // where the models stood, for the light map and the minimap (below): the backdrop bakes some into one placement
+    var places = vis.recs.map(function (r) { return { name: r.name, pmin: r.pmin, prange: r.prange, m: r.m }; }), backdrop = null;
+    if (B) { backdrop = backdropOf(P, S, bit, B, terrain, arenaBox, vis, objs, vstats, opts.maxTexture); times.backdrop = now() - t; t = now(); }
     var link = { linked: 0, 'not linked': 0 };
     col.recs.forEach(function (rec) {
       var refs = rec._keys.map(function (k) { return vis.index.get(k) || null; }); delete rec._keys;
@@ -1430,9 +1700,9 @@
       scenario: scenarioLookup(S, objs, col, vis), carry: col.carry };
     // the placements the light map's footprints and the minimap white balance read (light5c.masks, ground5.fit_to_minimap)
     var placements = { kinds: pl.trees.kinds.map(function (k) { return k.crown; }), groups: pl.trees.groups.map(function (g) { return { kind: g.kind, m: g.m }; }),
-      visual: vis.recs.map(function (r) { return { name: r.name, pmin: r.pmin, prange: r.prange, m: r.m }; }) };
+      visual: places };
     times.lookup = now() - t;
-    return { objects: col.recs, visual: vis.recs, atlas: vis.atlas, visualStats: vstats, collisionStats: ostats, trees: pl.trees, kindKeys: pl.kindKeys, lookup: lookup, placements: placements };
+    return { objects: col.recs, visual: vis.recs, atlas: vis.atlas, visualStats: vstats, collisionStats: ostats, trees: pl.trees, kindKeys: pl.kindKeys, lookup: lookup, placements: placements, backdrop: backdrop };
   };
   // build.build_destruction with the map's lookup: destroyed items [t, initial, chunk id, kind, tuple] -> page events
   // (28.11: and byItem, each item's own event or null; `extra` - the explosion-list objects, below);

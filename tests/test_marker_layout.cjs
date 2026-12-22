@@ -30,4 +30,18 @@ ok(/line\(fit\(tileOf\(r\)\.name \|\| '', W - 4 \* k\), L\.name\.y \* k, col\.na
 const grey = (n) => (new RegExp('(?:var |, )' + n +" = 'rgba\\(225,228,232,([\\d.]+)\\)'").exec(src) || [])[1];
 ok(/L\.num\.y \* k, MARKER_NUM\)/.test(draw) && /L\.nick\.y \* k, MARKER_NICK\)/.test(draw) && grey('MARKER_NUM') === '.72' && +grey('MARKER_NICK') > 0.72,
   'the number in the nickname\'s light grey at the bar\'s middle; the nickname a little stronger');
+// 22.12 (the user: whose wreck it is): over a wreck the player and the vehicle, quieter, with no HP bar and no number; the
+// mark stays on when the vehicle dies
+{
+  const drawn = (dead) => {
+    const calls = [], ctx = { globalAlpha: 1, clearRect() {}, strokeText() {}, measureText: () => ({ width: 1 }), fillText(t) { calls.push([t, ctx.globalAlpha]); }, fillRect() { calls.push(['rect', ctx.globalAlpha]); } };
+    const g = { MARKER_W: 104, MARKER_PX: 3, MARKER_COL: { enemy: { name: 'n', bar: 'b' } }, MARKER_NICK: 'k', MARKER_NUM: 'u', markerLayout: box.markerLayout, tileOf: () => ({ name: 'Tank' }), maxHp: () => 100, cssColour: () => '.55' };
+    vm.runInNewContext(draw + '\nthis.drawMarker = drawMarker;', g);
+    g.drawMarker({ canvas: { width: 1, height: 1, getContext: () => ctx }, role: 'enemy', dead, v: { player: 'Nick' } }, dead ? 0 : 50);
+    return calls;
+  };
+  ok(JSON.stringify(drawn(true)) === JSON.stringify([['Nick', 0.55], ['Tank', 0.55]]), 'a wreck: the two names alone, quieter', drawn(true));
+  ok(drawn(false).length === 5 && drawn(false).every((c) => c[1] === 1), 'alive: as before', drawn(false));
+  ok(!/bar\.visible = [^;]*r\.dead/.test(src), 'no place hides the mark of a dead vehicle');
+}
 console.log('test_marker_layout: ' + checks + ' checks passed');
