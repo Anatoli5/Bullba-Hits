@@ -101,7 +101,8 @@ const dist = (p, q) => Math.hypot(p.x - q[0], p.y - q[1], p.z - q[2]);
         const td = deathOf(r.v);
         if (td != null && t >= td + 0.2 && !hpBad[r.v.id]) { const hp = rowHp(box, r); if (hp > 0) hpBad[r.v.id] = name + ' ' + r.v.id + ' ' + r.v.type + ': dead at ' + td.toFixed(1) + ' s, its row shows ' + hp + ' HP at ' + t.toFixed(1) + ' s'; }
         // (b) not drawn (beyond the draw range, not seen): the follow has no place - the camera stays, nothing drawn there
-        // (the user 23.11: never fly to a minimap or last-seen place)
+        // (the user 23.11: never fly to a minimap or last-seen place; since 22.12 its ghost stands there and takes the camera -
+        // this page runs without ghosts, as with both their settings off; with them: test_ghosts.cjs)
         if (i % 10 || r.visible) return;
         const p = box.followPoint(r);
         if (p) { const f = farBad[r.v.id] || (farBad[r.v.id] = { n: 0, first: t, d: 0 }); f.n++; }

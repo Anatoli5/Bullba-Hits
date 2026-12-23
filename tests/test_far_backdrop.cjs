@@ -158,12 +158,12 @@ ok('the sky\'s haze: a third of the density at the slider\'s degrees, whatever t
   const cfg = { ar: [-500, -500, 500, 500], y0: 0 };
   assert.deepStrictEqual(S.fogAt(cfg, [2400, 100, 0], FF(Object.assign({}, his, { fogSky: 12 }))), S.fogAt(cfg, [2400, 100, 0], FF(Object.assign({}, his, { fogSky: 30 }))), 'the ground fog the same');
 });
-ok('the starting values are the user\'s tuned 1.45 fog; the switch, the sky choice and the far relief stay off', () => {
+ok('the starting values are the user\'s tuned 1.45 fog; the switch and the sky choice stay off', () => {
   assert.deepStrictEqual([S.FOG.def, S.FOG_START.def, S.FOG_GRAD.def, S.FOG_HEIGHT.def, S.FOGB.def, S.BRIGHT.def, S.RAISE.def, S.MIX.def], [0.91, 0, 100, 210, 0.55, 0.65, 0, 1]);
   [S.FOG, S.FOG_START, S.FOG_GRAD, S.FOG_HEIGHT, S.FOGB, S.BRIGHT, S.RAISE, S.MIX, S.FOG_SKY, S.HAZE_K].forEach(R => {
     const i = (R.def - R.min) / R.step; assert.ok(Math.abs(i - Math.round(i)) < 1e-9 && R.def >= R.min && R.def <= R.max, JSON.stringify(R));
   });
-  assert.ok(/<input type="checkbox" id="sw-surround">/.test(html) && /<input type="checkbox" id="sw-far">/.test(html) && /<option value="off" selected>off<\/option>/.test(html), 'by default only the map');
+  assert.ok(/<input type="checkbox" id="sw-surround">/.test(html) && /<input type="checkbox" id="sw-far" checked>/.test(html) && /<option value="off" selected>off<\/option>/.test(html), 'by default only the map');
   // every tooltip's "(default)" names sky.js's starting value
   [['rng-fog', S.FOG], ['rng-fog-start', S.FOG_START], ['rng-fog-grad', S.FOG_GRAD], ['rng-fog-height', S.FOG_HEIGHT], ['rng-fog-sky', S.FOG_SKY], ['rng-fog-bright', S.FOGB],
     ['rng-sky-bright', S.BRIGHT], ['rng-sky-hor', S.RAISE], ['rng-sky-mix', S.MIX], ['rng-haze-k', S.HAZE_K]].forEach(([id, R]) => {
@@ -191,7 +191,7 @@ ok('the map\'s haze: "everywhere" counts the whole ray as 1.44 did, more than "m
   assert.ok(/<div class="srow sub"><label title="Haze reach&#10;[^"&]+\.&#10;• [^"]*">reach <select id="sel-haze-reach"><option value="map" selected>map only<\/option><option value="all">everywhere<\/option><\/select>/.test(html), 'reach: map only by default');
   assert.ok(/everywhere: [^"]*a camera far out past the border sees the map through/.test(html), 'its drawback said in a tooltip point');
   assert.ok(/\$\('sel-haze-reach'\)\.disabled = \$\('rng-haze-k'\)\.disabled = !hazeOn;/.test(js), 'disabled while the haze is off');
-  assert.ok(/BullbaSky\.setMap\(FOG_U, \{ haze: hazeOn, reach: \$\('sel-haze-reach'\)\.value === 'all', k: skySlider\('rng-haze-k', BullbaSky\.HAZE_K\), far: farOn \}\);/.test(js));
+  assert.ok(/BullbaSky\.setMap\(FOG_U, \{ haze: hazeOn, reach: \$\('sel-haze-reach'\)\.value === 'all', k: skySlider\('rng-haze-k', BullbaSky\.HAZE_K\) \* \(skyOn \|\| !FOG_CFG \? 1 : BullbaSky\.hazeOnBlack\(FOG_CFG\.E, FOG_CFG\.y0\)\), far: farOn \}\);/.test(js));
 });
 
 // ---------------------------------------------------------------- the page's controls and the settings store
@@ -223,7 +223,7 @@ ok('Settings > Surroundings: the sky\'s and the fog\'s sliders with sky.js\'s ra
     /Object\.keys\(T\.ShaderLib\)\.forEach\(function \(k\) \{ Object\.assign\(T\.ShaderLib\[k\]\.uniforms, FOG_U\); \}\);/.test(js), 'the chunk reads the shared uniforms');
   assert.ok(js.indexOf('var FOG_U = BullbaSky.uniforms();') < js.indexOf('function setupHaze()'), 'given before any program is made');
   assert.ok(/vec4 a = sfAt\( c, w \); col = mix\( col, a\.yzw, a\.x \);/.test(js), 'the fog in its layers\' colour');
-  assert.ok(/vec3 behind = sfBehind\( normalize\( w \) \);/.test(js) && /if \( uSfMap\.x > 0\.5 \) col = mix\( col, behind, 1\.0 - exp\( - hazeOD\( c, w, uSfMap\.y, uSfMap\.z \) \) \)/.test(js), 'the haze into what lies behind');
+  assert.ok(/vec3 behind = sfBehind\( normalize\( w \) \);/.test(js) && /else if \( uSfMap\.x > 0\.5 \) col = mix\( col, behind, 1\.0 - exp\( - hazeOD\( c, w, uSfMap\.y, uSfMap\.z \) \) \)/.test(js), 'the haze into what lies behind');
   // the sky sphere: the look's haze band
   assert.ok(/sc \*= uSkyB;/.test(js) && /gl_FragColor = vec4\( sfSky\( sc, vec3\( sd\.x, sd\.y, - sd\.z \) \), 1\.0 \);/.test(js), 'the sphere under the haze band');
   assert.strictEqual((js.match(/BullbaSky\.FOG_GLSL\(FOG_CFG\)/g) || []).length, 2, 'the one fog in both shaders');
@@ -252,37 +252,41 @@ ok('top line: the surroundings switch, off by default; the sky choice off / draw
   assert.deepStrictEqual(o.map(x => x.value), ['off', 'drawn', 'game']);
   assert.deepStrictEqual(o.filter(x => x.selected).map(x => x.value), ['off']);
   const sur = html.indexOf('id="set-surroundings"'), sky = html.indexOf('id="sel-sky"');
-  assert.ok(sky > sur && sky < html.indexOf('id="sw-far"') && sky < html.indexOf('id="rng-fog"'), 'the first row of Surroundings');
+  assert.ok(sky > sur && sky < html.indexOf('id="rng-fog"'), 'the first row of Surroundings');
   assert.ok(!/id="sw-sky"/.test(html) && !/\$\('sw-sky'\)/.test(js), 'no sky checkbox left');
   assert.ok(/#sw-surround, #rng-foliage/.test(js) && !/#sel-sky, #rng-foliage/.test(js), 'the store keeps the switch (the choice inside #settings)');
   assert.ok(/\$\('sw-surround'\)\.onchange = function \(\) \{ if \(skyMesh\) applySky\(\); \};/.test(js), 'handled');
   // off: no sky, no fog, no far relief - and so no far pass (fitDepth: no sky, no layer on)
-  assert.ok(/skyMode = o\.mode; skyOn = skyMode !== 'off';/.test(js) && /farOn = sur && o\.far && farLayers\.length > 0;/.test(js) && /on: sur/.test(js), 'the switch gates all three');
+  assert.ok(/skyMode = o\.mode; skyOn = skyMode !== 'off';/.test(js) && /farOn = sur && \$\('sw-far'\)\.checked && farLayers\.length > 0;/.test(js) && /on: sur/.test(js), 'the switch gates all three');
   assert.ok(/sky: !!\(skyMesh && skyOn\)/.test(js) && /on: farOn \}/.test(js), 'the depth split sees only what is shown');
   // 29.11 after 1.44 (the user): the "?" no longer lists the top line's elements - in help mode each explains itself on a click
   assert.ok(/<label title="Surroundings[^"]*"><input type="checkbox" id="sw-surround">/.test(html), 'help mode explains it on a click (its own words)');
   assert.ok(html.indexOf('playback/sky.js') > 0 && html.indexOf('playback/sky.js') < html.indexOf('playback/playback.js'), 'sky.js before playback.js');
 });
-ok('Settings: the outside extent beside the outside look, 60 m by default', () => {
+ok('Settings: the outside extent in the block Load, 60 m by default', () => {
   const o = options('sel-extent');
   assert.deepStrictEqual(o.map(x => x.value), ['border', 'chunks']);
   assert.deepStrictEqual(o.filter(x => x.selected).map(x => x.value), ['border']);
-  // 29.11 after 1.43 (Settings in blocks): its own row "how far" right under the outside look, both in Settings > Map
-  const a = html.indexOf('id="sel-outside"'), b = html.indexOf('id="sel-extent"'), map = html.indexOf('id="set-map"'), lab = html.lastIndexOf('<label', b);
-  assert.ok(map > 0 && a > map && b > a && html.indexOf('</label>', a) < lab && html.slice(lab, b).indexOf('how far') > 0 && html.indexOf('</section>', map) > b, 'in Map, its own row under the outside look');
+  // 22.12: with every control that has a load of its own, in Settings > Load, named by itself
+  const b = html.indexOf('id="sel-extent"'), load = html.indexOf('id="set-load"'), lab = html.lastIndexOf('<label', b);
+  assert.ok(load > 0 && b > load && html.slice(lab, b).indexOf('beyond the border') > 0 && html.indexOf('</section>', load) > b, 'in Load, its own row');
   assert.ok(/extent: settingStore\.peek\(\$\('sel-extent'\)\) === 'chunks'/.test(js), 'the map asked for with the stored extent');
 });
-ok('Settings: the far relief switch in Surroundings under the sky choice, off by default, remembered, its tooltip marked experimental', () => {
+ok('Settings: the far relief switch in the block Load, on by default (22.12: cheap), remembered, its tooltip marked experimental', () => {
   const m = /<label title="([^"]*)"><input type="checkbox" id="sw-far"( checked)?> far relief<\/label>/.exec(html);
-  assert.ok(m, 'the switch'); assert.ok(!m[2], 'off by default');
+  assert.ok(m, 'the switch'); assert.ok(m[2], 'on by default');
+  // the user's Load block showed it unticked and locked while the default fog look drew the relief: the switch alone rules
+  assert.ok(/farOn = sur && \$\('sw-far'\)\.checked && farLayers\.length > 0;/.test(js) && !/FOG_LOOK_SET = \[[^\]]*'sw-far'/.test(js), 'the switch rules under every fog look');
   assert.ok(/^Far relief \(experimental\)&#10;[^&]+\.&#10;• /.test(m[1]), 'title, one sentence, then points: ' + m[1].slice(0, 80));
-  // 29.11 after 1.43 (Settings in blocks): at the head of Settings > Surroundings, the block right after Map
-  const set = html.indexOf('id="settings"'), out = html.indexOf('id="sel-extent"'), sur = html.indexOf('id="set-surroundings"'), sw = html.indexOf('id="sw-far"');
-  // 29.11 after 1.44: under the sky choice, the block's first row
-  assert.ok(set > 0 && sur > out && sw > html.indexOf('id="sel-sky"') && sw < html.indexOf('id="rng-fog"') && sw < html.indexOf('</section>', sur), 'in Settings > Surroundings, under the sky choice, before the fog');
+  const load = html.indexOf('id="set-load"'), sw = html.indexOf('id="sw-far"');
+  assert.ok(load > 0 && sw > load && sw < html.indexOf('</section>', load), 'in Settings > Load');
   assert.ok(/\$\('sw-far'\)\.onchange = function \(\) \{ setFar\(this\.checked\); \}/.test(js), 'handled');
   assert.ok(html.indexOf('playback/far-relief.js') > 0 && html.indexOf('playback/far-relief.js') < html.indexOf('playback/playback.js'), 'far-relief.js before playback.js');
-  assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far, mapData\.backdrop\);/.test(js), 'built after the ground');
+  assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far, mapData\.backdrop, mapData\.farFlora\);/.test(js), 'built after the ground');
+  // 22.12: the forest and houses on it, a checkbox right under it, on by default, at once
+  const f = /<div class="srow sub"><label title="([^"]*)"><input type="checkbox" id="sw-far-flora"( checked)?> far forest<\/label><\/div>/.exec(html);
+  assert.ok(f && f[2] && /^Far forest&#10;[^&]+\.&#10;• on \(default\)/.test(f[1]) && html.indexOf('id="sw-far-flora"') > sw && html.indexOf('id="sw-far-flora"') < html.indexOf('id="rng-fog"'), 'far forest under it');
+  assert.ok(/\$\('sw-far-flora'\)\.onchange = function \(\) \{ setFarFlora\(this\.checked\); \};/.test(js) && /farFlora: M\.farFlora \|\| null/.test(js));
   assert.ok(/far: A\.far \|\| null/.test(js), 'the arena record\'s far relief reaches the map data');
   assert.ok(/uSfMap\.w > 0\.5 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
 });
@@ -312,15 +316,35 @@ ok('far-relief.js: usable records, the fade to the cascade\'s nearest edge, line
   assert.strictEqual(FR.mesh(T, ring.ring, u, 'far ring').name, 'far ring');
   // 29.11 after 1.43: with the game's ground colour (a ring's tex) - a mipmapped picture by the vertex's place in the
   // cascade's box (row 0 north), no vertex colours
-  const tex = { w: 2, h: 2, rgb: new Uint8Array(12).fill(100), box: [-2800, -15, -2800, 2800, 400, 2800] };
-  assert.ok(FR.texUsable(tex) && !FR.texUsable(null) && !FR.texUsable(Object.assign({}, tex, { rgb: new Uint8Array(3) })));
+  const palette = Array.from({ length: 16 }, (_, i) => [i * 10, 100, 255 - i]);
+  const tex = { w: 2, h: 2, tiles: new Uint16Array([255 | 9 << 8 | 2 << 12, 0 | 9 << 8 | 2 << 12, 204 | 1 << 8 | 11 << 12, 128]), palette, box: [-2800, -15, -2800, 2800, 400, 2800] };
+  assert.ok(FR.texUsable(tex) && !FR.texUsable(null) && !FR.texUsable(Object.assign({}, tex, { tiles: new Uint16Array(3) })));
+  // 22.12: the colour made here, of the two tiles' means by their share
+  assert.deepStrictEqual(Array.from(FR.baked(tex)).slice(0, 12), [90, 100, 246, 255, 20, 100, 253, 255, 30, 100, 252, 255], 'tile 9 whole, tile 2 whole, 0.8 of tile 1 and 0.2 of tile 11');
   assert.deepStrictEqual(FR.texUv(tex, -2800, 2800), [0, 0], 'the north-west corner at the picture\'s first texel');
   assert.deepStrictEqual(FR.texUv(tex, 0, -2800), [0.5, 1]);
-  const T2 = Object.assign({}, T, { DataTexture: class { constructor(d, w, h) { this.image = { data: d, width: w, height: h }; } }, RGBAFormat: 1023, SRGBColorSpace: 'srgb', LinearMipmapLinearFilter: 1, LinearFilter: 2 });
+  const T2 = Object.assign({}, T, { DataTexture: class { constructor(d, w, h) { this.image = { data: d, width: w, height: h }; } }, Vector4: class { constructor(...a) { this.a = a; } }, RGBAFormat: 1023, RGFormat: 1030, NearestFilter: 3, SRGBColorSpace: 'srgb', LinearMipmapLinearFilter: 1, LinearFilter: 2 });
   const tm = FR.mesh(T2, Object.assign({}, far, { pos: new Float32Array([-2800, 0, 2800, 2800, 0, 2800, 0, 0, -2800]), tex }), u);
   assert.ok(!tm.material.vertexColors && tm.material.map && tm.material.map.generateMipmaps && tm.material.map.colorSpace === 'srgb');
   assert.ok(tm.geometry.attributes.uv && !tm.geometry.attributes.color && tm.material.map.image.data.length === 16);
   assert.deepStrictEqual(Array.from(tm.geometry.attributes.uv.array), [0, 0, 1, 0, 0.5, 1]);
+  // 22.12: the shading by the height map's normals and the tiles' patterns, in the shader three.js itself gives
+  // (assembled, not compiled: no WebGL here); without them the plain picture as before
+  globalThis.self = globalThis; const TH = require(path.join(ROOT, 'web/vendor/three.min.js')), prog = m => {
+    const s = { uniforms: {}, vertexShader: TH.ShaderLib.lambert.vertexShader, fragmentShader: TH.ShaderLib.lambert.fragmentShader }; m.onBeforeCompile(s); return s;
+  }, whole = Object.assign({}, far, { pos: new Float32Array(9), tex, tile: 90, nrm: { w: 2, h: 2, d: new Uint8Array(8).fill(128) } });
+  const lin = palette.map((p, i) => i === 3 ? null : p.map(v => v / 255)), gm = FR.mesh(TH, whole, u, 'x', { tex: { isTexture: true }, lin }).material, gs = prog(gm);
+  assert.deepStrictEqual([mesh.material, tm.material, gm].map(m => m.customProgramCacheKey()), ['far148', 'far148t', 'far148tng'], 'a program each');
+  ['uFarNrm', 'uFarIdx', 'uFarTile', 'uFarLin', 'uFarAt', 'uOutside'].forEach(n => {
+    assert.ok(gs.uniforms[n] && 'value' in gs.uniforms[n], n + ' given'); assert.strictEqual((gs.fragmentShader.match(new RegExp('uniform \\w+ ' + n + '\\b', 'g')) || []).length, 1, n + ' declared once');
+  });
+  const at = s => { const i = gs.fragmentShader.indexOf(s); assert.ok(i > 0, s); return i; };
+  assert.ok(at('#include <map_fragment>') < at('uFarIdx, vMapUv') && at('uFarIdx, vMapUv') < at('uOutside > 0.5') && at('#include <normal_fragment_maps>') < at('normal = normalize((viewMatrix') && at('normal = normalize((viewMatrix') < at('#include <lights_lambert_fragment>'), 'picture, pattern, dimming; the normal before the light');
+  assert.ok(/varying vec3 vFarP;/.test(gs.vertexShader) && /vFarP = position;/.test(gs.vertexShader));
+  assert.ok(!/undefined|NaN|\(\d+,/.test(gs.fragmentShader.replace(/#include[^\n]*/g, '')), 'numbers written as floats');
+  assert.deepStrictEqual(Array.from(gs.uniforms.uFarIdx.value.image.data), [9, 255, 9, 0, 1, 255, 0, 5], 'the leading tile, how much its pattern shows');
+  assert.strictEqual(gs.uniforms.uFarLin.value[9], 0, 'a tile without a pattern shows none');
+  assert.ok(!prog(tm.material).uniforms.uFarNrm);
 });
 // 29.11 (BACKLOG 148, the user: what lies 21 km away must not share the depth of what lies 3 m away): the far scenery in a
 // pass of its own, the map's pass fitted to the map
@@ -466,9 +490,15 @@ function strip(map, lo, hi) {
   const t1 = Date.now(), def = await MB.build(loadRaw(), { gameplay: 'ctf', minimapFit: false, cache: null }), td = Date.now() - t1;
   const sd = strip(def.map, 560, 700), sw = strip(wide.map, 560, 700);
   console.log('# 560-700 m: default ' + JSON.stringify(sd) + ', map\'s end ' + JSON.stringify(sw) + '; build ' + td + ' / ' + tw + ' ms');
-  ok('the default extent: the box + 60 m and nothing placed between 560 and 700 m', () => {
+  ok('the default extent: the box + 60 m; no plant between 560 and 700 m, and of the objects standing there only those that reach into the box (22.12), none more than 60 m past it', () => {
     assert.deepStrictEqual(def.arena.box, [-560, -560, 560, 560]); assert.strictEqual(def.arena.extent, 'border');
-    assert.strictEqual(sd.vis + sd.trees, 0, JSON.stringify(sd));
+    assert.strictEqual(sd.trees, 0, JSON.stringify(sd));
+    let past = 0; def.map.visual.forEach(r => { for (let k = 0; k < r.n; k++) {
+      const m = r.m.subarray(k * 12, k * 12 + 12), lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+      for (let c = 0; c < 8; c++) { const p = [0, 1, 2].map(a => r.pmin[a] + (c >> a & 1) * r.prange[a]); [0, 2].forEach((a, i) => { const v = p[0] * m[a] + p[1] * m[3 + a] + p[2] * m[6 + a] + m[9 + a]; lo[i] = Math.min(lo[i], v); hi[i] = Math.max(hi[i], v); }); }
+      if (Math.max(Math.abs(m[9]), Math.abs(m[11])) > 560) { past++; assert.ok(lo[0] <= 560 && hi[0] >= -560 && lo[1] <= 560 && hi[1] >= -560, r.name + ' lies beyond ' + lo + ' ' + hi); }
+      assert.ok(r.destructible || Math.max(-lo[0], -lo[1], hi[0], hi[1]) <= 621, r.name + ' ' + lo + ' ' + hi);
+    } }); assert.strictEqual(past, sd.vis);
   });
   ok('the extent "map\'s end": the chunks\' box, objects and trees between 560 and 700 m kept', () => {
     assert.deepStrictEqual(wide.arena.box, [-700, -700, 700, 700]); assert.strictEqual(wide.arena.extent, 'chunks');
@@ -500,7 +530,7 @@ function strip(map, lo, hi) {
   function farChecks(name, A, raw) {
     const F = A.far, b = A.box, P = F.pos, I = F.idx, t = A.terrain;
     assert.ok(F, name + ': arena.far');
-    assert.ok(F.verts > 1000 && F.verts < 4000 && F.tris > 4000 && F.tris < 7000, name + ' ' + F.verts + ' / ' + F.tris);
+    assert.ok(F.verts > 1000 && F.verts < 16000 && F.tris > 4000 && F.tris < 32000, name + ' ' + F.verts + ' / ' + F.tris);
     assert.strictEqual(I.length, F.tris * 3); assert.ok(I instanceof Uint16Array);
     const hMap = (x, z) => { const i = Math.round((x - t.x0) / t.cell), j = Math.round((z - t.z0) / t.cell); return t.hmin + t.heights[Math.min(t.nz - 1, j) * t.nx + Math.min(t.nx - 1, i)] / 100; };
     const s = MB.FAR.step, inner = [b[0] + s * 0.99, b[1] + s * 0.99, b[2] - s * 0.99, b[3] - s * 0.99];
@@ -519,21 +549,24 @@ function strip(map, lo, hi) {
     assert.ok(edge > 100 && strip > 80, name + ' edge ' + edge + ' strip ' + strip);
     assert.deepStrictEqual([lo, hi], [F.cascade[0], F.cascade[3]], name + ': to the cascade\'s edge');
     assert.ok(F.col.length === F.verts * 3, 'the vertex colours stay (the fallback)');
-    // 29.11 after 1.43: the game's ground colour of the outland - 512 a side, display bytes in range, not one colour
-    const X = F.tex; assert.ok(X && X.w === 512 && X.h === 512 && X.rgb.length === 512 * 512 * 3 && /^the outland's tile maps/.test(F.colour), name + ' ' + F.colour);
+    // 29.11 after 1.43: the game's ground colour of the outland - display bytes in range, not one colour; 22.12: 1024 a
+    // side, the tiles themselves kept (their pictures, their size on the ground), the normals of the height map
+    const X = F.tex, C = globalThis.BullbaFarRelief.baked(X); assert.ok(X && X.w === 1024 && X.h === 1024 && X.tiles.length === 1024 * 1024 && C.length === 4 * 1024 * 1024 && /^the outland's tile maps/.test(F.colour), name + ' ' + F.colour);
     assert.deepStrictEqual(Array.from(X.box), Array.from(F.cascade), name + ': over the cascade\'s box');
-    const seen = new Set(); for (let q = 0; q < X.rgb.length; q += 3 * 997) seen.add(X.rgb[q] + ',' + X.rgb[q + 1] + ',' + X.rgb[q + 2]);
+    const seen = new Set(); for (let q = 0; q < C.length; q += 4 * 997) seen.add(C[q] + ',' + C[q + 1] + ',' + C[q + 2]);
     assert.ok(seen.size > 20, name + ': ' + seen.size + ' colours');
-    assert.ok(X.palette.length === 8 && X.palette.every(p => p && p.every(v => v >= 0 && v <= 255)), JSON.stringify(X.palette));
+    assert.ok(X.palette.length === 16 && X.palette.every(p => p && p.every(v => v >= 0 && v <= 255)), JSON.stringify(X.palette));
+    assert.ok(F.tile >= 30 && F.tile <= 200 && F.ring.tile >= 700 && F.tiles.n >= 7 && F.tiles.lin.length >= 7 && F.tiles.levels[0].w === F.tiles.size, name + ' tiles of ' + F.tile + ' / ' + F.ring.tile + ' m');
+    assert.ok(F.nrm.d.length === F.nrm.w * F.nrm.h * 2 && F.ring.nrm.d.length === F.ring.nrm.w * F.ring.nrm.h * 2);
     return { verts: F.verts, tris: F.tris, rim: F.rim };
   }
   // the far ring (cascade 1, 29.11): a hole under cascade 0's box, its strip under cascade 0 sunk below cascade 0's mesh,
   // its size, to its own cascade's edge
   function ringChecks(name, A) {
     const F = A.far, R = F.ring, P = R.pos, I = R.idx, c = R.cascade, b = R.box, h = R.hole;
-    assert.ok(R && R.verts > 1000 && R.verts < 2000 && R.tris > 2000 && R.tris < 3500, name + ' ring ' + (R && R.verts) + ' / ' + (R && R.tris));
+    assert.ok(R && R.verts > 1000 && R.verts < 16000 && R.tris > 2000 && R.tris < 32000, name + ' ring ' + (R && R.verts) + ' / ' + (R && R.tris));
     assert.strictEqual(I.length, R.tris * 3); assert.ok(I instanceof Uint16Array && R.col.length === R.verts * 3);
-    assert.ok(R.tex && R.tex.w === 512 && R.tex.rgb.length === 512 * 512 * 3 && Array.from(R.tex.box).join() === c.join(), name + ': the ring\'s own ground colour');
+    assert.ok(R.tex && R.tex.w === 1024 && R.tex.tiles.length === 1024 * 1024 && Array.from(R.tex.box).join() === c.join(), name + ': the ring\'s own ground colour');
     assert.deepStrictEqual(b, [F.cascade[0], F.cascade[2], F.cascade[3], F.cascade[5]], name + ': round cascade 0\'s box');
     assert.ok(h[0] > b[0] && h[2] < b[2] && h[1] > b[1] && h[3] < b[3], name + ': its hole inside cascade 0\'s box');
     for (let k = 0; k < I.length; k += 3) {
@@ -557,12 +590,12 @@ function strip(map, lo, hi) {
     assert.ok(R.ext[0] === c[0] && R.ext[3] === c[3] && R.ext[4] > R.ext[1], name + ' extent ' + R.ext);
     return { verts: R.verts, tris: R.tris, rim: R.rim };
   }
-  ok('the far relief on Fjords: both extents, a hole under the map\'s ground, the rim below it, ~2 900 vertices', () => {
+  ok('the far relief on Fjords: both extents, a hole under the map\'s ground, the rim below it', () => {
     const a = farChecks('Fjords 60 m', def.arena), b = farChecks('Fjords map\'s end', wide.arena);
     assert.deepStrictEqual(wide.arena.far.box, [-700, -700, 700, 700]); assert.deepStrictEqual(def.arena.far.box, [-560, -560, 560, 560]);
     console.log('# far relief Fjords: 60 m ' + JSON.stringify(a) + ', map\'s end ' + JSON.stringify(b));
   });
-  ok('the far ring on Fjords: round cascade 0, its strip under it, ~1 600 vertices; the same at the map\'s end', () => {
+  ok('the far ring on Fjords: round cascade 0, its strip under it; the same at the map\'s end', () => {
     const a = ringChecks('Fjords 60 m', def.arena), b = ringChecks('Fjords map\'s end', wide.arena);
     assert.deepStrictEqual(a, b, 'the ring does not depend on the map\'s extent');
     console.log('# far ring Fjords: ' + JSON.stringify(a));
@@ -602,12 +635,12 @@ function strip(map, lo, hi) {
   ok('a map without the outland file: no far relief (nothing drawn, nothing invented)', () => {
     assert.strictEqual(none.arena.far, null);
   });
-  ok('the grid lines: the box\'s edges on lines, about 40 m inside, growing outward to 250 m, ending on the cascade\'s edge', () => {
+  ok('the grid lines: the box\'s edges on lines, about 40 m inside, growing outward to 60 m (22.12; 250 before), ending on the cascade\'s edge', () => {
     [[-560, 560], [-700, 700], [-512.5, 487.5]].forEach(([a0, a1]) => {
       const X = MB.farAxis(a0, a1, -2800, 2800), v = X.v;
       assert.strictEqual(v[0], -2800); assert.strictEqual(v[v.length - 1], 2800);
       assert.strictEqual(v[X.lo], a0); assert.ok(Math.abs(v[X.lo + X.n] - a1) < 1e-9);
-      for (let i = 1; i < v.length; i++) assert.ok(v[i] - v[i - 1] > 19 && v[i] - v[i - 1] < 376, a0 + ': ' + v[i - 1] + ' -> ' + v[i]);
+      for (let i = 1; i < v.length; i++) assert.ok(v[i] - v[i - 1] > 19 && v[i] - v[i - 1] < 91, a0 + ': ' + v[i - 1] + ' -> ' + v[i]);
       assert.ok(Math.abs((a1 - a0) / X.n - 40) < 20);
     });
   });

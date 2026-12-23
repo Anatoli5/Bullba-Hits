@@ -138,7 +138,7 @@ const PB = require(path.join(WEB, 'playback', 'battle.js'));
 const V = { sight: [[30, 50]], mini: [52, 100, 100, 58, NaN, NaN], nm: 2 };
 function tile(t, o) {
   o = o || {};
-  const env = { PlaybackBattle: { lifeAt: () => (o.life === false ? null : {}), sightAt: PB.sightAt, miniAt: PB.miniAt }, t, rowHp: () => (o.hp === undefined ? 500 : o.hp), tBattle: 0 };
+  const env = { PlaybackBattle: { lifeAt: () => (o.life === false ? null : {}), sightAt: PB.sightAt, miniAt: PB.miniAt, placeState: PB.placeState }, t, rowHp: () => (o.hp === undefined ? 500 : o.hp), tBattle: 0 };
   const fns = ['fmt', 'tileState', 'outWhy'].map((n) => takeFunction(PBSRC, n)).join('\n');
   const r = { v: V, visible: o.visible === undefined ? (t >= 30 && t < 50) : o.visible };
   return new Function('r', ...Object.keys(env), fns + '\nvar s = tileState(r); return { state: s, why: s === "world" ? "" : outWhy(r, s) };')(r, ...Object.values(env));
@@ -273,8 +273,12 @@ ok('(2b) the team tile\'s flag: on the .veh-tile, behind the state mark, from ro
   // 21.12 (the user): at the OUTER end, starting after the tier and class column (--vt-col), fading toward the inner end
   assert.ok(fl.left === 'calc(4px + var(--vt-col,23px))' && fl.right === 'auto' && fl.width === '52px' && fl.top === '0' && fl.bottom === '0' && fl['z-index'] === '1', 'after the column, 52 px, the tile\'s height ' + JSON.stringify(fl));
   assert.ok(fl.opacity === 'var(--flag-a,.5)' && fl.filter === 'saturate(var(--flag-s,.5))', 'strength and saturation from the sliders, 0.5 by default');
-  // 22.12 (the user: words unreadable on light flags): the tile's shade over the flag, following the panel opacity
-  assert.ok(fl['box-shadow'] === 'inset 0 0 0 60px rgba(22,31,41,calc(.85*var(--panel-s)))', 'the shade over the flag ' + fl['box-shadow']);
+  // 22.12 (the user on 1.69: the flags vanished with the panel opacity): the strength is its own slider's alone
+  assert.ok(!fl['box-shadow'] && !/--panel|--tile|--surface/.test(JSON.stringify(fl)), 'no shade over the flag, nothing of the panel opacity in it');
+  // the inner side (the default): beside the state mark's room - the tile's padding, the mark's 12 px, 3 px clear -, fading toward the tier
+  const inn = rule(CSS, '.flag-in .tlist .veh-tile::before'), ine = rule(CSS, '.flag-in .tlist.enemy .veh-tile::before');
+  assert.ok(inn.left === 'auto' && inn.right === 'calc(var(--ctl-pad-r,4px) + 15px)' && /to right/.test(inn['mask-image']) && ine.right === 'auto' && ine.left === '19px' && /to left/.test(ine['mask-image']), 'inner: ' + JSON.stringify([inn, ine]));
+  assert.ok(rule(HTML, '.veh-state').width === '12px', 'the mark\'s room');
   assert.ok(/linear-gradient\(to left,transparent,#000 45%\)/.test(fl['mask-image']) && en.left === 'auto' && en.right === 'calc(var(--ctl-pad-r,4px) + var(--vt-col,23px))' && /to right/.test(en['mask-image']), 'fading toward the inner end; mirrored in the enemy list');
   assert.ok(rule(CSS, '.tlist .veh-tile>.nm')['z-index'] === '2' && rule(CSS, '.tlist .veh-tile>.veh-state')['z-index'] === '2' && rule(HTML, '.veh-tile').isolation === 'isolate', 'the name, the player and the mark over it');
   assert.ok(/background-image/.test(JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before'))) && JSON.stringify(rule(ROWS_CSS, '.tlist .veh-tile[data-nation=ussr]::before')) === JSON.stringify(rule(ROWS_CSS, '.vehicle-tile[data-nation=ussr]::before')), 'the one picture table of rows.css');

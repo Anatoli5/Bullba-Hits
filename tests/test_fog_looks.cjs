@@ -68,12 +68,12 @@ ok('the page: the file loaded by a removed script tag about once a second, the r
   assert.ok(/var fogLookDisk = \/\^file:\/i\.test\(location\.href\), fogLookGone = false;/.test(js), 'from disk told apart by the page\'s address');
   assert.ok(/if \(fogLookGone \|\| fogLookTag \|\| document\.hidden \|\| !skyMesh \|\| !\$\('sw-surround'\)\.checked\) return;/.test(js) && /setInterval\(fogLookPoll, 1000\);/.test(js), 'only while visible, the map up, the surroundings on');
   assert.ok(/drawLook\(fogLooks\.drawn\(\) \|\| BullbaSky\.sliderLook\(\{/.test(js), 'one path: the default, a file look or the sliders');
-  assert.ok(/<div class="srow" id="row-fog-look"><label title="Fog look \(experimental\)&#10;[^&]+\.&#10;• [^"]*">fog look <select id="sel-fog-look"><option value="" selected>default<\/option><option value="custom">custom<\/option><\/select><\/label><\/div>/.test(html), 'the row always shown: default (selected), then custom');
+  assert.ok(/<div class="srow" id="row-fog-look"><label title="Fog look \(experimental\)&#10;[^&]+\.&#10;• [^"]*">fog look <select id="sel-fog-look"><option value="" selected>default<\/option><option value="custom">custom<\/option><option value="game">game<\/option><\/select><\/label><\/div>/.test(html), 'the row always shown: default (selected), then custom, then game');
   const sur = html.indexOf('id="set-surroundings"'), row = html.indexOf('id="row-fog-look"');
   assert.ok(row > sur && row < html.indexOf('id="sel-sky"'), 'the first row of Surroundings');
   assert.ok(/:not\(#sel-fog-look\)/.test(js) && /o\.fogLook = fogLooks\.wanted\(\);/.test(js) && /fogLookPick\(settingStore\.field\('fogLook'\)\);/.test(js), 'kept as a field (its options come after restore)');
   assert.ok(/fogLookPick\(null\); settingStore\.reset\(\);/.test(js), 'Reset: the default');
-  assert.ok(/while \(el\.options\.length > 2\) el\.remove\(2\);/.test(js) && /el\.value = !on \? BullbaSky\.CUSTOM : w != null && ns\.indexOf\(w\) >= 0 \? String\(w\) : '';/.test(js), 'the list: default and custom kept, a slot absent shows default');
+  assert.ok(/while \(el\.options\.length > 3\) el\.remove\(3\);/.test(js) && /el\.value = !on \? BullbaSky\.CUSTOM : w === BullbaSky\.GAME \? w : w != null && ns\.indexOf\(w\) >= 0 \? String\(w\) : '';/.test(js), 'the list: default, custom and game kept, a slot absent shows default');
   assert.ok(!/row-fog-look'\)\.hidden/.test(js), 'the row never hidden');
   const set = /var FOG_LOOK_SET = (\[[^\]]*\]);/.exec(js); assert.ok(set, 'FOG_LOOK_SET');
   JSON.parse(set[1].replace(/'/g, '"')).forEach(id => assert.ok(html.indexOf('id="' + id + '"') > sur, id + ' in Surroundings'));

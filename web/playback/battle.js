@@ -441,6 +441,102 @@
     for (var k = i; k >= 0; k--) if (m[k * 3 + 1] === m[k * 3 + 1]) return { t: m[k * 3], until: k === i ? t : m[(k + 1) * 3], x: m[k * 3 + 1], z: m[k * 3 + 2], now: k === i };
     return null;
   }
+  // THE KNOWN PLACES OF A VEHICLE NOT DRAWN (22.12, the user: the vehicles out of range and the last seen ones, muted, as the
+  // game's minimap keeps their ghosts). placesOf(v): what the replay says of its place, in time order, read once and kept per
+  // vehicle object, so that everything below is a function of t alone (a seek back gives the same):
+  //   LEAVE  its last drawn place (a sight interval's end), with the hull's heading;   MINI  a minimap place of the arena list;
+  //   ENTER  its first drawn place (a sight interval's start);  GONE  the list's word "not spotted";  RESET  a new life.
+  // The list's rows inside a sight interval are left out (the vehicle is drawn), and so is a GONE that a place follows within
+  // PLACE.blink s: the list tells of a vehicle entering or leaving the 3D world up to ~0.2 s beside the entity itself.
+  // Per row also: the latest place's row (`last`, -1: none in this life) and the heading. The list has no heading: it is the
+  // direction of travel to that place when that was more than PLACE.moved m, else the heading before it; before any travel
+  // the last drawn heading, else the next known one, else 0. PLACE's numbers are guesses but `even` and `lead`: the list
+  // speaks every ~2 s, so two places at most `even` s apart are neighbours, and after a longer silence (it keeps changes
+  // only: the vehicle stood) the move fell in the last `lead` s.
+  var RESET = 0, LEAVE = 1, GONE = 2, MINI = 3, ENTER = 4;   // also their order at one moment
+  var PLACE = { even: 3, lead: 2, moved: 1.5, turn: 1, blink: 0.3 };
+  var placesKept = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function turnTo(a, b, f) { var d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; else if (d < -Math.PI) d += 2 * Math.PI; return a + d * f; }
+  // the drawn place at clock x (posSpan of the life standing then, as the page's poseInto): [x, z, yaw]; null: not drawn
+  function drawnAt(v, x) {
+    var life = lifeAt(v, x), k = life && trackOf(v, life), sp = posSpan(k, x - DELAY.position);
+    if (!sp) return null;
+    var p = k.pos, a = sp.a * 7, b = sp.b * 7, f = sp.f;
+    return [p[a + 1] + (p[b + 1] - p[a + 1]) * f, p[a + 3] + (p[b + 3] - p[a + 3]) * f, turnTo(p[a + 4], p[b + 4], f)];
+  }
+  function placesOf(v) {
+    var kept = placesKept && placesKept.get(v);
+    if (kept) return kept;
+    var ev = [], inside = [], m = v.mini || [], i;   // ev: [t, kind, x, z, yaw]
+    lives(v).forEach(function (s, k) { if (k && s.lifeFrom === s.from) ev.push([s.lifeFrom, RESET]); });
+    deaths(v).forEach(function (d) { if (d[1] < Infinity) ev.push([d[1], RESET]); });
+    (v.sight || []).forEach(function (s) {
+      // the first sight's first samples are DELAY.position s ahead of their drawing: drawn from the first moment that has a place
+      var life = lifeAt(v, s[1] - 1e-3), k = life && trackOf(v, life), from = s[0], at = drawnAt(v, from);
+      if (!at && k && k.np) { from = Math.max(from, k.pos[0] + DELAY.position + 1e-3); at = from < s[1] ? drawnAt(v, from) : null; }
+      if (!at) return;
+      var out = drawnAt(v, s[1] - 1e-3) || at, word = lastAt(m, 3, v.nm || 0, s[1]);
+      inside.push([from, s[1]]);
+      ev.push([from, ENTER, at[0], at[1], at[2]], [s[1], LEAVE, out[0], out[1], out[2]]);
+      if (word < 0 || m[word * 3 + 1] !== m[word * 3 + 1]) ev.push([s[1], GONE]);
+    });
+    for (i = 0; i < (v.nm || 0); i++) {
+      var mt = m[i * 3], hid = inside.some(function (s) { return mt > s[0] && mt < s[1]; });
+      if (!hid) ev.push(m[i * 3 + 1] === m[i * 3 + 1] ? [mt, MINI, m[i * 3 + 1], m[i * 3 + 2]] : [mt, GONE]);
+    }
+    ev.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    ev = ev.filter(function (e, k) { var n = ev[k + 1]; return !(e[1] === GONE && n && n[1] >= MINI && n[0] - e[0] <= PLACE.blink); });
+    var n = ev.length, out = { n: n, t: new Float64Array(n), kind: new Uint8Array(n), x: new Float64Array(n), z: new Float64Array(n),
+      yaw: new Float64Array(n), to: new Float64Array(n), last: new Int32Array(n) };   // to: the heading of the travel that ends here
+    var last = -1, yaw = NaN, open = 0;                      // open: the first row still without a heading
+    function known(h, upto) { for (; open < upto; open++) if (out.yaw[open] !== out.yaw[open]) out.yaw[open] = out.to[open] = h; }
+    for (i = 0; i < n; i++) {
+      var e = ev[i], kind = e[1], place = kind !== RESET && kind !== GONE;
+      if (kind === RESET) { known(0, i); last = -1; yaw = NaN; }
+      if (place) {
+        var to = yaw, dx = last >= 0 ? e[2] - out.x[last] : 0, dz = last >= 0 ? e[3] - out.z[last] : 0;
+        if (last === i - 1 && last >= 0 && Math.hypot(dx, dz) > PLACE.moved) to = Math.atan2(dx, dz);   // neighbours: a travel the list saw
+        if (to === to) known(to, i);
+        yaw = kind === MINI ? to : e[4];
+        if (yaw === yaw) known(yaw, i);
+        last = i; out.x[i] = e[2]; out.z[i] = e[3]; out.to[i] = to === to ? to : yaw;
+      } else out.to[i] = yaw;
+      out.t[i] = e[0]; out.kind[i] = kind; out.last[i] = last; out.yaw[i] = yaw;
+    }
+    known(0, n);
+    if (placesKept) placesKept.set(v, out);
+    return out;
+  }
+  // which word the replay has of the place of a vehicle not drawn at t: 'minimap' (spotted: the arena list names its place
+  // now), else 'none' - the rule of a team tile's state (playback.js tileState) and of its ghost's look
+  function placeState(v, t) {
+    var p = v ? placesOf(v) : null, i = p ? lastAt(p.t, 1, p.n, t) : -1;
+    return i >= 0 && (p.kind[i] === MINI || p.kind[i] === LEAVE) ? 'minimap' : 'none';
+  }
+  // THE GHOST OF A VEHICLE AT t, into `out` (nothing allocated): state 'minimap' (its place now) or 'last' (its last known
+  // one), x, z (game metres), yaw, since (when that place was last true: t for 'minimap'), drawn (the last known place is its
+  // last drawn one: its whole recorded pose is that of `since`). null: no ghost - drawn in the 3D world, destroyed, not in the
+  // battle, or never placed in this life. Between two neighbouring places it moves (PLACE), turning in PLACE.turn s; the
+  // places themselves are the record's.
+  function ghostAt(v, t, out) {
+    if (!v || !lifeAt(v, t) || deathAt(v, t) != null) return null;
+    var p = placesOf(v), i = lastAt(p.t, 1, p.n, t), k = i >= 0 ? p.last[i] : -1;
+    if (k < 0 || p.kind[i] === ENTER) return null;
+    out = out || {};
+    out.x = p.x[k]; out.z = p.z[k]; out.yaw = p.yaw[k];
+    if (p.kind[i] === GONE) { out.state = 'last'; out.drawn = p.kind[k] === LEAVE; out.since = out.drawn ? p.t[k] : p.t[k + 1]; return out; }
+    out.state = 'minimap'; out.drawn = false; out.since = t;
+    var j = i + 1;
+    if (j < p.n && p.kind[j] >= MINI) {
+      var from = p.t[j] - p.t[i] <= PLACE.even ? p.t[i] : p.t[j] - PLACE.lead, all = p.t[j] - from;
+      if (t > from && all > 0) {
+        var f = (t - from) / all, g = Math.min(1, (t - from) / Math.min(PLACE.turn, all));
+        out.x += (p.x[j] - out.x) * f; out.z += (p.z[j] - out.z) * f;
+        out.yaw = turnTo(out.yaw, p.to[j], g * g * (3 - 2 * g));
+      }
+    }
+    return out;
+  }
   // the track of a span's life (`own`: of the span alone) as views into the vehicle's own arrays, never copies:
   // {from, until, pos (7 a row), np, gun (3), ng, hp (2), nh}
   function cut(data, stride, n, from, until) {
@@ -1106,7 +1202,7 @@
     return fx;
   }
 
-  var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, deathAt:deathAt, wreckFrom:wreckFrom, miniAt:miniAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer, poiPoints: poiPoints, POI_KINDS: POI_KINDS, poiStates: poiStates, poiUses: poiUses, poiStateAt: poiStateAt, poiApplication: poiApplication, POI_ACTION: POI_ACTION,
+  var api = { FORMAT: FORMAT, source: source, build: build, shotRows: shotRows, chunkId: chunkId, effects: effects, Collector: Collector, unb64: unb64, variantKey:variantKey, lives:lives, lifeAt:lifeAt, sightAt:sightAt, hpAt:hpAt, deathAt:deathAt, wreckFrom:wreckFrom, miniAt:miniAt, placeState:placeState, ghostAt:ghostAt, trackOf:trackOf, Vehicles:Vehicles, trajectory:trajectory, TURN_MAX:TURN_MAX, tracerReach:tracerReach, growTracer:growTracer, poiPoints: poiPoints, POI_KINDS: POI_KINDS, poiStates: poiStates, poiUses: poiUses, poiStateAt: poiStateAt, poiApplication: poiApplication, POI_ACTION: POI_ACTION,
     DELAY: DELAY, AIM_HALF: AIM_HALF, AIM_TURN: AIM_TURN, AIM_SLIDE: AIM_SLIDE, SPOT_AHEAD: SPOT_AHEAD, posSpan: posSpan, gunSpan: gunSpan, aimWhy: aimWhy, spreadTicks: spreadTicks, TICK: TICK, IN_FLIGHT: IN_FLIGHT, aimAt: aimAt, aimTable: aimTable, aimBlend: aimBlend,
     setInflate: function (fn) { inflate = fn; } };
   // the hit point geometry, also the rebuilt hit scene's (web/battle/scene.js)

@@ -116,6 +116,6 @@ const same = (x, y) => require('util').isDeepStrictEqual(JSON.parse(JSON.stringi
     ok(/<span class="dim sur-mark">⇄<\/span>$/.test(row) && /• ⇄: kept apart for the surroundings switch off and on/.test(row), id + ': marked, its tooltip says why', row.slice(-80));
   }
   ok((html.match(/class="dim sur-mark"/g) || []).length === 5, 'no other row marked');
-  ok(/id="sw-surround"/.test(html) && /<label title="Surroundings \(experimental\)[^"]*the Map settings marked ⇄[^"]*"><input type="checkbox" id="sw-surround">/.test(html), 'one line in the switch\'s tooltip');
+  ok(/id="sw-surround"/.test(html) && /<label title="Surroundings \(experimental\)[^"]*the settings marked ⇄[^"]*"><input type="checkbox" id="sw-surround">/.test(html), 'one line in the switch\'s tooltip');
 }
 console.log('test_surround_sets: ' + checks + ' checks passed');

@@ -111,7 +111,7 @@
       sun.intensity = 2.3; hemi.intensity = 1.35;
     }
     reliefU.uSunObj.value.set(SUN_DIR.x, SUN_DIR.y, -SUN_DIR.z);  // the scene mirrors z: back to game axes
-    skyU.uSunD.value.copy(SUN_DIR);
+    skyU.uSunD.value.copy(SUN_DIR); FOG_U.uSfSun.value.set([SUN_DIR.x, SUN_DIR.y, -SUN_DIR.z]);
     if (s.color) sun.color.setRGB(s.color[0], s.color[1], s.color[2]);
     $('sun-info').textContent = mode === 4 ? '' : 'elev. ' + s.angle.toFixed(1) + ', angleZ ' + s.angleZ.toFixed(1) +
       ' -> sun at azimuth ' + Math.round(((az * 180 / Math.PI) % 360 + 360) % 360);
@@ -123,12 +123,10 @@
   // colour by the terrain's end (the game's own edge fog fades between an inner and an outer box), the playable ground
   // stays clear. Haze (switch «haze», default off, the user's word: the map must stay clear): exponential height fog
   // along the view ray with the map's environment.xml Fog values (deferred path: density per m D, height H,
-  // heightFalloff F, startDistance S - read from the client's files; strength k by eye). Every material on the page takes
+  // heightFalloff F, startDistance S; 22.12: each map's own - mapbuild.js fogOf, sky.js gameHaze -, before Prokhorovka's
+  // on every map but Lakeville). Every material on the page takes
   // part through three.js's own fog chunks (patched before any program compiles). Both off = round 5's linear fog
   // 700-2600 m and the flat sky colour.
-  var HAZE_ENV = {
-    prohorovka: { D: 0.0004, H: 1, F: 0.004, S: 100, k: 1.0 },
-    lakeville: { D: 0.0012, H: 50, F: 0.005, S: 25, k: 0.5 } };
   var SKY_FN = '';
   var SKY_COL = { zen: BullbaSky.DRAWN.zen, band: BullbaSky.DRAWN.band, below: BullbaSky.DRAWN.below, black: BullbaSky.BLACK };  // display (sRGB) values
   // round 14 (the user, 19.11): two looks only - sky off: black all round, the map hangs in the dark, and nothing fades
@@ -173,7 +171,7 @@
     return tex;
   }
   function setupHaze() {
-    var E = HAZE_ENV[MAP] || mapData.haze || HAZE_ENV.prohorovka, ar = mapData.arena, bx = mapData.box || ar, margin = Math.max(5, Math.min(bx[2] - ar[2], ar[0] - bx[0], bx[3] - ar[3], ar[1] - bx[1]));
+    var E = BullbaSky.gameHaze(mapData.fog), ar = mapData.arena, bx = mapData.box || ar, margin = Math.max(5, Math.min(bx[2] - ar[2], ar[0] - bx[0], bx[3] - ar[3], ar[1] - bx[1]));
     var fade = BullbaSky.fade(margin);   // 29.11: over the last 45 m of the built margin (60 m: 15..60 as before; the chunks' end 200 m: 155..200)
     // 29.11 (BACKLOG 148): while the far relief is shown (sky.js setMap's far flag) the rim fade takes its range instead - the map's
     // ground runs on into the relief, whose outer edge it hides (far-relief.js fade)
@@ -205,12 +203,13 @@
     // what lies behind
     var tg = mapData.terrain, th = tg && tg.heights ? u16(tg.heights) : null, hs = 0;
     if (th) for (var q = 0; q < th.length; q++) hs += th[q];
-    FOG_CFG = { ar: ar, y0: th && th.length ? tg.hmin + hs / th.length / 100 : 0, E: E };   // y0: the map's mean ground height
+    FOG_CFG = { ar: ar, y0: th && th.length ? tg.hmin + hs / th.length / 100 : 0, E: E, game: mapData.fog, band: GC.band };   // y0: the map's mean ground height
     C.fog_pars_fragment += ['', '#ifdef USE_FOG', 'varying vec3 vHazeW;', SKY_FN, BullbaSky.LOOK_GLSL, BullbaSky.FOG_GLSL(FOG_CFG),
-      'vec3 surApply( vec3 col ) {',
+      'vec3 surApply( vec3 col ) {',   // 22.12: the look "game" (uSfX.w): the game's own fog in place of the haze and the layers
       ' vec3 c = vec3( cameraPosition.x, cameraPosition.y, - cameraPosition.z ), w = vec3( vHazeW.x, vHazeW.y, - vHazeW.z ), p = c + w;',  // game axes (the root mirrors z)
       ' vec3 behind = sfBehind( normalize( w ) );',
-      ' if ( uSfMap.x > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w, uSfMap.y, uSfMap.z ) ) );',   // 30.11 after 1.45: its reach and strength
+      ' if ( uSfX.w > 0.5 ) col = sfGame( col, c, w );',
+      ' else if ( uSfMap.x > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w, uSfMap.y, uSfMap.z ) ) );',   // 30.11 after 1.45: its reach and strength
       ' vec4 a = sfAt( c, w ); col = mix( col, a.yzw, a.x );',
       ' float dOut = fogOut( p.xz );',
       ' return mix( col, behind, uSfMap.w > 0.5 ? smoothstep( ' + num(farFade[0]) + ', ' + num(farFade[1]) + ', dOut ) : smoothstep( ' + num(fade[0]) + ', ' + num(fade[1]) + ', dOut ) ); }',
@@ -285,13 +284,13 @@
   // tag is removed after each load. No file (every other player): the load fails silently each second (a console
   // line only), the list stays hidden and nothing changes. The logic (a new stamp, the conversion, the slot chosen) is
   // sky.js looks(); the list Settings > Surroundings > fog look (#sel-fog-look, always shown since 19.12): default (the
-  // built-in look, sky.js DEFAULT_LOOK - nothing chosen), custom (the sliders), then a slot per look of the file. The
-  // choice is kept in the settings box beside the values (field fogLook: null = default, 'custom', or a slot number;
+  // built-in look, sky.js DEFAULT_LOOK - nothing chosen), custom (the sliders), game (22.12: the game's own fog, sky.js GAME_LOOK), then a slot per look of the file. The
+  // choice is kept in the settings box beside the values (field fogLook: null = default, 'custom', 'game', or a slot number;
   // the list's slot options come only with the file, after restore); while the default or a file look is drawn, the
   // controls it replaces - the fog sliders and the sky group - are greyed out; a slot gone from the file draws the
   // default again (the list shows default), and comes back by itself when the slot is marked again
   var fogLooks = BullbaSky.looks(), fogLookTag = null;
-  var FOG_LOOK_SET = ['sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix'];
+  var FOG_LOOK_SET = ['sel-sky', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix'];
   window.BullbaFogLooks = { receive: function (d) { fogLookAnswer(fogLooks.receive(d)); } };
   function fogLookAnswer(r) {
     if (r.list || r.redraw) fogLookList();
@@ -299,9 +298,9 @@
   }
   function fogLookList() {
     var el = $('sel-fog-look'), ns = fogLooks.slots(), w = fogLooks.wanted(), on = !!fogLooks.drawn();
-    while (el.options.length > 2) el.remove(2);   // default, custom stay
+    while (el.options.length > 3) el.remove(3);   // default, custom, game stay
     ns.forEach(function (n) { var o = document.createElement('option'); o.value = String(n); o.textContent = 'slot ' + n; el.appendChild(o); });
-    el.value = !on ? BullbaSky.CUSTOM : w != null && ns.indexOf(w) >= 0 ? String(w) : '';
+    el.value = !on ? BullbaSky.CUSTOM : w === BullbaSky.GAME ? w : w != null && ns.indexOf(w) >= 0 ? String(w) : '';
     FOG_LOOK_SET.forEach(function (id) { $(id).disabled = on; });
   }
   function fogLookPick(slot) { fogLookAnswer(fogLooks.pick(slot)); fogLookList(); }
@@ -323,12 +322,12 @@
   function drawLook(look) {
     var sur = $('sw-surround').checked, o = BullbaSky.setLook(FOG_U, look, { on: sur, sky: skyTexture ? mapData.sky : null });
     skyMode = o.mode; skyOn = skyMode !== 'off';
-    farOn = sur && o.far && farLayers.length > 0;
+    farOn = sur && $('sw-far').checked && farLayers.length > 0;   // 22.12: the switch alone (Load), under any look: a look's own far is not read
     if (skyMesh) skyMesh.visible = skyOn;
     skyU.uSkyGame.value = skyMode === 'game' ? 1 : 0;
     $('sel-sky').classList.toggle('sky-fallback', o.choice === 'game' && o.natural !== 'game');
     // 30.11 after 1.45: the map's haze reach (map only / everywhere) and strength (Settings > Map, under haze)
-    BullbaSky.setMap(FOG_U, { haze: hazeOn, reach: $('sel-haze-reach').value === 'all', k: skySlider('rng-haze-k', BullbaSky.HAZE_K), far: farOn });
+    BullbaSky.setMap(FOG_U, { haze: hazeOn, reach: $('sel-haze-reach').value === 'all', k: skySlider('rng-haze-k', BullbaSky.HAZE_K) * (skyOn || !FOG_CFG ? 1 : BullbaSky.hazeOnBlack(FOG_CFG.E, FOG_CFG.y0)), far: farOn });
     skyU.uSkyB.value = o.skyB; skyU.uSkyMix.value = o.mix;
     if (skyTexture) skyU.uSkyV.value.x = BullbaSky.eyeV(o.raise, mapData.sky);
     scene.background = skyOn ? null : new T.Color().setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);  // round 12: no sky = black, the pale fill is gone
@@ -354,26 +353,36 @@
     skyChoice = BullbaSky.CHOICES.indexOf(choice) >= 0 ? choice : BullbaSky.DEFAULT; o.value = skyChoice; applySky();
   }
   // 29.11 (BACKLOG 148, EXPERIMENTAL): the far relief - the game's outland round the map (the arena's `far` and its far
-  // ring `far.ring`, mapbuild.js farOf; drawn by far-relief.js), Settings > Surroundings > far relief, off by default; a
+  // ring `far.ring`, mapbuild.js farOf; drawn by far-relief.js), Settings > Load > far relief, off by default; a
   // map without it draws nothing. Each mesh a layer of the depth split (drawView): in the far pass (farRoot) while the
   // camera stands over its hole, else in the map's pass (root). farOn: shown - the switch and the surroundings (applySky)
-  // 22.12 (the user's Lakeville): a map with mountains of its own (its `backdrop`, buildBackdrop): the relief taken down where it came
+  // 22.12 (the user's Lakeville): a map with giants round it (its `backdrop`, buildBackdrop): the relief taken down where it came
   // through them, everything of the far scenery always in the far scene, drawn slice by slice (far-relief.js slices)
-  var farOn = false, farLayers = [], backdropMeshes = [];
-  function buildFar(far, backdrop) {
+  // nearMeshes: the parts of those giants over the map's own ground (mapbuild9.js rec.near), the map's objects while the backdrop is not drawn
+  // floraMeshes (22.12): the forest and houses the game grows on the near relief (mapData.farFlora), hung on its mesh - drawn in
+  // its pass and gone with it; Settings > Load > far forest hides them (setFarFlora)
+  var farOn = false, farLayers = [], backdropMeshes = [], nearMeshes = [], floraMeshes = [];
+  function buildFar(far, backdrop, flora) {
     if (!BullbaFarRelief.usable(far) || !groundUniforms) return;
+    var ground = far.tiles && s3tc ? { tex: rockTexture(far.tiles), lin: far.tiles.lin } : null;
     [far, BullbaFarRelief.ringUsable(far) ? far.ring : null].forEach(function (r, i) {
       if (!r) return;
       var own = backdrop && backdrop[i ? 'ring' : 'far'];
       if (own) r = Object.assign({}, r, { pos: own.pos });
-      var m = BullbaFarRelief.mesh(T, r, groundUniforms.uOutside, i ? 'far ring' : 'far relief');
+      var m = BullbaFarRelief.mesh(T, r, groundUniforms.uOutside, i ? 'far ring' : 'far relief', ground), ext = (r.ext || r.cascade).slice();
+      if (!i && flora) {
+        floraMeshes = BullbaFarRelief.flora(T, flora, groundUniforms.uOutside, function (t) { return plantTexture(t, false); });
+        floraMeshes.forEach(function (f) { m.add(f); ext[4] = Math.max(ext[4], f.userData.top); });
+      }
       // older records of r9.9 (built before the holes, never shipped): no hole - always in the map's pass
-      farLayers.push({ mesh: m, ext: r.ext || [r.cascade[0], r.cascade[1], r.cascade[2], r.cascade[3], r.cascade[4], r.cascade[5]], hole: r.hole || null, inFar: null });
+      farLayers.push({ mesh: m, ext: ext, hole: r.hole || null, inFar: null });
       farRoot.add(m);
     });
-    info.farTris = far.tris + (BullbaFarRelief.ringUsable(far) ? far.ring.tris : 0);
+    info.farTris = far.tris + (BullbaFarRelief.ringUsable(far) ? far.ring.tris : 0) + (flora ? flora.tris : 0);
+    setFarFlora($('sw-far-flora').checked);
     setFar($('sw-far').checked);
   }
+  function setFarFlora(on) { $('sw-far-flora').checked = !!on; floraMeshes.forEach(function (m) { m.visible = !!on; }); }
   function setFar(on) {
     $('sw-far').checked = !!on;
     applySky();   // farOn there; sky.js setMap carries it (the rim fade's range)
@@ -392,6 +401,7 @@
       S = BullbaFarRelief.slices(view, farOn ? farLayers.map(function (L) { return L.ext; }).concat(backdropMeshes.map(function (m) { return m.userData.ext; })) : [], BullbaFarRelief.clearance(mapData.backdrop.tops, p));
       farLayers.forEach(function (L) { L.mesh.visible = farOn; });
       backdropMeshes.forEach(function (m) { m.visible = farOn; });
+      if (nearMeshes.length && nearMeshes[0].visible === farOn) { nearMeshes.forEach(function (m) { m.visible = !farOn; }); shadowDirty(); }
       S.sliced = farOn;
     } else {
       S = BullbaFarRelief.split(view, farLayers.map(function (L) { return { ext: L.ext, hole: L.hole, on: farOn }; }));
@@ -845,6 +855,8 @@
   }
   function bc1Texture(levels, repeat, alpha) {   // alpha (22.12): BC1's transparent texels kept (the object atlas' cut-out)
     if (!repeat && levels.__tex) return levels.__tex;  // round 8: the JS path's first ground and its colour map are one texture
+    var most = renderer.capabilities.maxTextureSize, whole = levels;   // a card that takes no 4096 px: from the first level it takes (22.12)
+    levels = levels.filter(function (l, i) { return i === whole.length - 1 || Math.max(l.w, l.h) <= most; });
     var mips = levels.map(function (l) { return { data: u8(l.bc1), width: l.w, height: l.h }; }), tex;
     if (s3tc) tex = new T.CompressedTexture(mips, levels[0].w, levels[0].h, alpha ? T.RGBA_S3TC_DXT1_Format : T.RGB_S3TC_DXT1_Format);
     else {
@@ -856,7 +868,7 @@
     tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     if (repeat) tex.wrapS = tex.wrapT = T.RepeatWrapping;
     tex.needsUpdate = true;
-    if (!repeat) Object.defineProperty(levels, '__tex', { value: tex, configurable: true });
+    if (!repeat) Object.defineProperty(whole, '__tex', { value: tex, configurable: true });
     return tex;
   }
 
@@ -1070,6 +1082,43 @@
     });
     return g5State;
   }
+  // 22.12: THE GROUND DECALS (puddles, ruts, paving, leaves; mapbuild9.js groundDecals): laid on the ground in its own shader, by the
+  // boxes listed for the DECAL_CELL m cell a point lies in, from the topmost down until nothing shows through. The derivatives are
+  // the ground's own, taken before the loop, so the pictures' levels hold across the boxes' edges. A decal whose picture has come down
+  // to a few pixels fades (ours: the game's record names no distance)
+  var DECAL_DECL = '#ifdef GROUND_DECALS\nprecision highp sampler2DArray;\nuniform highp sampler2D uDecalData;\nuniform sampler2DArray uDecalTex;\nuniform vec4 uDecalBox;\nuniform ivec3 uDecalGrid;\n' +
+    'vec4 decalAt(int i) { return texelFetch(uDecalData, ivec2(i % uDecalGrid.z, i / uDecalGrid.z), 0); }\n#endif\n';
+  function decalFrag(place) { return [   // place: the point of the ground, game axes
+    '#ifdef GROUND_DECALS',
+    ' { vec3 dp = ' + place + ', ddx = dFdx(dp), ddy = dFdy(dp);',
+    '   ivec2 dc = ivec2(floor((dp.xz - uDecalBox.xy) / uDecalBox.z));',
+    '   if (uDecalBox.w > 0.5 && dc.x >= 0 && dc.y >= 0 && dc.x < uDecalGrid.x && dc.y < uDecalGrid.y && max(length(ddx), length(ddy)) < 3.0) {',
+    '     vec4 cell = decalAt(dc.y * uDecalGrid.x + dc.x), four = vec4(0.0); vec3 laid = vec3(0.0); float left = 1.0;',
+    '     for (int k = 0, n = int(cell.y); k < n && left > 0.02; k++) {',
+    '       if ((k & 3) == 0) four = decalAt(int(cell.x) + (k >> 2));',
+    '       int at = int(four[k & 3]);',
+    '       vec4 r0 = decalAt(at), r1 = decalAt(at + 1), r2 = decalAt(at + 2);',
+    '       vec3 q = vec3(dot(r0, vec4(dp, 1.0)), dot(r1, vec4(dp, 1.0)), dot(r2, vec4(dp, 1.0)));',
+    '       if (max(max(abs(q.x), abs(q.y)), abs(q.z)) > 0.5) continue;',
+    '       vec4 da = decalAt(at + 3), db = decalAt(at + 4);',
+    '       vec2 duv = fract(vec2(0.5 + q.x, 0.5 - q.y) * db.xy + db.zw), share = da.yz * db.xy;',
+    '       vec2 gx = vec2(dot(r0.xyz, ddx), -dot(r1.xyz, ddx)) * share, gy = vec2(dot(r0.xyz, ddy), -dot(r1.xyz, ddy)) * share;',
+    '       vec4 dt = textureGrad(uDecalTex, vec3(duv * da.yz, da.x), gx, gy);',
+    '       float cover = (dt.a < da.w ? 0.0 : dt.a) * (1.0 - smoothstep(16.0, 64.0, max(length(gx), length(gy)) * float(textureSize(uDecalTex, 0).x)));',
+    '       laid += left * cover * pow(dt.rgb, vec3(2.2)); left *= 1.0 - cover;',
+    '     }',
+    '     diffuseColor.rgb = diffuseColor.rgb * left + laid;',
+    '   } }',
+    '#endif'].join('\n'); }
+  var decalU = { uDecalData: { value: null }, uDecalTex: { value: null }, uDecalBox: { value: new T.Vector4(0, 0, 1, 0) }, uDecalGrid: { value: new T.Vector3() } }, decalsOk = false;
+  function setDecals(on) { $('sw-decals').checked = on; decalU.uDecalBox.value.w = on && decalsOk ? 1 : 0; }
+  $('sw-decals').onchange = function () { setDecals(this.checked); };
+  function buildDecals(d) {
+    decalsOk = !!d && s3tc; info.decals = decalsOk ? d.decals : 0; if (!decalsOk) return;
+    var x = new T.DataTexture(f32(d.data), d.w, d.h, T.RGBAFormat, T.FloatType); x.needsUpdate = true;
+    decalU.uDecalData.value = x; decalU.uDecalTex.value = rockTexture(d.tex);
+    decalU.uDecalBox.value.set(d.x0, d.z0, d.c, 0); decalU.uDecalGrid.value.set(d.nx, d.nz, d.w); setDecals($('sw-decals').checked);
+  }
   var G5_FRAG = [
     'vec3 P5 = vWPos; vec2 p5 = P5.xz; vec3 col5 = vec3(0.5); vec3 dX = dFdx(P5), dY = dFdy(P5);  // outside any branch',
     '#ifdef G5_GLOBAL',
@@ -1135,6 +1184,7 @@
     // (0 = off, 0.72 = «texture kinds»), the same in every ground mode
     ' if (uGrain > 0.0) { float dn5 = texture2D(detailMap, p5 / 1.9).r * 0.35 + texture2D(detailMap, p5 / 7.3).r * 0.35 + texture2D(detailMap, p5 / 41.0).r * 0.3;',
     '   diffuseColor.rgb *= max(0.0, 1.0 - 0.5 * uGrain + uGrain * dn5); }',
+    decalFrag('P5'),
     ' float dOut = max(max(uArena.x - p5.x, p5.x - uArena.z), max(uArena.y - p5.y, p5.y - uArena.w));',
     ' if (dOut > 0.0 && uOutside > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))), 0.7) * 0.55;',
     ' if (abs(dOut) < 0.6) diffuseColor.rgb = vec3(0.85, 0.12, 0.08);'].join('\n');
@@ -1145,11 +1195,11 @@
   function g5Material(key) {
     if (g5Mats[key]) return g5Mats[key];
     var mat = new T.MeshLambertMaterial({ vertexColors: true });
-    mat.defines = Object.assign({}, G5_MODES[key]);
+    mat.defines = Object.assign(decalsOk ? { GROUND_DECALS: 1 } : {}, G5_MODES[key]);
     mat.onBeforeCompile = function (sh) {
-      Object.assign(sh.uniforms, g5.u, reliefU, lightU, haloU, { detailMap: groundUniforms.detailMap, uGrain: groundUniforms.uGrain });
+      Object.assign(sh.uniforms, g5.u, reliefU, lightU, haloU, decalU, { detailMap: groundUniforms.detailMap, uGrain: groundUniforms.uGrain });
       sh.vertexShader = 'varying vec3 vWPos;\nvarying vec3 vONrm;\nvarying vec2 vLPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vWPos = position; vONrm = normal; vLPos = position.xz;');
-      sh.fragmentShader = G5_DECL + RELIEF_DECL + sh.fragmentShader.replace('#include <color_fragment>', RELIEF_FRAG).replace('#include <map_fragment>', G5_FRAG);
+      sh.fragmentShader = DECAL_DECL + G5_DECL + RELIEF_DECL + sh.fragmentShader.replace('#include <color_fragment>', RELIEF_FRAG).replace('#include <map_fragment>', G5_FRAG);
     };
     mat.customProgramCacheKey = function () { return 'ground5-' + key; };
     return (g5Mats[key] = mat);
@@ -1192,8 +1242,16 @@
     groundUniforms.uSrgb.value = g.bc1 ? 1 : 0;
     $('sel-ground').value = key;
   }
+  // 22.12: the holes are left out of the ground only where the models that fill them are drawn: not with the collision shapes in their
+  // place, nor while what stands beyond the border is hidden (some of it reaches over it)
+  var groundHoles = null;
+  function setGroundHoles() {
+    var open = layers.visual.visible && outsideMode !== 2;
+    if (groundHoles && groundHoles.open !== open) { groundHoles.open = open; groundHoles.set(open); shadowDirty(); }
+  }
   function buildTerrain(t) {
-    var h = u16(t.heights), nx = t.nx, nz = t.nz, TILE = 100;
+    buildDecals(t.decals);
+    var h = u16(t.heights), nx = t.nx, nz = t.nz, TILE = BullbaFarRelief.FLAT.tile;   // 200 m
     var lo = t.hmin;
     var H = new Float32Array(nx * nz), hTop = -Infinity;
     for (var q = 0; q < H.length; q++) { H[q] = lo + h[q] / 100; if (H[q] > hTop) hTop = H[q]; }
@@ -1228,30 +1286,40 @@
       }
       tiles50 = { x0: t.x0, z0: t.z0, n: n, m: m, lo: lo, hi: hi, gLo: gLo, gHi: gHi };
     })();
-    var B5 = blur(5), B20 = blur(20);
+    var B5 = blur(Math.round(10 / t.cell)), B20 = blur(Math.round(40 / t.cell));
     var shade = new Float32Array(nx * nz);
     for (q = 0; q < H.length; q++) shade[q] = Math.max(0.62, Math.min(1.18, 1 + 0.07 * (H[q] - B5[q]) + 0.012 * (H[q] - B20[q])));
     var g0 = t[t.groundDefault] || t.groundLayers || t.ground, tex = groundTexture(g0);
     var detail = noiseTexture();
     var mat = groundMat = new T.MeshLambertMaterial({ vertexColors: true, map: tex });
+    if (decalsOk) mat.defines = { GROUND_DECALS: 1 };
     var ar = mapData.arena;
     groundUniforms = { detailMap: { value: detail }, uGround: { value: new T.Vector4(g0.x0, g0.z0, g0.w * g0.px, g0.h * (g0.pz || g0.px)) },
       uArena: { value: new T.Vector4(ar[0], ar[1], ar[2], ar[3]) }, uOutside: { value: 1 }, uGrain: { value: 1.5 }, uSrgb: { value: 0 } };
     mat.onBeforeCompile = function (sh) {
-      Object.assign(sh.uniforms, groundUniforms, reliefU, lightU, haloU);
-      sh.vertexShader = 'varying vec2 vGPos;\nvarying vec3 vONrm;\nvarying vec2 vLPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGPos = position.xz; vONrm = normal; vLPos = position.xz;');
-      sh.fragmentShader = 'uniform sampler2D detailMap;\nuniform vec4 uGround;\nuniform vec4 uArena;\nuniform float uOutside;\nuniform float uGrain;\nuniform float uSrgb;\nvarying vec2 vGPos;\n' + RELIEF_DECL +
+      Object.assign(sh.uniforms, groundUniforms, reliefU, lightU, haloU, decalU);
+      sh.vertexShader = 'varying float vGY;\nvarying vec2 vGPos;\nvarying vec3 vONrm;\nvarying vec2 vLPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vGPos = position.xz; vONrm = normal; vLPos = position.xz; vGY = position.y;');
+      sh.fragmentShader = DECAL_DECL + 'varying float vGY;\nuniform sampler2D detailMap;\nuniform vec4 uGround;\nuniform vec4 uArena;\nuniform float uOutside;\nuniform float uGrain;\nuniform float uSrgb;\nvarying vec2 vGPos;\n' + RELIEF_DECL +
         sh.fragmentShader.replace('#include <color_fragment>', RELIEF_FRAG).replace('#include <map_fragment>', [
           ' vec4 sampledDiffuseColor = texture2D(map, clamp((vGPos - uGround.xy) / uGround.zw, 0.0, 1.0));',
           ' if (uSrgb > 0.5) sampledDiffuseColor.rgb = pow(sampledDiffuseColor.rgb, vec3(2.2));',
           ' diffuseColor *= sampledDiffuseColor;',
           ' float dn = texture2D(detailMap, vGPos / 1.9).r * 0.35 + texture2D(detailMap, vGPos / 7.3).r * 0.35 + texture2D(detailMap, vGPos / 41.0).r * 0.3;',
           ' diffuseColor.rgb *= max(0.0, 1.0 - 0.5 * uGrain + uGrain * dn);',
+          decalFrag('vec3(vGPos.x, vGY, vGPos.y)'),
           // outside the playable box: dimmed (or as is); the border itself a red line on the ground, 1.2 m wide
           ' float dOut = max(max(uArena.x - vGPos.x, vGPos.x - uArena.z), max(uArena.y - vGPos.y, vGPos.y - uArena.w));',
           ' if (dOut > 0.0 && uOutside > 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))), 0.7) * 0.55;',
           ' if (abs(dOut) < 0.6) diffuseColor.rgb = vec3(0.85, 0.12, 0.08);'].join('\n'));
     };
+    // t.holes: the cells left out of the ground (mapbuild.js openHoles); flat ground in fewer triangles, the heights stay whole
+    var holes = t.holes ? u8(t.holes) : null, groundTiles = [];
+    function indexOf(open) { return BullbaFarRelief.groundIndex(nx, nz, H, shade, open ? holes : null); }
+    var tileIndex = indexOf(true);
+    groundHoles = !holes ? null : { open: true, set: function (open) {
+      var of = indexOf(open); info.terrainTris = 0;
+      groundTiles.forEach(function (g) { var idx = of(g.ti, g.tj); g.geo.setIndex(new T.BufferAttribute(idx, 1)); info.terrainTris += idx.length / 3; });
+    } };
     var GW = g0.w * g0.px, GH = g0.h * (g0.pz || g0.px);   // pz: global_am's z pixel (21.12, Paris)
     for (var tj = 0; tj < nz - 1; tj += TILE) {
       for (var ti = 0; ti < nx - 1; ti += TILE) {
@@ -1276,9 +1344,10 @@
         g.setAttribute('color', new T.BufferAttribute(col, 3));
         g.setAttribute('uv', new T.BufferAttribute(uv, 2));
         g.setIndex(new T.BufferAttribute(idx, 1));
-        g.computeVertexNormals(); g.computeBoundingSphere();
+        g.computeVertexNormals(); g.computeBoundingSphere();   // the normals of the whole lattice
+        g.setIndex(new T.BufferAttribute(idx = tileIndex(ti, tj), 1));
         var m = new T.Mesh(g, mat); m.receiveShadow = true; m.castShadow = true;
-        layers.terrain.add(m); terrainMeshes.push(m);
+        layers.terrain.add(m); terrainMeshes.push(m); groundTiles.push({ ti: ti, tj: tj, geo: g });
         info.terrainTris += idx.length / 3;
       }
     }
@@ -1420,65 +1489,77 @@
   // Data (objects_visual.py): visual[] per model: a LOD's positions / texcoords (u16 over ranges), a tile per vertex
   // (rects[] of one BC1 atlas: x, y, w, h in 0..1), module code per vertex (as the collision's), placements. The atlas
   // tile is sampled at fract(uv): the game's textures repeat (walls, planks), the atlas cannot wrap by itself.
-  var visRecs = [];
+  var visRecs = [], visMats = null;
   // 22.12 (the user's Lakeville on 1.68: far trees as opaque boards): the groups whose material the game cuts out draw from
-  // tiles with BC1's transparent texels (mapbuild9.js cutLevels; rec.cutAt - their indices, the last of the record). `cut`:
+  // tiles with BC1's transparent texels (mapbuild9.js cutLevels; rec.runs' kind 2). `cut`:
   // the material of those groups, tested at 0.5 (a transparent texel is black: the colour is divided by the filtered
   // alpha). `depth`: the shadow of a record that has such groups; a vertex of theirs has its aRect.w negative (buildVisual)
   var ATLAS_AT = [' vec2 tUv = vRect.xy + uTexel + fract(vMapUv) * (tSize - 2.0 * uTexel);',
     ' vec4 tc = textureGrad(map, tUv, dFdx(vMapUv) * tSize, dFdy(vMapUv) * tSize);'].join('\n');
-  function withAtlas(material, depth, cut) {
+  // `glass` (22.12): no texture, the material's own colour
+  // a placement drawn in its finer level (splitFine) is not drawn in the usual one, but still casts its shadow
+  var NEAR_GONE = '\n if (iNear > 0.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);';
+  function withAtlas(material, depth, cut, glass) {
     material.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outsideU; sh.uniforms.uTexel = atlasTexel;
-      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nattribute vec4 aRect;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec4 vRect;\n' +
+      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nattribute float iNear;\nattribute vec4 aRect;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec4 vRect;\n' +
         sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + MOD_SHADER +
-          '\n vRect = aRect; vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
+          '\n vRect = aRect; vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);' + (depth ? '' : NEAR_GONE));
       sh.fragmentShader = 'uniform vec2 uTexel;\nvarying float vOutDim;\nvarying vec4 vRect;\n' + sh.fragmentShader
-        .replace('#include <map_fragment>', depth ? ' if (vRect.w < 0.0) { vec2 tSize = vec2(vRect.z, -vRect.w);\n' + ATLAS_AT + '\n if (tc.a < 0.5) discard; }'
+        .replace('#include <map_fragment>', glass ? '' : depth ? ' if (vRect.w < 0.0) { vec2 tSize = vec2(vRect.z, -vRect.w);\n' + ATLAS_AT + '\n if (tc.a < 0.5) discard; }'
           : ' vec2 tSize = vec2(vRect.z, abs(vRect.w));\n' + ATLAS_AT + (cut ? '\n if (tc.a < 0.5) discard;\n tc.rgb /= tc.a;' : '') + '\n diffuseColor.rgb *= pow(tc.rgb, vec3(2.2));');
       if (!depth) sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= vOutDim;');
       if (!depth) withCut(sh);
     };
-    material.customProgramCacheKey = function () { return depth ? 'atlas-depth' : cut ? 'atlas-cut' : 'atlas'; };
+    material.customProgramCacheKey = function () { return depth ? 'atlas-depth' : cut ? 'atlas-cut' : glass ? 'atlas-glass' : 'atlas'; };
     return material;
   }
   // round 11: rocks and cliffs (the game's PBS_tiled_atlas_global, objects_visual.py Rocks): three tiles of the game's
   // albedo-height atlas repeated at the material's tile scale (first texcoord), mixed by the model's blend mask (second
   // texcoord: R, G, 1 - R - G times each tile's height, ^8), dirt by the mask's B, brightness and normal from the
-  // global texture, occlusion from the mask's alpha; every texture a layer of one DXT5 array, 5 vec4s per material
-  // (atlas.rocks.mats: layers t0 t1 t2 dirt | blend global scale.xy | tint0 + cell inset | tint1 + dirt strength | tint2).
-  function withRock(material, tex, mats) {
-    var vecs = [];
-    mats.forEach(function (m) { for (var j = 0; j < 20; j += 4) vecs.push(new T.Vector4(m[j], m[j + 1], m[j + 2], m[j + 3])); });
-    var u = { uRockTex: { value: tex }, uRockM: { value: vecs } };
+  // global texture, occlusion from the mask's alpha; every texture a layer of a DXT5 array: the tiles and the dirt uRockTex, the masks,
+  // global and colour textures uRockBig. 22.12: PBS_tiled(_global) too (walls of tiles): a tint's alpha weighs its tile's height, the
+  // colour texture shades and tints the tiles; the 8 vec4s per material (mapbuild9.js rockNumbers) in a texture, a row each -
+  // a town has hundreds, more than a shader's uniforms hold.
+  function rockUniforms(R) {
+    var m = new T.DataTexture(Float32Array.from([].concat.apply([], R.mats)), R.mats[0].length / 4, R.mats.length, T.RGBAFormat, T.FloatType); m.needsUpdate = true;
+    return { uRockTex: { value: rockTexture(R) }, uRockBig: { value: R.big ? rockTexture(R.big) : null }, uRockM: { value: m } };
+  }
+  function withRock(material, u) {
     material.onBeforeCompile = function (sh) {
       sh.uniforms.uOutside = outsideU; Object.assign(sh.uniforms, u);
-      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nattribute vec2 aUv2;\nattribute float aRockMat;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec2 vUv2;\nvarying float vRockMat;\n' +
+      sh.vertexShader = 'attribute float aMod;\nattribute float iDead;\nattribute float iGone;\nattribute float iOut;\nattribute float iNear;\nattribute vec2 aUv2;\nattribute float aRockMat;\nuniform float uOutside;\nvarying float vOutDim;\nvarying vec2 vUv2;\nvarying float vRockMat;\n' +
         sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n' + MOD_SHADER +
-          '\n vUv2 = aUv2; vRockMat = aRockMat; vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);');
-      sh.fragmentShader = 'precision highp sampler2DArray;\nuniform sampler2DArray uRockTex;\nuniform vec4 uRockM[' + vecs.length + '];\nvarying float vOutDim;\nvarying vec2 vUv2;\nvarying float vRockMat;\n' + sh.fragmentShader
+          '\n vUv2 = aUv2; vRockMat = aRockMat; vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;\n if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);' + NEAR_GONE);
+      sh.fragmentShader = 'precision highp sampler2DArray;\nuniform sampler2DArray uRockTex, uRockBig;\nuniform highp sampler2D uRockM;\nvarying float vOutDim;\nvarying vec2 vUv2;\nvarying float vRockMat;\nvec4 rockM(int i) { return texelFetch(uRockM, ivec2(i, int(vRockMat + 0.5)), 0); }\n' + sh.fragmentShader
         .replace('#include <map_fragment>', [
           ' float rAO = 1.0; vec3 rMapN = vec3(0.0, 0.0, 1.0);',
-          ' { int rmi = int(vRockMat + 0.5) * 5;',
-          '   vec4 rm0 = uRockM[rmi], rm1 = uRockM[rmi + 1], rt0 = uRockM[rmi + 2], rt1 = uRockM[rmi + 3], rt2 = uRockM[rmi + 4];',
+          ' { vec4 rm0 = rockM(0), rm1 = rockM(1), rt0 = rockM(2), rt1 = rockM(3), rt2 = rockM(4), rm5 = rockM(5), rm6 = rockM(6), rm7 = rockM(7);',
           '   vec2 rTu = vMapUv * rm1.zw; float rIn = rt0.w, rK = 1.0 - 2.0 * rIn;',
           '   vec2 rF = rIn + fract(rTu) * rK, rGx = dFdx(rTu) * rK, rGy = dFdy(rTu) * rK;',
           '   vec4 rA0 = textureGrad(uRockTex, vec3(rF, rm0.x), rGx, rGy);',
           '   vec4 rA1 = textureGrad(uRockTex, vec3(rF, rm0.y), rGx, rGy);',
           '   vec4 rA2 = textureGrad(uRockTex, vec3(rF, rm0.z), rGx, rGy);',
-          '   vec4 rBl = texture(uRockTex, vec3(vUv2, rm1.x));',
-          '   vec3 rH = vec3(rA0.a, rA1.a, rA2.a);',
+          '   vec4 rBl = texture(uRockBig, vec3(vUv2, rm1.x));',
+          '   vec4 rG = rm1.y >= 0.0 ? texture(uRockBig, vec3(vUv2, rm1.y)) : vec4(0.5, 0.5, 0.25 + 0.25 * rm7.w, 0.5);',
+          '   vec3 rH = vec3(rA0.a, rA1.a, rA2.a) * rm5.xyz, rP = vec3(rm7.w > 0.5 ? 1.0 : 2.2), rDirt = vec3(1.0);',
           '   vec3 rW = clamp(vec3(rBl.r, rBl.g, clamp(1.0 - rBl.r - rBl.g, 0.0, 1.0)) * rH, 0.0, 1.0);',
           '   rW.z += 0.01; rW *= rW; rW *= rW; rW *= rW; rW /= max(1e-6, rW.x + rW.y + rW.z);',
-          '   vec3 rAlb = pow(rA0.rgb, vec3(2.2)) * rt0.rgb * rW.x + pow(rA1.rgb, vec3(2.2)) * rt1.rgb * rW.y + pow(rA2.rgb, vec3(2.2)) * rt2.rgb * rW.z;',
+          '   vec3 rAlb = (pow(rA0.rgb, rP) * rt0.rgb * rW.x + pow(rA1.rgb, rP) * rt1.rgb * rW.y + pow(rA2.rgb, rP) * rt2.rgb * rW.z) * (rm7.w > 0.5 ? 2.0 * rG.b : 1.0);',
+          '   if (rm5.w >= 0.0) {',
+          '     const vec3 rLum = vec3(0.2125, 0.7154, 0.0721);',
+          '     vec3 rCo = texture(uRockBig, vec3(vUv2, rm5.w)).rgb; float rSh = dot(rW, rm6.xyz), rCl = dot(rCo, rLum);',
+          '     rAlb *= 1.0 + rSh * (2.0 * (rm6.w > 0.5 ? vec3(rCl) : rCo) - 1.0);',
+          '     rAlb = clamp(mix(rAlb, rCo - rCl + dot(rAlb, rLum), dot(rW, rm7.xyz)), 0.0, 1.0);',
+          '     rDirt += rSh * rt2.w * (2.0 * rCo - 1.0);',
+          '   }',
           '   float rHb = dot(rW, rH);',
           '   if (rm0.w >= 0.0) {',
           '     vec4 rD = textureGrad(uRockTex, vec3(fract(rTu), rm0.w), dFdx(rTu), dFdy(rTu));',
           '     float rb = rBl.b * 2.0 - 1.0, rMix = mix(1.0 - rHb, rHb, clamp(rb * 10.0, 0.0, 1.0));',
-          '     rAlb = mix(rAlb, pow(rD.rgb, vec3(2.2)), clamp((rb * rb - rMix) * 6.0 * rt1.w + rb * rb, 0.0, 1.0) * rD.a);',
+          '     rAlb = mix(rAlb, pow(rD.rgb, rP) * rDirt, clamp((rb * rb - rMix) * 6.0 * rt1.w + rb * rb, 0.0, 1.0) * rD.a);',
           '   }',
-          '   vec4 rG = rm1.y >= 0.0 ? texture(uRockTex, vec3(vUv2, rm1.y)) : vec4(0.5, 0.5, 0.25, 0.5);',
-          '   rAlb *= 2.0 * rG.b; rAO = rBl.a;',
+          '   rAlb = rm7.w > 0.5 ? pow(max(rAlb, 0.0), vec3(2.2)) : rAlb * 2.0 * rG.b; rAO = rBl.a;',
           '   rMapN.xy = vec2(rG.a * 2.0 - 1.0, 1.0 - rG.g * 2.0); rMapN.z = sqrt(max(0.0, 1.0 - dot(rMapN.xy, rMapN.xy)));',
           '   diffuseColor.rgb *= rAlb; }'].join('\n'))
         .replace('#include <normal_fragment_maps>', [
@@ -1494,33 +1575,32 @@
     material.customProgramCacheKey = function () { return 'rock'; };
     return material;
   }
-  // 22.12: the materials of a map's backdrop (its own mountains and the far forest on them, buildBackdrop): the objects' own,
-  // dimmed beyond the border as the ground and the relief there; `hide`: gone with the hidden outside, as the
-  // objects are (the forest; the mountains are ground); `more`: its own uniforms - the atlas' texel, the rock shader's second array
-  // of layers (uRockBig: the blend masks and global textures, larger than its tiles)
+  // 22.12: the materials of a map's backdrop (the giants round it and the far forest on them, buildBackdrop): the objects' own,
+  // dimmed beyond the border by the place, as the ground there (a giant reaches into the playable box); `hide`: gone with
+  // the hidden outside, as the objects are (the forest; the mountains are ground); `more`: its own uniforms - the atlas' texel
   function withBackdrop(material, hide, more) {
     var compile = material.onBeforeCompile, key = material.customProgramCacheKey();
     material.onBeforeCompile = function (sh) {
-      compile(sh); Object.assign(sh.uniforms, more);
-      sh.vertexShader = sh.vertexShader.replace('vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;', 'vOutDim = uOutside;')
-        .replace('if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);', hide ? 'if (uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);' : '');
-      sh.fragmentShader = sh.fragmentShader.replace('diffuseColor.rgb *= vOutDim;', 'if (vOutDim > 0.5) ' + BullbaFarRelief.OUT_DIM);
-      if (more.uRockBig) sh.fragmentShader = sh.fragmentShader.replace('uniform sampler2DArray uRockTex;', 'uniform sampler2DArray uRockTex, uRockBig;').replace(/uRockTex, vec3\(vUv2/g, 'uRockBig, vec3(vUv2');
+      compile(sh); Object.assign(sh.uniforms, more, { uArena: groundUniforms.uArena });
+      sh.vertexShader = 'varying vec2 vOutP;\n' + sh.vertexShader.replace('vOutDim = (iOut > 0.5 && uOutside > 0.5) ? 0.5 : 1.0;', 'vOutDim = uOutside; vOutP = (instanceMatrix * vec4(position, 1.0)).xz;')
+        .replace('if (iOut > 0.5 && uOutside > 1.5) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);', '');
+      sh.fragmentShader = 'uniform vec4 uArena;\nvarying vec2 vOutP;\n' + sh.fragmentShader.replace('diffuseColor.rgb *= vOutDim;', 'float dOut = max(max(uArena.x - vOutP.x, vOutP.x - uArena.z), max(uArena.y - vOutP.y, vOutP.y - uArena.w));\n' +
+        (hide ? ' if (dOut > 0.0 && vOutDim > 1.5) discard;\n' : '') + ' if (dOut > 0.0 && vOutDim > 0.5) ' + BullbaFarRelief.OUT_DIM);
     };
     material.customProgramCacheKey = function () { return key + (hide ? '-forest' : '-mountains'); };
     return material;
   }
-  // the map's own mountains and the far forest on them (mapbuild9.js "the backdrop"), in the far scene: shown with the far relief
+  // the giants round the map and the far forest on them (mapbuild9.js "the edge of the map and the backdrop"), in the far scene: shown with the far relief
   // (fitDepth), no shadow cast or taken, never picked, shot at or destroyed - nothing but the drawing knows them.
   // The mountains are drawn from both sides: their backs are open (the game's camera never sees them, the page's flies there)
   function buildBackdrop(B) {
     if (!B || !farLayers.length) return;
     var A = B.atlas, R = A.rocks, tex = bc1Texture(A.levels, false, true), texel = { uTexel: { value: new T.Vector2(0.5 / A.w, 0.5 / A.h) } };
     var lit = function (side) { return new T.MeshLambertMaterial({ map: tex, side: side }); };
-    var plain = withBackdrop(withAtlas(lit(T.DoubleSide)), false, texel), forest = withBackdrop(withAtlas(lit(T.DoubleSide), false, true), true, texel), rock = null;
-    if (R && s3tc) rock = withBackdrop(withRock(lit(T.DoubleSide), rockTexture(R), R.mats), false, R.big ? { uRockBig: { value: rockTexture(R.big) } } : {});
+    var plain = withBackdrop(withAtlas(lit(T.DoubleSide)), false, texel), forest = withBackdrop(withAtlas(lit(T.DoubleSide), false, true), true, texel);
+    var rock = R && s3tc ? withBackdrop(withRock(lit(T.DoubleSide), rockUniforms(R)), false, {}) : plain;
     B.visual.forEach(function (rec) {
-      var im = visualMesh(rec, rock && rec.rock ? rock : null, plain, forest).mesh, b = new T.Box3().setFromObject(im);
+      var im = visualMesh(rec, [plain, plain, forest, rock, rock]).mesh, b = new T.Box3().setFromObject(im);
       im.castShadow = im.receiveShadow = false; im.visible = false;
       im.userData.ext = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z];   // game axes: not yet under farRoot
       backdropMeshes.push(im); farRoot.add(im);
@@ -1537,58 +1617,103 @@
   }
   var atlasTexel = { value: new T.Vector2(0, 0) };
   // one mesh of an object model's record over its placements (game axes): { mesh, base: the placements' matrices, dead, gone: their
-  // instance attributes }; the rock shader's `rockMat` where it is given, else the atlas': `mat`, its cut groups (rec.cutAt) `cutMat`
-  function visualMesh(rec, rockMat, mat, cutMat) {
+  // instance attributes }; `mats`: the material of each kind of its runs (mapbuild9.js RUN_ORDER: atlas, from both sides, cut out, rock,
+  // rock from both sides, glass); near: iNear. `of`: the entry (visRecs) whose finer level `rec` is - its placements, none shown yet
+  function visualMesh(rec, mats, of) {
     var g = new T.BufferGeometry();
     g.setAttribute('position', new T.BufferAttribute(deq(rec.p, rec.pmin, rec.prange), 3));
     g.setAttribute('uv', new T.BufferAttribute(deq(rec.uv, rec.umin, rec.urange), 2));
     var tile = rec.tile16 ? u16(rec.tile) : u8(rec.tile), rect = new Float32Array(rec.nv * 4);
     for (var v = 0; v < rec.nv; v++) { var r = rec.rects[tile[v]]; rect[v * 4] = r[0]; rect[v * 4 + 1] = r[1]; rect[v * 4 + 2] = r[2]; rect[v * 4 + 3] = r[3]; }
-    if (rec.cutAt != null) {
-      for (var ci = rec.cutAt, idx = rec.i32 ? u32(rec.i) : u16(rec.i); ci < idx.length; ci++) rect[idx[ci] * 4 + 3] = -Math.abs(rect[idx[ci] * 4 + 3]);
-      if (rec.cutAt > 0) { g.addGroup(0, rec.cutAt, 0); g.addGroup(rec.cutAt, idx.length - rec.cutAt, 1); }
-    }
+    var idx = rec.i32 ? u32(rec.i) : u16(rec.i), runs = rec.runs;
+    runs.forEach(function (run, i) {
+      var end = i + 1 < runs.length ? runs[i + 1][1] : idx.length;
+      if (run[0] === 2) for (var ci = run[1]; ci < end; ci++) rect[idx[ci] * 4 + 3] = -Math.abs(rect[idx[ci] * 4 + 3]);
+      if (runs.length > 1) g.addGroup(run[1], end - run[1], i);
+    });
     g.setAttribute('aRect', new T.BufferAttribute(rect, 4));
     g.setAttribute('aMod', new T.BufferAttribute(new Float32Array(rec.mod ? i8(rec.mod) : new Int8Array(rec.nv)), 1));
-    g.setIndex(new T.BufferAttribute(rec.i32 ? u32(rec.i) : u16(rec.i), 1));
+    g.setIndex(new T.BufferAttribute(idx, 1));
     // 23.11 (D3): the normals the map builder stored (mapbuild9.js r9.5, int16 normalised), not recomputed on every open
     if (rec.nrm) g.setAttribute('normal', new T.BufferAttribute(new Int16Array(bytes(rec.nrm)), 3, true)); else g.computeVertexNormals();
-    var a = f32(rec.m), base = [];
-    for (var k = 0; k < rec.n; k++) base.push(placementMatrix(a, k * 12));
-    if (rockMat) {
+    var base = of ? of.base : [], n = of ? of.rec.n : rec.n, k;
+    if (!of) for (var a = f32(rec.m); base.length < n;) base.push(placementMatrix(a, base.length * 12));
+    if (rec.rock) {
       g.setAttribute('aUv2', new T.BufferAttribute(deq(rec.rock.uv2, rec.rock.u2min, rec.rock.u2range), 2));
-      g.setAttribute('aRockMat', new T.BufferAttribute(new Float32Array(u8(rec.rock.mat)), 1));
+      g.setAttribute('aRockMat', new T.BufferAttribute(new Float32Array(u16(rec.rock.mat)), 1));
     }
-    var im = new T.InstancedMesh(g, rockMat || (rec.cutAt == null ? mat : rec.cutAt ? [mat, cutMat] : cutMat), rec.n), dead = new Float32Array(rec.n), gone = new Float32Array(rec.n);
+    var im = new T.InstancedMesh(g, runs.length > 1 ? runs.map(function (r) { return mats[r[0]]; }) : mats[runs[0][0]], n), dead = new Float32Array(n), gone = new Float32Array(n), near = new Float32Array(n);
     g.setAttribute('iDead', new T.InstancedBufferAttribute(dead, 1));
     g.setAttribute('iGone', new T.InstancedBufferAttribute(gone, 1));
-    g.setAttribute('iOut', new T.InstancedBufferAttribute(rec.out ? new Float32Array(u8(rec.out)) : new Float32Array(rec.n), 1));
-    for (k = 0; k < rec.n; k++) im.setMatrixAt(k, base[k]);
-    im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.name = rec.name;
-    return { mesh: im, base: base, dead: dead, gone: gone };
+    g.setAttribute('iOut', new T.InstancedBufferAttribute(rec.out ? new Float32Array(u8(rec.out)) : new Float32Array(n), 1));
+    g.setAttribute('iNear', new T.InstancedBufferAttribute(near, 1));
+    if (of) { im.count = 0; im.visible = false; im.name = of.rec.name + ' near'; }
+    else {
+      for (k = 0; k < n; k++) im.setMatrixAt(k, base[k]);
+      im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.name = rec.name;
+    }
+    return { mesh: im, base: base, dead: dead, gone: gone, near: near };
   }
   function buildVisual(visual, atlas) {
     if (!visual || !atlas) return;
-    var tex = bc1Texture(atlas.levels, false, true), cutMat = null, cutDepth = null;   // 22.12: the cut groups' materials, made when a record has some
+    var tex = bc1Texture(atlas.levels, false, true), lit = function (side) { return new T.MeshLambertMaterial({ map: tex, side: side }); };
     atlasTexel.value.set(0.5 / atlas.w, 0.5 / atlas.h);
-    var mat = withAtlas(new T.MeshLambertMaterial({ map: tex }));
-    var R = atlas.rocks, rockMat = R && s3tc ? withRock(new T.MeshLambertMaterial({ map: tex }), rockTex = rockTexture(R), R.mats) : null;
+    var mats = [withAtlas(lit(T.FrontSide)), withAtlas(lit(T.DoubleSide)), withAtlas(lit(T.DoubleSide), false, true)];
+    var R = atlas.rocks, ru = R && s3tc ? rockUniforms(R) : null;
+    if (ru) rockTex = ru.uRockTex.value;
+    mats.push(ru ? withRock(lit(T.FrontSide), ru) : mats[0], ru ? withRock(lit(T.DoubleSide), ru) : mats[1],
+      withAtlas(new T.MeshLambertMaterial({ color: 0x141c22, transparent: true, opacity: 0.6, depthWrite: false, side: T.DoubleSide, forceSinglePass: true }), false, false, true));
+    [1, 4, 5].forEach(function (i) { mats[i].shadowSide = T.BackSide; });   // their shadows as before 22.12 (one-sided): both sides would have walls shade themselves
+    visMats = mats;
+    var cutDepth = withAtlas(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: tex }), true);
     var depth = withModules(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking }), true);
     visual.forEach(function (rec, vi) {
-      if (rec.cutAt != null) {
-        if (!cutMat) {
-          cutMat = withAtlas(new T.MeshLambertMaterial({ map: tex, side: T.DoubleSide }), false, true);
-          cutDepth = withAtlas(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: tex }), true);
-        }
-        info.cutModels = (info.cutModels || 0) + 1; info.cutInstances = (info.cutInstances || 0) + rec.n;
-      }
-      var rock = rockMat && rec.rock, vm = visualMesh(rec, rock ? rockMat : null, mat, cutMat), im = vm.mesh;
-      if (rock) info.rockModels = (info.rockModels || 0) + 1;
-      im.customDepthMaterial = rec.cutAt == null ? depth : cutDepth;
+      var cut = rec.runs.some(function (r) { return r[0] === 2; }), vm = visualMesh(rec, mats), im = vm.mesh;
+      if (cut) { info.cutModels = (info.cutModels || 0) + 1; info.cutInstances = (info.cutInstances || 0) + rec.n; }
+      if (ru && rec.rock) info.rockModels = (info.rockModels || 0) + 1;
+      im.customDepthMaterial = cut ? cutDepth : depth;
       im.castShadow = true; im.receiveShadow = true;
       layers.visual.add(im);
-      visRecs[vi] = { rec: rec, base: vm.base, mesh: im, dead: vm.dead, gone: vm.gone };
+      if (rec.near) nearMeshes.push(im);
+      visRecs[vi] = { rec: rec, base: vm.base, mesh: im, dead: vm.dead, gone: vm.gone, near: vm.near };
       info.visualTris = (info.visualTris || 0) + rec.nt * rec.n; info.visualInstances = (info.visualInstances || 0) + rec.n;
+    });
+  }
+  // THE FINER LEVEL NEAR THE CAMERA (22.12; mapbuild9.js rec.fine): a model whose nearest part is within Settings > object detail
+  // metres is drawn finer, beyond it as before. The usual mesh keeps every placement in its place with its state (destroyed, gone,
+  // fallen) and casts all the shadows; it only leaves the near ones out (iNear). The finer mesh, made when first needed, holds copies of the near
+  // placements and their states, written again when they change (visTouched) or the camera has moved (splitPlants: 4 m).
+  // FINE_BAND: a placement near before stays so that much farther out
+  var fineStale = false, FINE_BAND = 6;
+  function visTouched(r) { r.stale = fineStale = true; }
+  function setDetail() { var v = +$('rng-detail').value || 0; $('detail-v').textContent = v ? v + ' m' : 'off'; fineStale = true; }
+  function splitFine() {
+    var most = +$('rng-detail').value || 0;
+    fineStale = false;
+    visRecs.forEach(function (r) {
+      if (!r || !r.rec.fine) return;
+      if (!r.px) {
+        plantFeet(r); r.close = 0; r.reach = 0;   // reach: from the placement's point to the model's farthest corner
+        for (var c = 0; c < 3; c++) r.reach += Math.pow(Math.max(Math.abs(r.rec.pmin[c]), Math.abs(r.rec.pmin[c] + r.rec.prange[c])), 2);
+        r.reach = Math.sqrt(r.reach) * r.base[0].getMaxScaleOnAxis();
+      }
+      var D = most + r.reach, out = D + FINE_BAND, far = !most || groupSide(r.bb, camGame, out * out) === 2;
+      if (far && !r.close) return;
+      var near = r.near, px = r.px, n = near.length, moved = false, count = 0, at = [];
+      for (var k = 0; k < n; k++) {
+        var x = px[k * 3] - camGame.x, y = px[k * 3 + 1] - camGame.y, z = px[k * 3 + 2] - camGame.z, lim = near[k] ? out : D, v = !far && x * x + y * y + z * z < lim * lim ? 1 : 0;
+        if (v !== near[k]) { near[k] = v; moved = true; }
+        if (v) at.push(k);
+      }
+      if (!moved && !r.stale) return;
+      r.stale = false; r.close = count = at.length;
+      if (moved) r.mesh.geometry.attributes.iNear.needsUpdate = true;
+      if (count && !r.fine) { r.fine = visualMesh(r.rec.fine, visMats, r); r.fine.mesh.receiveShadow = true; layers.visual.add(r.fine.mesh); }
+      var F = r.fine; if (!F) return;
+      var M = r.mesh.instanceMatrix.array, A = F.mesh.geometry.attributes, O = r.mesh.geometry.attributes.iOut.array;
+      at.forEach(function (k, i) { F.mesh.instanceMatrix.array.set(M.subarray(k * 16, k * 16 + 16), i * 16); F.dead[i] = r.dead[k]; F.gone[i] = r.gone[k]; A.iOut.array[i] = O[k]; });
+      F.mesh.instanceMatrix.needsUpdate = A.iDead.needsUpdate = A.iGone.needsUpdate = A.iOut.needsUpdate = true;
+      F.mesh.count = count; F.mesh.visible = count > 0; if (count) F.mesh.computeBoundingSphere();
     });
   }
   // the visual instance of a collision instance (build.py links them by the same physical object), or null
@@ -1601,7 +1726,7 @@
     if (m !== 'visual') ensureCollision();
     layers.visual.visible = m !== 'collision'; layers.objects.visible = m !== 'visual';
     $('sel-objects').value = m;
-    shadowDirty();
+    setGroundHoles(); shadowDirty();
   }
 
   // ------------------------------------------------------------------ plants: each kind's lowest 3D LOD from its .srt
@@ -1674,16 +1799,44 @@
           ' if (fadeK < dith) discard;\n' + (useSee ? ' { ivec2 sq = ivec2(mod(floor(gl_FragCoord.xy), 4.0)); if ((SEE_BAYER[sq.x + sq.y * 4] + 0.5) / 16.0 < uSee' +
           (useAttr ? ' * step(0.5, vLeaf)' : '') + ') discard; }\n' : ''));
     };
-    material.customProgramCacheKey = function () { return (depth ? 'fade-depth-' : 'fade-' + (see | 0) + '-') + material.uuid; };
+    material.customProgramCacheKey = function () { return depth ? 'fade-depth' : 'fade-' + (see | 0); };   // 22.12: one program for all plants of a sort, not one each (Himmelsdorf: 220)
     material.userData.see = depth ? 0 : see | 0;   // the shot view's silhouette (shotPlantStencil): foliage only, never bark
     return material;
   }
   var plantTexLoads = [];  // the impostors are rendered once every plant texture has decoded
+  // 22.12: the smaller pictures of a leaf texture. Plainly averaged, the leaves mix with the empty (black) texels round them: from afar a
+  // crown lost most of its leaves to the alpha test and the rest went dark. Here a colour is averaged by the opacity, and each
+  // level's opacity scaled until as much of it passes the test (LEAF_CUT) as of the full picture. -> three.js mipmaps
+  var LEAF_CUT = 0.4;
+  function leafMips(rgba, w, h) {
+    var out = [{ data: rgba, width: w, height: h }], cut = LEAF_CUT * 255, i, n = 0, a = rgba;
+    for (i = 3; i < rgba.length; i += 4) if (rgba[i] > cut) n++;
+    var want = n * 4 / rgba.length;
+    while (w > 1 || h > 1) {
+      var W = Math.max(1, w >> 1), H = Math.max(1, h >> 1), b = new Uint8Array(W * H * 4), hist = new Uint32Array(256);
+      for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+        var r = 0, g = 0, u = 0, o = 0, m = (y * W + x) * 4;
+        for (var k = 0; k < 4; k++) {
+          var q = (Math.min(h - 1, y * 2 + (k >> 1)) * w + Math.min(w - 1, x * 2 + (k & 1))) * 4, e = a[q + 3] + 0.01;
+          r += a[q] * e; g += a[q + 1] * e; u += a[q + 2] * e; o += e;
+        }
+        b[m] = r / o; b[m + 1] = g / o; b[m + 2] = u / o; b[m + 3] = o / 4; hist[b[m + 3]]++;
+      }
+      // the next level is averaged from this one as it is; the one shown has its opacity scaled
+      var at = 255, sum = 0, all = W * H, shown = b;
+      while (at > 1 && sum + hist[at] <= want * all) sum += hist[at--];
+      if (at > 1 && sum + hist[at] - want * all < want * all - sum) at--;   // the nearer of the two shares
+      if (want > 0 && at < cut) { shown = new Uint8Array(b); for (i = 3; i < b.length; i += 4) shown[i] = Math.min(255, b[i] * cut / at); }
+      out.push({ data: shown, width: W, height: H }); a = b; w = W; h = H;
+    }
+    return out;
+  }
   function plantTexture(t, repeat) {
     if (t.rgba) {  // round 9: the JS map builder hands the decoded RGBA of the game's DDS (no PNG round trip)
       var dt = new T.DataTexture(t.rgba, t.w, t.h, T.RGBAFormat); dt.colorSpace = T.SRGBColorSpace; dt.flipY = false;
       dt.magFilter = T.LinearFilter; dt.minFilter = T.LinearMipmapLinearFilter; dt.generateMipmaps = true;
       if (repeat) dt.wrapS = dt.wrapT = T.RepeatWrapping;
+      else { dt.mipmaps = leafMips(t.rgba, t.w, t.h); dt.generateMipmaps = false; }
       dt.anisotropy = 4; dt.needsUpdate = true;
       return dt;
     }
@@ -1713,9 +1866,9 @@
       g.setIndex(o.idx); g.computeVertexNormals(); g.computeBoundingSphere();
       var t = k.tex[key] || k.tex.leaf, leaf = key === 'leaf';
       var map = t ? plantTexture(t, !leaf) : null;
-      var mat = withFade(new T.MeshLambertMaterial({ map: map, color: map ? 0xffffff : 0x56663a, alphaTest: leaf ? 0.4 : 0,
+      var mat = withFade(new T.MeshLambertMaterial({ map: map, color: map ? 0xffffff : 0x56663a, alphaTest: leaf ? LEAF_CUT : 0,
         side: T.DoubleSide }), false, leaf ? 1 : 0);
-      var dm = withFade(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: leaf ? map : null, alphaTest: leaf ? 0.4 : 0 }), true);
+      var dm = withFade(new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: leaf ? map : null, alphaTest: leaf ? LEAF_CUT : 0 }), true);
       plantMats.push(mat);
       return { geo: g, mat: mat, depth: dm };
     });
@@ -1945,6 +2098,7 @@
       if (farM) { farM.count = nf; farM.instanceMatrix.needsUpdate = true; }
     });
     if (swapped && !o.csm) renderer.shadowMap.needsUpdate = true;
+    if (moved || fineStale) splitFine();
   }
   function setCrowns(mode) {
     FAR = mode === 'lodall' ? 1e6 : 160;
@@ -1954,14 +2108,14 @@
   }
   var outsideMode = 1;
   function applyOutside() {
-    outsideU.value = outsideMode;
+    outsideU.value = outsideMode; setGroundHoles();
     if (groundUniforms) groundUniforms.uOutside.value = outsideMode;
     treeRecs.forEach(function (r) {
       r.meshes.forEach(function (m) {
         if (!r.group.outside) return;
         m.visible = outsideMode !== 2;
         if (!m.userData.dimMat) { m.userData.dimMat = m.material.clone(); m.userData.dimMat.color = new T.Color(0x7a7a7a);
-          m.userData.dimMat.onBeforeCompile = m.material.onBeforeCompile; m.userData.dimMat.customProgramCacheKey = function () { return 'fade-dim-' + m.userData.dimMat.uuid; };
+          m.userData.dimMat.onBeforeCompile = m.material.onBeforeCompile; m.userData.dimMat.customProgramCacheKey = m.material.customProgramCacheKey;
           m.userData.baseMat = m.material; }
         m.material = outsideMode === 1 ? m.userData.dimMat : m.userData.baseMat;
       });
@@ -2055,6 +2209,7 @@
     objRecs.concat(visRecs).forEach(function (e) {
       if (!e) return;
       e.dead.fill(0); if (e.gone) e.gone.fill(0);
+      visTouched(e);
       if (!e.mesh) return;
       e.mesh.geometry.attributes.iDead.needsUpdate = true;
       if (e.mesh.geometry.attributes.iGone) e.mesh.geometry.attributes.iGone.needsUpdate = true;
@@ -2077,7 +2232,7 @@
     var fm = fallMatrix(target.base[ev[4]], ev[5], ang, new T.Matrix4());
     if (ev[2] === 2) {
       var vo = visOf(ev[3], ev[4]);
-      if (vo) { vo.r.mesh.setMatrixAt(vo.k, fallMatrix(vo.r.base[vo.k], ev[5], ang, new T.Matrix4())); vo.r.mesh.instanceMatrix.needsUpdate = true; }
+      if (vo) { vo.r.mesh.setMatrixAt(vo.k, fallMatrix(vo.r.base[vo.k], ev[5], ang, new T.Matrix4())); vo.r.mesh.instanceMatrix.needsUpdate = true; visTouched(vo.r); }
       if (!target.mesh) return; target.mesh.setMatrixAt(ev[4], fm); target.mesh.instanceMatrix.needsUpdate = true;
     }
     else if (f >= 1) { if (ev.fc) fallDrop(ev.fc); setTreeMatrix(target, ev[4], fm); }   // at rest: back in its group, fallen
@@ -2091,7 +2246,7 @@
       var ev = dEvents[dApplied++], type = ev[2];
       if (type === 1 && ev[5] === 2) {   // 21.11: a map scenario's model addressed by its visual record
         var vr = visRecs[ev[3]];
-        if (vr) { vr.dead[ev[4]] = (vr.dead[ev[4]] | (1 << 23)) >>> 0; if (vr.mesh) vr.mesh.geometry.attributes.iDead.needsUpdate = true; }
+        if (vr) { vr.dead[ev[4]] = (vr.dead[ev[4]] | (1 << 23)) >>> 0; if (vr.mesh) vr.mesh.geometry.attributes.iDead.needsUpdate = true; visTouched(vr); }
       } else if (type === 0 || type === 1) {
         var e = objRecs[ev[3]];
         // 28.11 after 1.39: a module that fell with its carrier (7th field 1) goes into the gone-mask, not the destroyed one
@@ -2101,7 +2256,7 @@
           if (e.mesh) e.mesh.geometry.attributes[attr].needsUpdate = true;
         }
         var vo = visOf(ev[3], ev[4]);
-        if (vo) { vo.r[mask][vo.k] = (vo.r[mask][vo.k] | (1 << bit)) >>> 0; vo.r.mesh.geometry.attributes[attr].needsUpdate = true; }
+        if (vo) { vo.r[mask][vo.k] = (vo.r[mask][vo.k] | (1 << bit)) >>> 0; vo.r.mesh.geometry.attributes[attr].needsUpdate = true; visTouched(vo.r); }
       } else if (type === 2 || type === 3) {
         if (!poseFall(ev, t)) falling.push(ev);
       } else if (type === 4) {
@@ -2167,6 +2322,7 @@
     function show(o) { if (o && !o.visible) { o.visible = true; shown.push(o); } }
     try {
       vehicles.forEach(function (r) { r.parts.forEach(function (p) { show(p.group); }); });
+      if (vehicles[0] && vehicles[0].part) { var gh = vehicles[0].part; show((gh.ghost || (gh.ghost = makeGhost(vehicles[0]))).group); }   // the ghosts' one program
       fxMarkMeshes.forEach(show); show(flashBox(0));
       if (renderer.compileAsync) renderer.compileAsync(scene, camera).catch(function () {}); else renderer.compile(scene, camera);
     } catch (e) { console.warn('Bullba Replays: shader warm-up failed: ' + (e && e.message || e)); }
@@ -2210,22 +2366,25 @@
   // default fog on a sprite washed far markers into the sky). What is see-through is the canvas's own design: the outlines
   // (.45), the bar's empty part (.4) and its team fill (.75), the nickname's and the number's light grey (MARKER_NICK, MARKER_NUM)
   var MARKER_NICK = 'rgba(225,228,232,.86)', MARKER_NUM = 'rgba(225,228,232,.72)';
-  function drawMarker(r, hp) {
-    var c = r.canvas, ctx = c.getContext('2d'), k = MARKER_PX, W = MARKER_W * k, col = MARKER_COL[r.role] || MARKER_COL.ally, L = markerLayout(MARKER_W);
+  // `ghost` (22.12, makeGhost): the marker over a ghost, on its own canvas - a wreck's quiet names, and in the bar's place its
+  // words (how long ago the vehicle was there)
+  function drawMarker(r, hp, ghost) {
+    var c = (ghost || r).canvas, ctx = c.getContext('2d'), k = MARKER_PX, W = MARKER_W * k, col = MARKER_COL[r.role] || MARKER_COL.ally, L = markerLayout(MARKER_W);
     ctx.clearRect(0, 0, c.width, c.height);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
     function fit(text, width) { while (text.length > 3 && ctx.measureText(text).width > width) text = text.slice(0, -2) + '…'; return text; }
     function line(text, y, color) { ctx.lineWidth = k; ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.strokeText(text, W / 2, y); ctx.fillStyle = color; ctx.fillText(text, W / 2, y); }
     // the player's nickname on top (when the battle file names him), small and dim
     // 22.12 (the user: whose wreck it is): over a wreck the names alone, quieter (rows.css --mute), no HP bar
-    ctx.globalAlpha = r.dead ? +cssColour('--mute', '.55') || 0.55 : 1;
+    ctx.globalAlpha = r.dead || ghost ? +cssColour('--mute', '.55') || 0.55 : 1;
     ctx.font = (L.nick.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
     if (r.v.player) line(fit(String(r.v.player), W - 4 * k), L.nick.y * k, MARKER_NICK);
     // the vehicle's short name alone, in the team's colour
     ctx.font = '600 ' + (L.name.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif';
     line(fit(tileOf(r).name || '', W - 4 * k), L.name.y * k, col.name);
+    if (ghost && ghost.words) { ctx.font = (L.num.size * k) + 'px system-ui,Segoe UI,Arial,sans-serif'; line(ghost.words, L.num.y * k, MARKER_NICK); }
     ctx.globalAlpha = 1;
-    if (r.dead) return;
+    if (r.dead || ghost) return;
     // the HP bar under it: the dark empty part, the team's fill as long as the HP is of the vehicle's full HP
     var b = L.bar, bw = b.w * k, bh = b.h * k, bx = b.x * k, by = b.y * k, f = maxHp(r) > 0 && Number.isFinite(hp) ? Math.max(0, Math.min(1, hp / maxHp(r))) : 0;
     ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(bx, by, bw, bh);
@@ -2537,6 +2696,14 @@
 
   // ------------------------------------------------------------------ battle, vehicles
   var battle, vehicles = [], shots = [], tEnd = 0, tBattle = 0;
+  // a vehicle marker's canvas, texture and sprite (drawMarker draws it); the caller puts it over its model
+  function markerSprite() {
+    var canvas = document.createElement('canvas'); canvas.width = MARKER_W * MARKER_PX; canvas.height = MARKER_H * MARKER_PX;
+    var tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace;
+    var bar = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false, transparent: true, fog: false }));
+    bar.scale.set(MARKER_W * MARKER_K, MARKER_H * MARKER_K, 1); bar.center.set(0.5, -MARKER_LIFT / MARKER_H); bar.renderOrder = 10;
+    return { canvas: canvas, tex: tex, bar: bar };
+  }
   function buildVehicles(b, models) {
     var own = b.vehicles.filter(function (v) { return v.own; })[0];
     var ownTeam = own ? own.team : 1;
@@ -2568,6 +2735,7 @@
           np.group.visible = p.group.visible; np.view = p.view;
           if (rec.veiled) { np.mat.colorWrite = false; np.mat.depthWrite = false; }
           if (p.group.parent) p.group.parent.remove(p.group);
+          dropGhost(rec, p);   // its ghost, of the old model: made again when next shown
           rec.parts[i] = np; if (rec.part === p) rec.part = np; changed = true;
         });
       });
@@ -2590,10 +2758,7 @@
       // round 7: the marker over the vehicle, a constant size on screen (sizeAttenuation off); round 10: the nickname, the
       // vehicle's name, the HP bar with the HP number on it (27.11), half transparent; its bottom edge MARKER_GAP m above the model's top and
       // MARKER_LIFT px higher on screen (the sprite's centre below its own bottom edge)
-      var canvas = document.createElement('canvas'); canvas.width = MARKER_W * MARKER_PX; canvas.height = MARKER_H * MARKER_PX;
-      var tex = new T.CanvasTexture(canvas); tex.colorSpace = T.SRGBColorSpace;
-      var bar = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, sizeAttenuation: false, transparent: true, fog: false }));
-      bar.scale.set(MARKER_W * MARKER_K, MARKER_H * MARKER_K, 1); bar.center.set(0.5, -MARKER_LIFT / MARKER_H); bar.renderOrder = 10; g.add(bar);
+      var marker = markerSprite(), canvas = marker.canvas, tex = marker.tex, bar = marker.bar; g.add(bar);
       layers.vehicles.add(g);
       // round 5d: the hull's footprint for the halo (its model's bounds in the vehicle's frame: x right, z forward)
       var hg = md.model ? geos[modelKey].hull : box; if (!hg.boundingBox) hg.computeBoundingBox();
@@ -2612,6 +2777,7 @@
       g.visible = false;
       var bt = turretGun(life.compDescr);
       return { life: life, md: md, group: g, turret: turret, gun: gun, mat: mat, bar: bar, canvas: canvas, tex: tex, foot: foot,
+        geo: md.model ? gg : { hull: box }, ghost: null,   // what its ghost is made of (makeGhost), the ghost once made
         track: PlaybackBattle.trackOf(rec.whole, life),
         // the battle's turret and gun against the drawn model's (the list marks a vehicle drawn with others)
         rec: rec, view: null,
@@ -2737,6 +2903,91 @@
       }
     });
     poseHalo();
+  }
+  // THE GHOSTS (22.12, the user: the vehicles out of range and the last seen ones muted, as the game's minimap keeps them): a
+  // vehicle the game did not draw, at the place the replay knows - battle.js ghostAt, a function of t alone. An object of its
+  // OWN (part.ghost, made when first shown), never the vehicle's group: r.visible and r.group.visible keep meaning "drawn from
+  // its recorded packets", so shots, marks, shadows, the halo, the pick and the views from it do not see it. r.ghost: the
+  // ghost shown now, or null. Its place is the record's, its height and tilt the drawn ground's, its heading an estimate, its
+  // turret straight ahead; a 'last' one from its last drawn moment keeps that whole recorded pose.
+  // The look: the part's geometries in one see-through team colour, 'minimap' stronger than 'last' (guesses the user judges),
+  // over a pass that writes only its depth, so its inner parts do not show through each other and the scene behind does.
+  // Three's own Lambert with the same parameters for both passes: one program for every ghost, equal depths to the bit.
+  var GHOST_LOOK = { minimap: 0.55, last: 0.26 }, GHOST_ORDER = 7;   // after the scene's own see-through things, before the markers (10)
+  var ghostMats = {}, ghostOn = { minimap: true, last: true }, ghostOut = { state: null, x: 0, z: 0, yaw: 0, since: 0, drawn: false };
+  // state null: the depth pass
+  function ghostMaterial(role, state) {
+    var key = state ? role + ' ' + state : 'depth';
+    if (ghostMats[key]) return ghostMats[key];
+    var mat = new T.MeshLambertMaterial({ transparent: true, side: T.DoubleSide, forceSinglePass: true, depthWrite: !state, colorWrite: !!state });
+    if (state) {
+      mat.color.set(TEAM_COLOR[role]).lerp(new T.Color(0x8a8a8a), 0.35);
+      mat.emissive.copy(mat.color).multiplyScalar(0.25);   // flatter than a vehicle, and not lost in a shade
+      mat.opacity = GHOST_LOOK[state];
+    }
+    return (ghostMats[key] = mat);
+  }
+  function makeGhost(r) {
+    var p = r.part, g = new T.Group(), bodies = [], turret = null, gun = null;
+    function add(parent, geo) {
+      [null, 'last'].forEach(function (state, i) {
+        var m = new T.Mesh(geo, ghostMaterial(r.role, state)); m.castShadow = m.receiveShadow = false; m.renderOrder = GHOST_ORDER + i;
+        parent.add(m); if (state) bodies.push(m);
+      });
+    }
+    add(g, p.geo.hull);
+    if (p.turret) {
+      turret = new T.Group(); turret.position.copy(p.turret.position); add(turret, p.geo.turret); g.add(turret);
+      gun = new T.Group(); gun.position.copy(p.gun.position); add(gun, p.geo.gun); turret.add(gun);
+    }
+    var marker = markerSprite(); marker.bar.position.copy(p.bar.position); g.add(marker.bar);
+    g.visible = false; layers.vehicles.add(g);
+    return { isGhost: true, role: r.role, group: g, turret: turret, gun: gun, bodies: bodies, mat: ghostMaterial(r.role, 'last'), canvas: marker.canvas, tex: marker.tex, bar: marker.bar,
+      state: null, ago: null, words: '', x: NaN, z: NaN, yaw: NaN, posed: null };
+  }
+  // the ghost of a part that is replaced (lateVehicles)
+  function dropGhost(r, p) {
+    var o = p.ghost; if (!o) return;
+    if (r.ghost === o) r.ghost = null;
+    p.ghost = null; o.group.visible = false; if (o.group.parent) o.group.parent.remove(o.group);
+    o.tex.dispose(); o.bar.material.dispose();
+  }
+  // ghost o on the drawn ground at its place: the height and the tilt from the ground under its four sides (f: the foot's
+  // half sizes; x right = (cos, -sin), z forward = (sin, cos) of the heading)
+  function standGhost(o, f) {
+    var x = o.x, z = o.z, c = Math.cos(o.yaw), s = Math.sin(o.yaw), hx = f.hx, hz = f.hz;
+    if (!heightAt) { o.group.position.set(x, 0, z); o.group.rotation.set(0, o.yaw, 0, 'YXZ'); return; }
+    var fore = heightAt(x + s * hz, z + c * hz), aft = heightAt(x - s * hz, z - c * hz), right = heightAt(x + c * hx, z - s * hx), left = heightAt(x - c * hx, z + s * hx);
+    o.group.position.set(x, Math.max(heightAt(x, z), (fore + aft + right + left) / 4), z);
+    o.group.rotation.set(-Math.atan2(fore - aft, 2 * hz), o.yaw, Math.atan2(right - left, 2 * hx), 'YXZ');
+  }
+  // every frame after poseVehicles; nothing is worked out for a ghost that stands as it stood
+  function poseGhosts(time) {
+    for (var i = 0; i < vehicles.length; i++) {
+      var r = vehicles[i], o = null, state = r.visible ? 'world' : tileState(r);
+      // none on the vehicle the eye is inside (first person gone out of sight, the shot view's shooter)
+      if ((state === 'minimap' || state === 'none') && r.part && !r.veiled && !(fp && fp.r === r)) {
+        var at = PlaybackBattle.ghostAt(r.v, time, ghostOut);
+        if (at && ghostOn[at.state]) o = r.part.ghost || (r.part.ghost = makeGhost(r));
+      }
+      if (r.ghost && r.ghost !== o) r.ghost.group.visible = false;
+      r.ghost = o;
+      if (!o) continue;
+      o.group.visible = true;
+      var ago = at.state === 'last' ? Math.floor(time - at.since) : -1;   // whole seconds: the marker redrawn once a second
+      if (o.state !== at.state) {
+        o.state = at.state; o.mat = ghostMaterial(r.role, at.state);
+        for (var b = 0; b < o.bodies.length; b++) o.bodies[b].material = o.mat;
+      }
+      if (o.ago !== ago) { o.ago = ago; o.words = ago < 0 ? '' : fmt(ago) + ' ago'; drawMarker(r, null, o); o.tex.needsUpdate = true; }
+      var posed = at.drawn ? at.since : -1;   // the drawn moment whose pose it keeps, -1: a place alone
+      if (o.x === at.x && o.z === at.z && o.yaw === at.yaw && o.posed === posed) continue;
+      o.x = at.x; o.z = at.z; o.yaw = at.yaw; o.posed = posed;
+      // the moment just before the sight ended: the last one drawn
+      if (at.drawn && poseInto(r, at.since - 1e-3 - delayOf(r), o.group, o.turret, o.gun)) continue;
+      standGhost(o, r.foot);
+      if (o.turret) { o.turret.rotation.y = 0; o.gun.rotation.x = 0; }
+    }
   }
   // round 5d: the halo uniforms from the vehicles as drawn this frame (visible ones, up to HALO_N)
   function poseHalo() {
@@ -3505,15 +3756,16 @@
     camera.updateMatrixWorld(); pickRay.setFromCamera(pickNdc, camera); pickRay.camera = camera;
     return rc;
   }
-  function pickVehicle(cx, cy) {
+  // exact: only a vehicle whose model the ray hits - no marker over it, no PICK_PX (the first person's centre mark)
+  function pickVehicle(cx, cy, exact) {
     var rc = screenRay(cx, cy); if (!rc) return null;
     var best = null, bd = Infinity;
     vehicles.forEach(function (r) {
       if (!r.visible || !r.group || !r.group.visible || r.veiled) return;   // a veiled one (the eye inside it) is not seen
-      var hit = pickRay.intersectObject(r.group, true)[0];
+      var hit = pickRay.intersectObject(r.group, true).filter(function (h) { return !exact || h.object.isMesh; })[0];
       if (hit && hit.distance < bd) { bd = hit.distance; best = r; }
     });
-    if (best) return best;
+    if (best || exact) return best;
     bd = PICK_PX * PICK_PX;
     vehicles.forEach(function (r) {
       if (!r.visible || !r.group || !r.group.visible || r.veiled) return;
@@ -3567,11 +3819,16 @@
   // THE VEHICLE UNDER THE POINTER (21.12.2026, the user: as the game outlines a target): its outline, green for an ally (the
   // player's own included), red for an enemy - the team lists' own colours (rows.css --mint / --red); a vehicle
   // not drawn or one the eye is inside (veiled) is not outlined; a wreck is, since 22.12 (the user), and so is the vehicle
-  // whose row of the team lists the pointer is on (hoverTile, set by the lists), which goes before the scene's own. The scene's own three.js renderer (Hits' viewer, which the
+  // whose row of the team lists the pointer is on (hoverTile, set by the lists; one not drawn: its ghost), which goes before the scene's own. The scene's own three.js renderer (Hits' viewer, which the
   // shot view uses, is another renderer and draws its outline in its own pass): the inverted hull - each body mesh drawn once
   // more from its back faces, pushed out along smoothed normals by OUTLINE_PX screen pixels (a guess), so only a rim stands
   // round the silhouette. The pick is pickVehicle's, run at most once a frame (hoverStep, from frameBody) and only after the
   // pointer moved or every HOVER_MS while it rests (vehicles move under it); none while a button is held.
+  // 22.12 (the user: as in the game): in the first person the vehicle under the view's centre mark (fpCentre, fpSight) is
+  // outlined too, an ally or an enemy, no wreck; it goes before the pointer's. And as in the game the outer contour alone, no
+  // lines inside it: a mask of the whole vehicle (OUTLINE_BIT of the stencil, whatever stands before it) is drawn first and
+  // the rim only outside it. With a shot view open the mask is left out (its overlay reads the stencil as whole numbers).
+  var OUTLINE_BIT = 4, OUTLINE_ORDER = 8, outlineMask = null, hoverPlain = false, fpCentre = null;   // the orders: after the ghosts (7), before the markers (10)
   var OUTLINE_PX = 2, HOVER_MS = 200, hoverAt = null, hoverTile = null, hovered = null, hoverSeen = 0, outlineMats = {}, outlineView = { value: new T.Vector2(1, 1) };
   // the outline's colour of a vehicle's role ('own' | 'ally' | 'enemy'), from the lists' colours css {mint, red} (pure)
   function outlineColor(role, css) { return role === 'enemy' ? css.red : css.mint; }
@@ -3610,6 +3867,7 @@
     var v = window.getComputedStyle ? window.getComputedStyle(document.documentElement).getPropertyValue(name).trim() : '';
     return v || fallback;
   }
+  // drawn among the see-through things: after everything solid and a ghost's own depth, and after the mask
   function outlineMaterial(colour) {
     if (outlineMats[colour]) return outlineMats[colour];
     return (outlineMats[colour] = new T.ShaderMaterial({
@@ -3617,9 +3875,14 @@
       vertexShader: 'attribute vec3 oNormal; uniform float uPx; uniform vec2 uView;\nvoid main() {\n  vec4 c = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n' +
         '  vec2 d = (projectionMatrix * vec4(normalize(normalMatrix * oNormal), 0.0)).xy; float l = length(d);\n  if (l > 1e-6) c.xy += d / l * uPx * 2.0 / uView * c.w;\n  gl_Position = c;\n}',
       fragmentShader: 'uniform vec3 uColor;\nvoid main() {\n  gl_FragColor = vec4(uColor, 1.0);\n  #include <colorspace_fragment>\n}',
-      side: T.BackSide, fog: false }));
+      side: T.BackSide, fog: false, transparent: true,
+      stencilWrite: true, stencilRef: OUTLINE_BIT, stencilFuncMask: OUTLINE_BIT, stencilWriteMask: 0, stencilFunc: T.NotEqualStencilFunc }));
   }
-  // vehicle r's outline shown (colour) or hidden (null): a child mesh per body mesh of each of its parts, made once
+  function maskMaterial() {
+    return outlineMask || (outlineMask = new T.MeshBasicMaterial({ transparent: true, side: T.DoubleSide, forceSinglePass: true, colorWrite: false, depthWrite: false, depthTest: false, fog: false,
+      stencilWrite: true, stencilRef: OUTLINE_BIT, stencilWriteMask: OUTLINE_BIT, stencilFunc: T.AlwaysStencilFunc, stencilZPass: T.ReplaceStencilOp }));
+  }
+  // vehicle (or ghost) r's outline shown (colour) or hidden (null): a child mesh per body mesh of each of its parts, made once
   function outline(r, colour) {
     (r.parts && r.parts.length ? r.parts : [r]).forEach(function (part) {
       var g = part.group; if (!g) return;
@@ -3628,31 +3891,41 @@
       bodies.forEach(function (m) {
         var o = m.userData.outlineMesh;
         if (!o && colour) {
-          var src = m.geometry, geo = new T.BufferGeometry(), ix = src.getIndex();
-          geo.setAttribute('position', src.getAttribute('position')); if (ix) geo.setIndex(ix);
-          geo.setAttribute('oNormal', new T.BufferAttribute(smoothNormals(src.getAttribute('position').array, ix ? ix.array : null), 3));
-          o = m.userData.outlineMesh = new T.Mesh(geo, outlineMaterial(colour));
-          o.userData.outline = true; o.castShadow = false; o.receiveShadow = false; o.raycast = function () {};   // never picked
-          m.add(o);
+          var src = m.geometry, geo = src.userData.outlineGeo, ix = src.getIndex();   // one a geometry: vehicles of a type and their ghosts share it
+          if (!geo) {
+            geo = src.userData.outlineGeo = new T.BufferGeometry();
+            geo.setAttribute('position', src.getAttribute('position')); if (ix) geo.setIndex(ix);
+            geo.setAttribute('oNormal', new T.BufferAttribute(smoothNormals(src.getAttribute('position').array, ix ? ix.array : null), 3));
+          }
+          o = m.userData.outlineMesh = new T.Mesh(geo, outlineMaterial(colour)); o.renderOrder = OUTLINE_ORDER + 1;
+          var mask = m.userData.outlineMaskMesh = new T.Mesh(src, maskMaterial()); mask.renderOrder = OUTLINE_ORDER;
+          [mask, o].forEach(function (x) { x.userData.outline = true; x.castShadow = false; x.receiveShadow = false; x.raycast = function () {}; m.add(x); });   // never picked
         }
         if (!o) return;
         if (colour) o.material = outlineMaterial(colour);
-        o.visible = !!colour;
+        o.visible = !!colour; m.userData.outlineMaskMesh.visible = !!colour && !hoverPlain;
       });
     });
   }
   // the pointer's place over the canvas (null: gone); the pick waits for the frame (hoverStep)
   function hoverWant(x, y) { hoverAt = x == null ? null : { x: x, y: y, moved: true }; }
+  // the vehicle under the first person's centre mark, on the canvas as it was drawn last (every frame: the gun moves); null: none
+  function sightVehicle() {
+    if (!fp || !fpCentre) return null;
+    var rc = renderer.domElement.getBoundingClientRect(), r = pickVehicle(rc.left + fpCentre.x * rc.width, rc.top + fpCentre.y * rc.height, true);
+    return r && tileState(r) !== 'dead' ? r : null;
+  }
   function hoverStep(now) {
-    var r = null;
-    if (hoverTile) r = hoverTile;
+    var r = null, aimed = hoverTile ? null : sightVehicle(), plain = !!(shotView && shotView.active());
+    if (aimed) r = aimed;
+    else if (hoverTile) r = hoverTile.visible ? hoverTile : hoverTile.ghost || null;   // 22.12: not drawn - its ghost, when it has one
     else if (hoverAt && !drag && (hoverAt.moved || now - hoverSeen > HOVER_MS)) { hoverAt.moved = false; hoverSeen = now; r = pickVehicle(hoverAt.x, hoverAt.y); }
-    else if (hoverAt && !drag) r = hovered;
-    if (r && (r.veiled || !r.visible)) r = null;
+    else if (hoverAt && !drag) r = hovered && !hovered.isGhost ? hovered : null;
+    if (r && !r.isGhost && (r.veiled || !r.visible)) r = null;
     if (r) renderer.getDrawingBufferSize(outlineView.value);   // the pixel width follows a resize
-    if (r === hovered) return;
+    if (r === hovered && plain === hoverPlain) return;
     if (hovered) outline(hovered, null);
-    hovered = r;
+    hovered = r; hoverPlain = plain;
     if (r) {
       outline(r, outlineColor(r.role, { mint: cssColour('--mint', '#68d7be'), red: cssColour('--red', '#fb8580') }));
     }
@@ -3782,15 +4055,18 @@
   // ground's). followSrc says which: 'seen' (drawn now), 'minimap' (the list's current place), 'last' (last seen), null: none
   var FOLLOW_GLIDE = 0.4, followSmooth = false, followKey, followGlide = null;
   var followSrc = null, followAt = null, followSrcShown;
-  // 23.11 (the user on the plan): the camera goes only to a vehicle that is DRAWN (its wreck included) - never to a minimap
-  // or last-seen place, where nothing is drawn; out of view the camera stays where it is and the note says so
+  // 23.11 (the user on the plan): the camera goes only where something is DRAWN - the vehicle, its wreck, since 22.12 its
+  // ghost (poseGhosts: its minimap place, 'minimap', or the last known one, 'last'); with none of them the camera stays where
+  // it is and the note says so
   function followPoint(r) {
     followSrc = null; followAt = null;
     if (r.visible) { followSrc = 'seen'; return r.group.position; }
+    if (r.ghost) { followSrc = r.ghost.state; return r.ghost.group.position; }
     return null;
   }
-  // the follow's short note at the top of the view (23.11): no place known, the minimap's place, the last seen one
-  var FOLLOW_WORDS = { none: 'Out of range - no position of this vehicle now; the camera follows it once it is in view' }, followNoteTimer = null;
+  // the follow's short note at the top of the view (23.11): nothing drawn, the minimap's place, the last known one (the ghost)
+  var FOLLOW_WORDS = { none: 'Out of range - no position of this vehicle now; the camera follows it once it is in view',
+    minimap: 'Out of range - the camera follows its place on the minimap', last: 'Not spotted now - this is its last known place' }, followNoteTimer = null;
   function followWarn(src) {
     var el = $('follow-note'); if (!el) return;
     el.textContent = FOLLOW_WORDS[src || 'none']; el.hidden = false;
@@ -3935,23 +4211,30 @@
   // after this page's render (frameBody)
   function fpSight() {
     var a = fp && fp.aim, H = fpHud;
+    fpCentre = null;
     if (!H) return;
     if (!a) { H.hide(); return; }
     H.begin();
+    // the centre mark drawn, and its place kept as a share of the canvas (sightVehicle)
+    function centre(x, y) { H.mark(x, y, 'centre'); fpCentre = { x: x / H.w, y: y / H.h }; }
     if (a.sample) {
       var m = H.own(a.clock, true, true);
-      if (m && m.cursor) H.mark(m.cursor[0], m.cursor[1], 'centre');
+      if (m && m.cursor) centre(m.cursor[0], m.cursor[1]);
       if (m && m.tag) H.mark(m.tag[0], m.tag[1], 'tag');
       return;
     }
-    if (!a.gun) { H.mark(H.w / 2, H.h / 2, 'centre'); return; }   // the replay's camera with no reticle then: its own centre
+    if (!a.gun) { centre(H.w / 2, H.h / 2); return; }   // the replay's camera with no reticle then: its own centre
     fpDir.set(0, 0, 1).transformDirection(fpG); fpO.setFromMatrixPosition(fpG).addScaledVector(fpDir, FP_AXIS);
     if (a.angle > 0) H.estimate(fpO, fpDir, a.angle * FP_AXIS);
     if (!H.toScreen(fpO)) return;
-    H.mark(H.scr.x, H.scr.y, 'centre'); H.mark(H.scr.x, H.scr.y, 'tag');
+    centre(H.scr.x, H.scr.y); H.mark(H.scr.x, H.scr.y, 'tag');
   }
+  // 22.12 (the user: the button showed on wrecks and vehicles out of range, where it only gave an explanation): offered for a
+  // vehicle drawn alive now, and while its view is on (to leave it); elsewhere a double click only follows
+  function fpOffered(r) { return !!r && ((!!fp && fp.r === r) || tileState(r) === 'world'); }
   function fpEnter(r) {
     if (!r || (fp && fp.r === r)) return;
+    if (!fpOffered(r)) { if (follow !== r) setFollow(r); return; }
     if (fp) fpEnd(false);
     var saved = { fov: camera.fov, pitch: camGoal.pitch, dist: camGoal.dist };
     if (follow !== r) setFollow(r);   // the tile lit, a shot view's first person handed over (setFollow)
@@ -4005,7 +4288,7 @@
   function fpButton(r) {
     var b = document.createElement('button'); b.type = 'button'; b.className = 'sp-btn fp-btn'; b.setAttribute('aria-pressed', 'false');
     b.setAttribute('aria-label', 'First person');
-    b.title = 'First person\nPuts the camera at this vehicle\u2019s gun, looking where the gun looks, as the battle plays.\n• Also: double-click the vehicle or its tile\n• Gold frame: the view is on; click again, Esc or a drag to leave\n• Wheel: zoom';
+    b.title = 'First person\nPuts the camera at this vehicle\u2019s gun, looking where the gun looks, as the battle plays.\n• Also: double-click the vehicle or its tile\n• Gold frame: the view is on; click again, Esc or a drag to leave\n• Wheel: zoom\n• The vehicle under the centre mark is outlined';
     b.onclick = function (e) { e.stopPropagation(); if (fp && fp.r === r) fpEnd(true); else fpEnter(r); };
     return b;
   }
@@ -4133,6 +4416,9 @@
   $('sel-crowns').onchange = function () { setCrowns(this.value); };
   $('sel-sun').onchange = function () { setSun(this.value); };
   $('sel-relief').onchange = function () { setRelief(this.value); };
+  // 22.12: which ghosts are drawn (poseGhosts reads them each frame)
+  $('sw-mini').onchange = function () { ghostOn.minimap = this.checked; };
+  $('sw-last').onchange = function () { ghostOn.last = this.checked; };
   $('sw-halo').onchange = function () { setHalo(this.checked); };
   $('rng-halo').oninput = $('rng-halo-all').oninput = $('rng-halo-reach').oninput = $('rng-halo-shade').oninput = $('rng-halo-grad').oninput = function () { setHalo($('sw-halo').checked); };
   $('sw-haze').onchange = function () { setHaze(this.checked); };
@@ -4205,7 +4491,8 @@
   // 29.11 (BACKLOG 148): how far the map is drawn beyond the border - a map of its own (mapbuild-page.js keeps both),
   // so a change opens the page again where it stands (viewState), building that map once if it is not stored yet;
   // a restore of the value the map was opened with does nothing
-  $('sw-far').onchange = function () { setFar(this.checked); };   // 29.11 (BACKLOG 148): Settings > Surroundings > far relief
+  $('sw-far').onchange = function () { setFar(this.checked); };   // 29.11 (BACKLOG 148): Settings > Load > far relief
+  $('sw-far-flora').onchange = function () { setFarFlora(this.checked); };   // 22.12: the forest and houses on it
   $('sel-extent').onchange = function () {
     if (!mapData || (this.value === 'chunks' ? 'chunks' : 'border') === (mapData.extent || 'border')) return;
     // the one value written at once (a saveNow inside Reset to defaults would write the controls not reset yet)
@@ -4216,6 +4503,7 @@
   $('sw-light').onchange = function () { setLight(this.checked); };
   $('rng-light').oninput = function () { setLight($('sw-light').checked); };
   $('rng-water').oninput = function () { setWater(); };
+  $('rng-detail').oninput = setDetail;
   // Z11 (23.11): the cost readout is a panel of the bottom-right column (playback.html #br-stack), shown by its Settings
   // switch; the enemy side gives up the column's height (--br-h, kept by brStack). 29.11: the destruction list is gone
   $('sw-cost').onchange = function () { costOn = this.checked; $('cost').hidden = !costOn; gpuHist.length = 0; brStack(); };
@@ -4243,9 +4531,11 @@
       var a = Math.max(0, Math.min(1, +this.value));
       if (!isFinite(a)) a = 0.5;
       document.documentElement.style.setProperty(k[1], String(a));
-      $(k[2]).textContent = a.toFixed(2);
+      $(k[2]).textContent = Math.round(a * 100) + ' %';
     };
   });
+  // 22.12 (the user): which end of the team tile the flag lies at (shots-panel.css .flag-in); inner by default
+  $('flag-side').onchange = function () { document.documentElement.classList.toggle('flag-in', this.value !== 'outer'); };
   // 28.11 after 1.38 (the user: the best of the two viewers, a switch where it is taste): Settings > style - Bullba Hits'
   // colours of the controls (the root's class ui-hits, playback.html's rules under it) or this page's own; the hidden
   // #ui-style holds the choice (remembered with the other settings), its two buttons set it
@@ -4694,7 +4984,7 @@
   // its state mark, from the battle's three sources of a place and life (outputs/tile-states-facts-2026-11-29.md 1, 3):
   //   'dead'     hpAt 0 (rowHp: the last health sample, or the arena list's isAlive 0) - the red cross, the dead look;
   //   'world'    drawn in the 3D world now (r.visible: poseInto placed it) - no mark;
-  //   'minimap'  not drawn, spotted beyond the draw range: the arena list's minimap place is its place now (miniAt) - the
+  //   'minimap'  not drawn, spotted beyond the draw range: the arena list's minimap place is its place now (placeState) - the
   //              minimap mark, the grey look;
   //   'none'     no place at all - not spotted (or not in the battle yet, or spotted with no position) - the not-spotted
   //              mark, the grey look.
@@ -4704,8 +4994,7 @@
     if (hp != null && hp <= 0) return 'dead';
     if (r.visible) return 'world';
     if (!PlaybackBattle.lifeAt(r.v, t)) return 'none';
-    var s = PlaybackBattle.sightAt(r.v, t), mm = PlaybackBattle.miniAt(r.v, t);
-    return !s.seen && mm && mm.now && (s.last == null || mm.until > s.last) ? 'minimap' : 'none';
+    return PlaybackBattle.placeState(r.v, t);   // 22.12: one rule with the ghost's place (battle.js placesOf)
   }
   // the state mark's drawing (12 px, currentColor: playback.html .veh-state[data-state])
   var STATE_ICON = {
@@ -4721,11 +5010,14 @@
     var s = PlaybackBattle.sightAt(r.v, t), mm = PlaybackBattle.miniAt(r.v, t);
     // 23.11: spotted beyond the draw range - the arena list's minimap place is its place now
     if (state === 'minimap') return 'On the minimap only\nThe vehicle is spotted, but too far away to be in the replay\'s 3D world - its minimap place of ' + when(mm.t) + ' is known.\n'
-      + '\u2022 Click the row: the camera stays where it is and follows it once it is in view.';
+      + (r.ghost ? '\u2022 Its ghost stands there: the place is the minimap\'s, given about every 2 s; the heading is an estimate from its travel, the turret is not known\n\u2022 Click the row: the camera follows the ghost.'
+        : '\u2022 Click the row: the camera stays where it is and follows it once it is in view.');
     if (s.seen) return 'No position\nThe vehicle is spotted, but the replay has no position of it at this moment.\n\u2022 Click the row: the camera follows it once a position comes.';
-    if (s.last != null) return 'Not spotted\nThe replay has no place of this vehicle now - last seen at ' + when(s.last) + '.\n'
+    var last = mm && (s.last == null || mm.until > s.last) ? mm.until : s.last, onMap = last !== s.last;   // the later of its last drawn moment and its last minimap place
+    if (last != null) return 'Not spotted\nThe replay has no place of this vehicle now - last ' + (onMap ? 'on the minimap' : 'seen') + ' at ' + when(last) + '.\n'
       + (s.next != null ? '\u2022 Seen again: at ' + when(s.next) + '\n' : '\u2022 Not seen again in this replay\n')
-      + '\u2022 Click the row: the camera stays where it is and follows it once it is in view.';
+      + (r.ghost ? '\u2022 Its ghost stands at that place' + (onMap ? '; the heading is an estimate from its travel' : ' as it was last seen') + '; where it is now is not known\n\u2022 Click the row: the camera goes to that place.'
+        : '\u2022 Click the row: the camera stays where it is and follows it once it is in view.');
     return 'Not spotted yet\n' + (s.next != null ? 'The replay has no place of this vehicle before ' + when(s.next) + '.' : 'The replay never has a place of this vehicle.')
       + '\n\u2022 Click the row: the camera stays where it is and follows it once it is seen.';
   }
@@ -4881,7 +5173,7 @@
         row.tile.style.setProperty('--hp', (maxHp(r)>0&&Number.isFinite(hp)?Math.max(0,Math.min(1,hp/maxHp(r))):0).toFixed(3));
         // the shots button: its frame = its list open, its glow = the vehicle's shot cooling over the chips' fade
         if (row.hb) BullbaShotsPanel.light(row.hb, open === r.v.id, battle ? BullbaShotsPanel.heat(battle, t, r.v.id) : 0);
-        if (row.fb) fpLight(row.fb, !!fp && fp.r === r);   // the first person's button: pressed while its view is on
+        if (row.fb) { row.fb.hidden = !fpOffered(r); fpLight(row.fb, !!fp && fp.r === r); }   // the first person's button: pressed while its view is on
         paintChips(row, ch[r.v.id] || []);
       });
       // the open list's rows whose chips stand now, each at its chip's fade, and the shot under the pointer's whole: 'linked'
@@ -5057,7 +5349,7 @@
     var d0 = dApplied, rs = dTime > time;
     stepDestruction(time); if (dApplied !== d0 || rs) shadowDirty();  // objects broke / the battle went back: casters changed
     stepFlash(time);
-    poseVehicles(time); poseTracers(time); stepPoints(time); var fx = fxStep(time);
+    poseVehicles(time); poseGhosts(time); poseTracers(time); stepPoints(time); var fx = fxStep(time);
     placeCamera();
     splitPlants(false); placeSun();  // placeSun last: it reads the casters' redraw flag
     return fx;   // the flashes alive now (they fade on the wall clock)
@@ -5382,11 +5674,10 @@
       shown: battleOnScreen,
       progress: function (text) { $('msg').textContent = text; } })).then(function (r) {
       var A = r.arena, M = r.map;
-      var t = Object.assign({}, A.terrain, { groundGlobal: { x0: A.glob.x0, z0: A.glob.z0, px: A.glob.px, pz: A.glob.pz, w: A.glob.w, h: A.glob.h, bc1: A.glob.bc1 }, groundDefault: 'groundGlobal' });
+      var t = Object.assign({}, A.terrain, { holes: M.holes || null, decals: M.decals || null, groundGlobal: { x0: A.glob.x0, z0: A.glob.z0, px: A.glob.px, pz: A.glob.pz, w: A.glob.w, h: A.glob.h, bc1: A.glob.bc1 }, groundDefault: 'groundGlobal' });
       store['map:' + MAP] = { key: MAP, title: b.meta.mapTitle || arena.replace(/^\d+_/, '').replace(/_/g, ' '), arena: A.arenaBox, box: A.box, gameplay: gameplay,
         visibilityBit: M.visibilityBit, terrain: t, objects: M.objects, visual: M.visual, atlas: M.atlas, visualStats: M.visualStats, trees: M.trees,
-        water: A.water, mode: M.mode, sun: A.sun, lookup: M.lookup, sky: A.sky || null, far: A.far || null, backdrop: M.backdrop || null, extent: A.extent || 'border',
-        haze: HAZE_ENV[{ '05_prohorovka': 'prohorovka', '07_lakeville': 'lakeville' }[arena]] };  // the two maps the trial read fog values of
+        water: A.water, mode: M.mode, sun: A.sun, lookup: M.lookup, sky: A.sky || null, far: A.far || null, backdrop: M.backdrop || null, farFlora: M.farFlora || null, extent: A.extent || 'border', fog: A.fog || null };
       store['ground5:' + MAP] = { key: MAP, glob: Object.assign({}, A.glob, { fit: M.globFit || null }), jsOnly: true };
       if (M.light) store['light5c:' + MAP] = Object.assign({ key: MAP }, M.light);
       // destruction: the mod keeps it raw (playback.py), the map's lookup resolves it (the trial's build_destruction)
@@ -6673,6 +6964,9 @@
       v = Object.assign({}, v);
       Object.keys(BullbaSky.OLD_DEFAULTS).forEach(function (k) { if (v[k] != null && v[k] !== '' && +v[k] === BullbaSky.OLD_DEFAULTS[k]) delete v[k]; });
     }
+    // 22.12, version 11: the far relief switch rules under every look and is on by default; before, it counted only with the
+    // custom look, so what is stored beside another look was never his choice
+    if (v && !(box.v >= 11) && box.fogLook !== 'custom') { v = Object.assign({}, v); delete v['sw-far']; }
     // 29.11 (the user on 1.40), any version: the controls taken off the page - the layer switches (a layer is always drawn),
     // the marker opacity (the markers are drawn whole) and the destruction list's switch - and (29.11, the user on 1.41) the
     // client delay switch (the delay is always on; a stored "off" must not turn it off) are dropped from what was stored, so no stored value of theirs
@@ -6682,7 +6976,7 @@
     return v;
   }
   // end settingsRead
-  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 10,
+  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 11,
     read: settingsRead,
     extra: function () { var o = surroundSets ? { sets: surroundSets } : {}; o.fogLook = fogLooks.wanted(); return o; },
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
@@ -6757,7 +7051,7 @@
     $('msg').textContent = 'Building the scene...';
     return paintGap().then(function () {
       setupHaze();  // before any material compiles (it patches three.js's fog chunks)
-      buildTerrain(mapData.terrain); buildFar(mapData.far, mapData.backdrop); return paintGap();
+      buildTerrain(mapData.terrain); buildFar(mapData.far, mapData.backdrop, mapData.farFlora); return paintGap();
     }).then(function () { buildVisual(mapData.visual, mapData.atlas); buildBackdrop(mapData.backdrop); return paintGap();
     }).then(function () {
       buildObjects(mapData.objects);
@@ -6770,7 +7064,7 @@
     buildLight();
     setLight(true, null);
     setGround('g5global');
-    setGrain(true, null);
+    setGrain(true, null); setDecals(true);
     setShadowQuality('sharp');
     buildWater(mapData.water);
     var ownTeam = buildVehicles(battle, models);

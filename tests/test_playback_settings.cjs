@@ -41,11 +41,11 @@ ok(r['sel-sky'] === 'game', 'version 8: a stored sky game kept', r);
 // version 9 (29.11 after 1.44, the user): the top line's surroundings switch - on for a box whose sky was on (1.44 wrote
 // every control, so a box of version 8 holds its sky choice), off otherwise; the choice and the block kept; the fog's
 // density changed its meaning - dropped once; the horizon haze slider gone - dropped at any version
-r = read({ v: 8, values: { 'sel-sky': 'game', 'sw-far': true, 'rng-fog': '0.4', 'rng-fog-bright': '0.3', 'rng-sky-haze': '0.6' } });
+r = read({ v: 8, fogLook: 'custom', values: { 'sel-sky': 'game', 'sw-far': true, 'rng-fog': '0.4', 'rng-fog-bright': '0.3', 'rng-sky-haze': '0.6' } });
 ok(r['sw-surround'] === true && r['sel-sky'] === 'game' && r['sw-far'] === true && r['rng-fog-bright'] === '0.3' && !('rng-fog' in r) && !('rng-sky-haze' in r), 'version 8, sky game: the switch on, the choices kept, the density dropped', r);
 r = read({ v: 8, values: { 'sel-sky': 'drawn' } });
 ok(r['sw-surround'] === true && r['sel-sky'] === 'drawn', 'version 8, sky drawn: the switch on', r);
-r = read({ v: 8, values: { 'sel-sky': 'off', 'sw-far': true } });
+r = read({ v: 8, fogLook: 'custom', values: { 'sel-sky': 'off', 'sw-far': true } });
 ok(r['sw-surround'] === false && r['sel-sky'] === 'off' && r['sw-far'] === true, 'version 8, sky off: the switch off, the far relief choice kept for later', r);
 r = read({ v: 7, values: { 'sel-sky': 'game' } });
 ok(r['sw-surround'] === false && !('sel-sky' in r), 'version 7, sky game (1.42\'s default, dropped by version 8): the switch off', r);
@@ -59,6 +59,9 @@ r = read({ v: 9, values: { 'rng-fog': '0.91', 'rng-fog-start': '0', 'rng-fog-gra
 ok(r['rng-fog'] === '0.91' && r['rng-fog-start'] === '0' && r['rng-fog-grad'] === '100' && r['rng-fog-height'] === '210' && r['rng-fog-bright'] === '0.55' && r['rng-sky-bright'] === '0.65', 'version 9, his own values: all kept', r);
 r = read({ v: 10, values: { 'rng-fog': '0.9', 'rng-fog-start': '400' } });
 ok(r['rng-fog'] === '0.9' && r['rng-fog-start'] === '400', 'version 10: as stored', r);
+// version 11 (22.12): the far relief switch, on by default, rules under every fog look: a stored one stays only beside the custom look
+ok(!('sw-far' in read({ v: 10, fogLook: null, values: { 'sw-far': false } })) && read({ v: 10, fogLook: 'custom', values: { 'sw-far': false } })['sw-far'] === false
+  && read({ v: 11, fogLook: null, values: { 'sw-far': false } })['sw-far'] === false, 'version 11: the far relief switch');
 ok(read(null) === null && read({ v: 5 }) === null, 'no box, no values');
 const stored = { v: 5, values: { 'sw-smooth-cam': false } }; read(stored);
 ok(stored.values['sw-smooth-cam'] === false, 'the parsed box itself is not changed');
@@ -244,7 +247,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   const html = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback.html'), 'utf8');
   const settingsAt = html.indexOf('<div id="settings"'), resetAt = html.indexOf('id="reset-settings"'), at = html.indexOf('<select id="ui-style"');
   ok(at > settingsAt && at < resetAt, 'the style choice is inside #settings: one of the remembered controls');
-  ok(/<html [^>]*class="ui-hits"/.test(html), 'the page opens in the Hits style before the settings are read');
+  ok(/<html [^>]*class="ui-hits[ "]/.test(html), 'the page opens in the Hits style before the settings are read');
   ok(/<select id="ui-style"[^>]*><option value="hits" selected>Hits<\/option><option value="replays">Replays<\/option><\/select>/.test(html), 'two choices, Hits by default');
   ok(/title="Style&#10;Switches the colours of this viewer's controls between Bullba Hits' and its own\."/.test(html), 'its tooltip: title and one sentence');
   ok(/data-ui-style="hits"/.test(html) && /data-ui-style="replays"/.test(html), 'its two buttons');
@@ -396,7 +399,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   // the remembered controls of 1.43 (before the regrouping): inside #settings, then the named ones outside it
   const BEFORE = ['sw-hits', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'sel-relief', 'sw-light', 'rng-light', 'rng-water',
     'sel-vcolor', 'rng-vbright', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad', 'sw-haze', 'sel-outside',
-    'sel-extent', 'sw-far', 'sel-crowns', 'rng-sky-hor', 'rng-sky-bright', 'rng-fog', 'rng-fog-bright', 'rng-sky-mix',
+    'sel-extent', 'sw-far', 'sw-far-flora', 'sel-crowns', 'rng-sky-hor', 'rng-sky-bright', 'rng-fog', 'rng-fog-bright', 'rng-sky-mix',
     'sw-special-warn', 'sw-cost', 'sw-flash', 'rng-panel-a', 'ui-style', 'mouse-smoothing', 'sv-shell-clock', 'rng-sv-gear-bright',
     'rng-sv-gear-alpha', 'rng-sv-gear-fill'];
   // 29.11 after 1.44: the horizon haze slider removed (dropped on read, above); the sky choice moved into #settings, the
@@ -420,16 +423,17 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     const taken = !!tag && (NAMED.indexOf(id) >= 0 || (inside.indexOf(tag) >= 0 && !/data-mod-setting|data-shared-setting/.test(tag)));
     ok(n === 1 && taken, id + ': on the page once, one of the store\'s controls', { n, tag });
   }
-  ok(/version: 10,/.test(pb), 'the store\'s version 10 (30.11 after 1.45: the new starting values, the two sets of Map settings)');
+  ok(/version: 11,/.test(pb), 'the store\'s version 11 (22.12: the far relief switch)');
   ok(/data-mod-setting/.test(tagOf('replay-limit-on')) && /data-mod-setting/.test(tagOf('replay-limit')) && /data-shared-setting/.test(tagOf('impact-color')) &&
     inside.indexOf(tagOf('impact-color')) > 0 && inside.indexOf(tagOf('replay-limit')) > 0, 'the mod\'s replay limit and the shared impact colour: still in Settings, still outside the store');
   // the blocks, in this order, each with its heading and its controls
   const BLOCKS = [['set-playback', 'Playback', ['sw-hits', 'sw-flash', 'sw-special-warn']],
     ['set-camera', 'Camera and shot view', ['mouse-smoothing', 'sv-shell-clock', 'impact-color', 'rng-sv-gear-bright', 'rng-sv-gear-alpha', 'rng-sv-gear-fill']],
-    ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
-    ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sw-grain', 'rng-grain', 'rng-water', 'sel-crowns', 'sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside', 'sel-extent']],
-    ['set-surroundings', 'Surroundings', ['sel-fog-look', 'sel-sky', 'sw-far', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
-    ['set-panels', 'Panels', ['rng-panel-a', 'rng-tile-k', 'rng-flag-a', 'rng-flag-s', 'ui-style', 'sw-cost']],
+    ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-mini', 'sw-last', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
+    ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-grain', 'rng-grain', 'rng-water', 'sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside']],
+    ['set-load', 'Load', ['sw-cost', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sel-crowns', 'rng-detail', 'sw-decals', 'sel-extent', 'sw-far', 'sw-far-flora']],
+    ['set-surroundings', 'Surroundings', ['sel-fog-look', 'sel-sky', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
+    ['set-panels', 'Panels', ['rng-panel-a', 'rng-tile-k', 'rng-flag-a', 'rng-flag-s', 'flag-side', 'ui-style']],
     ['set-replays', 'Replays', ['replay-limit-on', 'replay-limit']]];
   const blocks = [...inside.matchAll(/<section class="set-block" id="([^"]+)"><h3 class="set-title">([^<]*)[\s\S]*?<\/section>/g)];
   ok(blocks.map((b) => b[1]).join() === BLOCKS.map((b) => b[0]).join(), 'the blocks in order', blocks.map((b) => b[1]));
@@ -459,10 +463,10 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   // 29.11 after 1.44 (the user): the team tiles' flag - strength and saturation, 0..1 step 0.05, 0.5 each by default; inside
   // #settings, so the store keeps and resets them by id (its default: the HTML value) with no migration; their handlers set
   // the variables shots-panel.css's flag rule reads, at once
-  for (const [id, v, title] of [['rng-flag-a', 'flag-a-v', 'Flag strength'], ['rng-flag-s', 'flag-s-v', 'Flag saturation']]) {
+  for (const [id, v, title] of [['rng-flag-a', 'flag-a-v', 'Flag opacity'], ['rng-flag-s', 'flag-s-v', 'Flag saturation']]) {
     ok(new RegExp('<input type="range" id="' + id + '" min="0" max="1" step="0.05" value="0.5">').test(inside), id + ': 0..1, step 0.05, default 0.5, in Settings');
-    ok(new RegExp('<span id="' + v + '" class="dim val">0\\.50</span>').test(html), id + ': its read-out 0.50');
-    ok(new RegExp('<label title="' + title + '&#10;[^"&]+\\.&#10;• [^"]*0\\.50 \\(default\\)').test(html), id + ': tooltip title, one sentence, points with the default');
+    ok(new RegExp('<span id="' + v + '" class="dim val">50 %</span>').test(html), id + ': its read-out 50 %');
+    ok(new RegExp('<label title="' + title + '&#10;[^"&]+\\.&#10;• [^"]*50 % \\(default\\)').test(html), id + ': tooltip title, one sentence, points with the default');
   }
   const flagBox = { document: { documentElement: { style: { props: {}, setProperty(k, val) { this.props[k] = val; } } } } };
   const flagEls = { 'rng-flag-a': { value: '0.5' }, 'rng-flag-s': { value: '0.5' }, 'flag-a-v': { textContent: '' }, 'flag-s-v': { textContent: '' } };
@@ -472,8 +476,14 @@ for (const file of ['web/playback.html', 'web/index.html']) {
   flagEls['rng-flag-a'].value = '0.3'; flagEls['rng-flag-a'].oninput.call(flagEls['rng-flag-a']);
   flagEls['rng-flag-s'].value = '1'; flagEls['rng-flag-s'].oninput.call(flagEls['rng-flag-s']);
   const fp = flagBox.document.documentElement.style.props;
-  ok(fp['--flag-a'] === '0.3' && fp['--flag-s'] === '1' && flagEls['flag-a-v'].textContent === '0.30' && flagEls['flag-s-v'].textContent === '1.00', 'a slider sets its variable and read-out at once', fp);
+  ok(fp['--flag-a'] === '0.3' && fp['--flag-s'] === '1' && flagEls['flag-a-v'].textContent === '30 %' && flagEls['flag-s-v'].textContent === '100 %', 'a slider sets its variable and read-out at once', fp);
   const spCss = fs.readFileSync(path.join(__dirname, '..', 'web', 'playback', 'shots-panel.css'), 'utf8');
+  // 22.12 (the user): the flag's side - inner by default, from the first paint (the root's class in the markup)
+  ok(/<html [^>]*class="ui-hits flag-in"/.test(html) && /<select id="flag-side"><option value="inner" selected>inner<\/option><option value="outer">/.test(inside), 'flag side: inner by default');
+  const sideSrc = /(  \$\('flag-side'\)\.onchange = [^\n]*)/.exec(pb), sideEl = {}, sides = [];
+  new Function('$', 'document', sideSrc[1])(() => sideEl, { documentElement: { classList: { toggle(c, on) { sides.push(c + on); } } } });
+  sideEl.onchange.call({ value: 'outer' }); sideEl.onchange.call({ value: 'inner' });
+  ok(sides.join() === 'flag-infalse,flag-intrue', 'the switch sets the class', sides);
   ok(/\.tlist \.veh-tile::before\{[^}]*opacity:var\(--flag-a,\.5\);filter:saturate\(var\(--flag-s,\.5\)\)/.test(spCss), 'the flag rule reads them, 0.5 before any setting');
   // 21.12 (the user on 1.65): Settings > control shading - the tile layer's own strength against its panel, 0..2, 1 by default;
   // in #settings (kept and reset by id), set from the first paint with the panel opacity

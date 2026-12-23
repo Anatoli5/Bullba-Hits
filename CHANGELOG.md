@@ -2,6 +2,28 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.70 (2026-12-22)
+
+- Replays: a new block Load in Settings holds everything that costs the graphics card something - shadows, crowns, object detail, ground decals, how far beyond the border, far relief and far forest - with the cost readout that shows the frame time.
+- Replays: the far relief switch works under every fog look (before, it was locked unless the look was custom) and is on by default.
+- Replays: houses that lacked their upper floors (Campania) are whole, and models that wore another model's textures on six maps wear their own.
+- Replays: brick, plaster and tiled walls are drawn with all their materials mixed as in the game - plaster worn to the brick, dirt, colour shades - instead of one flat texture; roofs, sheets and ruins seen from behind no longer vanish; on the nine maps that have window glass it is drawn dark and see-through.
+- Replays: houses and objects near the camera are drawn with finer shapes; Settings > Load > object detail sets how far (default 100 m, 0 = off).
+- Replays: the leaves of trees and bushes are twice as sharp, and trees far from the camera keep their crowns instead of thinning out.
+- Replays: the edge of every map is drawn as the game has it, with the surroundings on and off: the cliffs, slopes, mountains and houses at the edge and round the map; before, trees hung in the air there and smeared walls showed. Each prepared map is copied and built again once.
+- Replays: the land round the map (Settings > Load > far relief) is finer: its hills keep their shape, are shaded and show the game's own ground patterns; 13 maps got the right ground there.
+- Replays: the forest and houses the game grows round the map are drawn on that land; Settings > Load > far forest turns them off.
+- Replays: the haze uses each map's own numbers from the game; before, nearly all maps had Prokhorovka's. With the surroundings off, where the haze goes into black, it is never denser than before.
+- Replays: a new fog look, game: the game's own fog of the map, with the sun's glow in it.
+- Replays, first person from a vehicle: the vehicle under the centre mark is outlined, as in the game - red for an enemy, green for an ally.
+- Replays: a vehicle's outline is its outer contour alone, without the lines inside it.
+- Replays: vehicles the game did not draw are shown muted, like the minimap's ghosts: a spotted one that is out of range moves by its minimap places, one no longer spotted stands faintly at its last known place with how long ago that was. Two switches in Settings > Vehicles; a click on such a vehicle's tile takes the camera to it.
+- Replays: the flags on the team tiles have an opacity of their own again, whatever Panel opacity is, and lie at the inner end of the tile beside the state mark; Settings > flag side puts them back at the outer end.
+- Replays: the first person button is shown only for a vehicle whose first person works - not on a destroyed vehicle or one out of range.
+- Replays: the ground follows the game's own height map exactly and no longer stands in front of rocks and cliffs; its picture is twice as sharp, and it takes fewer triangles than before.
+- Replays: the ruts, puddles, paving, rubble, leaves and flowers the game lays on the ground are shown (Settings > Load > ground decals, on by default).
+- Replays: Ensk's ground is no longer dark - its light was missing.
+
 ## 1.69 (2026-12-22)
 
 - Replays: the menus, the panels, the team tiles and the shot rows are now equally see-through, all set by Panel opacity; Control shading (was Tile shading) is only for the fields and buttons lying on a panel.

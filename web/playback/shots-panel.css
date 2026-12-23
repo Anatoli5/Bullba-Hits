@@ -75,13 +75,16 @@
    21.12 (the user, the preview's "flag at the left"): the flag lies at the tile's OUTER end (the own list's left, the
    enemy list's right), fading out toward the inner end - but not from the very edge: it starts after the tier and class
    column (playback.html --vt-col, after the tile's 4 px padding), so an emblem on the flag never mixes with the tier.
-   22.12 (the user: on light flags the words cannot be read): the tile's own shade lies over the flag too - an inset shadow
-   paints over the picture and inside its fade -, .85 of the tile's strength (.6 at first; the user: barely visible at full) (--panel-s), so it follows Settings > panel
-   opacity and the flag still shows at 100 %. */
-.tlist .veh-tile::before{content:"";position:absolute;top:0;bottom:0;left:calc(4px + var(--vt-col,23px));right:auto;width:52px;z-index:1;background-repeat:no-repeat;background-position:center;background-size:100% 100%;opacity:var(--flag-a,.5);filter:saturate(var(--flag-s,.5));box-shadow:inset 0 0 0 60px rgba(22,31,41,calc(.85*var(--panel-s)));-webkit-mask-image:linear-gradient(to left,transparent,#000 45%);mask-image:linear-gradient(to left,transparent,#000 45%);pointer-events:none}
+   22.12 (the user, after 1.69's shade over the flag followed the panel opacity and hid it): the flag's strength is its own
+   slider's alone, whatever the tile's opacity. Its side is Settings > flag side: outer - as above; inner (.flag-in on the
+   root, playback.js flagSide; the default) - at the tile's inner end, stopping before the state mark's room (the tile's
+   padding, the mark's 12 px, 3 px clear), fading toward the tier. */
+.tlist .veh-tile::before{content:"";position:absolute;top:0;bottom:0;left:calc(4px + var(--vt-col,23px));right:auto;width:52px;z-index:1;background-repeat:no-repeat;background-position:center;background-size:100% 100%;opacity:var(--flag-a,.5);filter:saturate(var(--flag-s,.5));-webkit-mask-image:linear-gradient(to left,transparent,#000 45%);mask-image:linear-gradient(to left,transparent,#000 45%);pointer-events:none}
 .tlist .veh-tile:not([data-nation])::before{display:none}
 .tlist .veh-tile>.nm,.tlist .veh-tile>.veh-state{z-index:2}
 .tlist.enemy .veh-tile::before{left:auto;right:calc(var(--ctl-pad-r,4px) + var(--vt-col,23px));-webkit-mask-image:linear-gradient(to right,transparent,#000 45%);mask-image:linear-gradient(to right,transparent,#000 45%)}
+.flag-in .tlist .veh-tile::before{left:auto;right:calc(var(--ctl-pad-r,4px) + 15px);-webkit-mask-image:linear-gradient(to right,transparent,#000 45%);mask-image:linear-gradient(to right,transparent,#000 45%)}
+.flag-in .tlist.enemy .veh-tile::before{left:19px;right:auto;-webkit-mask-image:linear-gradient(to left,transparent,#000 45%);mask-image:linear-gradient(to left,transparent,#000 45%)}
 .sp-empty{margin:4px 2px 8px;color:var(--muted)}
 .sp-row{display:flex;align-items:stretch;gap:2px}
 /* the four states (rows.css --ctl-*; the side stripe kept: the frame on three sides only): hover and linked - "THE LINKED

@@ -4,8 +4,9 @@
    Runs in a classic blob worker of the page (mapbuild-page.js) and in node (round8/compare.cjs). Input: the raw set the
    copy step wrote (rawcopy.py: raw/<arena>/manifest.js + part-NNN.js, each part a list of MapRaw.put(name, base64)).
    Output: the structures playback.js already reads for the default view, typed arrays instead of base64:
-     arena record (per arena + input CRCs): terrain (2 m heights, as build.build_terrain), glob (the game's own DXT5
-       colour blocks of global_am.dds passed through as BC1, 3 levels, no re-encode), water, sun, arena box;
+     arena record (per arena + input CRCs): terrain (heights on the game's 1.5625 m
+       lattice, the cells its holes leave out), glob (the game's own DXT5
+       colour blocks of global_am.dds passed through as BC1, 4 levels, no re-encode), water, sun, arena box;
      relief record (per arena): the light map's 3 relief terms already weighted and summed (light5c), kept so that a
        second gameplay of the arena does not redo them;
      map record (per arena + gameplay + inputs + placements): mode objects, light map (8-bit, light / 2), the global
@@ -178,6 +179,16 @@
     for (var i = 0; i < w * h; i++) a[i] = i32[i] * 0.001;
     return { w: w, h: h, a: a };
   }
+  // terrain2/holes (22.12): '\0piz', two u32, a zlib stream of 'hol\0', w, h, version 1, then h rows of w bits, row 0 south, the
+  // west cell in the lowest bit; w = h = 64 cells a chunk (32 on Ruinberg, 16 on Pilsen). Set = the game draws no ground there
+  // (checked: docs/KNOWLEDGE.md «Terrain holes»)
+  async function readHoles(blob, name) {
+    once('holes', name);
+    var d = blob[1] === 0x70 ? await MB.inflate(blob.subarray(12)) : blob, dv = new DataView(d.buffer, d.byteOffset, d.byteLength), w = dv.getUint32(4, true), h = dv.getUint32(8, true);
+    if (d[0] !== 0x68 || dv.getUint32(12, true) !== 1 || d.length < 16 + h * ((w + 7) >> 3)) throw new Error('holes: bad header ' + name);
+    return { w: w, h: h, row: (w + 7) >> 3, bits: d.subarray(16) };
+  }
+  MB.readHoles = readHoles;
   function s16(hex) { var v = parseInt(hex, 16); return v >= 0x8000 ? v - 0x10000 : v; }
   // terrain.Terrain.height_at: the client's two triangles per cell (VIS 2, n = 64 cells per 100 m chunk)
   function heightAt(T, x, z) {
@@ -197,7 +208,8 @@
   }
   MB.heightAt = heightAt;
   function rhe(x) { var r = Math.round(x); if (Math.abs(x % 1) === 0.5) r = 2 * Math.round(x / 2); return r; }  // numpy round half to even
-  // light5c.chunk_mosaic(heights, res 64): a[2:66, 2:66] of every chunk on one grid, zeros where no chunk
+  // light5c.chunk_mosaic: the res x res heights of every chunk (T.n: 64, on Ensk 32, on D-Day and Westfeld 128; 22.12, before
+  // 64 for all: Ensk's light was not a number - a black ground -, D-Day's and Westfeld's that of a quarter of each chunk) on one grid, zeros where no chunk
   function mosaic(T, res) {
     var ks = T.list, cx0 = 1e9, cz0 = 1e9, cx1 = -1e9, cz1 = -1e9;
     ks.forEach(function (c) { cx0 = Math.min(cx0, c.cx); cz0 = Math.min(cz0, c.cz); cx1 = Math.max(cx1, c.cx); cz1 = Math.max(cz1, c.cz); });
@@ -321,8 +333,8 @@
   async function terrainChunks(raw) {
     var t0 = now(), names = raw.names().filter(function (n) { return /^chunk\/[0-9a-f]{8}\/heights$/.test(n); }).sort();
     var list = await Promise.all(names.map(async function (n) {
-      var xz = n.slice(6, 14), h = await readHeights(raw.get(n), n);
-      return { cx: s16(xz.slice(0, 4)), cz: s16(xz.slice(4, 8)), a: h.a, w: h.w, h: h.h };
+      var xz = n.slice(6, 14), h = await readHeights(raw.get(n), n), hn = 'chunk/' + xz + '/holes';
+      return { cx: s16(xz.slice(0, 4)), cz: s16(xz.slice(4, 8)), a: h.a, w: h.w, h: h.h, holes: raw.has(hn) ? await readHoles(raw.get(hn), hn) : null };
     }));
     var map = {}; list.forEach(function (c) { map[c.cx * 65536 + c.cz] = c; });
     C.stages.chunksDecoded = list.length;
@@ -339,7 +351,10 @@
     return [dv.getFloat32(q, true), dv.getFloat32(q + 4, true), dv.getFloat32(q + 8, true), dv.getFloat32(q + 12, true)];
   }
   MB.bwt2 = bwt2;
-  var CELL = 2.0, MARGIN = 60.0;
+  // 22.12: the ground on the game's own lattice - 64 cells a 100 m chunk, its triangles exactly (before: resampled to 2 m, up to
+  // 34 m off on a cliff). Ensk's 32 heights a chunk give the same surface; of D-Day's and Westfeld's 128 every second is taken
+  // (the finer ones would double what the whole map draws)
+  var CELL = 100 / 64, MARGIN = 60.0;
   MB.MARGIN = MARGIN;
   // 29.11 (BACKLOG 148): the box of the terrain chunks the raw set holds (chunkExtent from the names alone, nothing
   // decoded): the map's extent 'chunks' - its real ground, objects and plants to their end (+-700 m on the usual maps)
@@ -358,8 +373,10 @@
   }
   MB.extentBox = extentBox;
   function buildTerrain(T, box) {
-    var x0 = box[0], z0 = box[1], x1 = box[2], z1 = box[3];
-    var nx = Math.ceil((x1 + 1e-6 - x0) / CELL), nz = Math.ceil((z1 + 1e-6 - z0) / CELL), g = new Float64Array(nx * nz), nan = 0, mn = Infinity, mx = -Infinity;
+    // the box widened to even lines of the lattice (at most 3.1 m), so that a cell's parity - which way its square is split,
+    // playback.js buildTerrain - is the game's (heightAt above)
+    var even = 2 * CELL, x0 = Math.floor(box[0] / even) * even, z0 = Math.floor(box[1] / even) * even, x1 = Math.ceil(box[2] / even) * even, z1 = Math.ceil(box[3] / even) * even;
+    var nx = Math.round((x1 - x0) / CELL) + 1, nz = Math.round((z1 - z0) / CELL) + 1, g = new Float64Array(nx * nz), nan = 0, mn = Infinity, mx = -Infinity;
     for (var j = 0; j < nz; j++) for (var i = 0; i < nx; i++) {
       var h = heightAt(T, x0 + i * CELL, z0 + j * CELL);
       // 29.11 (BACKLOG 148): the last line of a box that ends where the chunks end (the extent 'chunks': +700 m) lies on
@@ -371,8 +388,59 @@
     if (nan) for (var k = 0; k < g.length; k++) if (g[k] !== g[k]) g[k] = mn;
     var q = new Uint16Array(nx * nz);
     for (k = 0; k < g.length; k++) q[k] = rhe((g[k] - mn) * 100) & 0xffff;
-    return { x0: x0, z0: z0, cell: CELL, nx: nx, nz: nz, hmin: mn, hmax: mx, heights: q };
+    return { x0: x0, z0: z0, cell: CELL, nx: nx, nz: nz, hmin: mn, hmax: mx, heights: q, holes: holesOf(T, x0, z0, nx, nz) };
   }
+  MB.buildTerrain = buildTerrain;
+  // the cells of the grid the game leaves out, a bit a cell (row after row of nx - 1), or null without any
+  function holesOf(T, x0, z0, nx, nz) {
+    var out = new Uint8Array(((nx - 1) * (nz - 1) + 7) >> 3), any = false;
+    T.list.forEach(function (c) {
+      var H = c.holes; if (!H) return;
+      var i0 = Math.round((c.cx * 100 - x0) / CELL), j0 = Math.round((c.cz * 100 - z0) / CELL), n = 100 / CELL;
+      for (var j = Math.max(0, -j0); j < n && j0 + j < nz - 1; j++) for (var i = Math.max(0, -i0); i < n && i0 + i < nx - 1; i++) {
+        var u = Math.floor(i * H.w / n), v = Math.floor(j * H.h / n);
+        if (H.bits[v * H.row + (u >> 3)] >> (u & 7) & 1) { var k = (j0 + j) * (nx - 1) + i0 + i; out[k >> 3] |= 1 << (k & 7); any = true; }
+      }
+    });
+    return any ? out : null;
+  }
+  // 22.12: which of the holes the page leaves out of the ground: those a drawn model that cannot be destroyed fills - its triangles lie
+  // over or under every one of HOLE_AT x HOLE_AT points of the cell. The ground stays in the rest (under water, under a house the
+  // game itself takes away, where our coarser rock falls short of the cell): there the eye would look into nothing.
+  // recs: visual records -> { holes: bits as the terrain's, or null, cells: the game's, open: left out }
+  var HOLE_AT = 3;
+  MB.openHoles = function (t, recs) {
+    var H = t.holes, W = t.nx - 1, D = t.nz - 1, res = { holes: null, cells: 0, open: 0 }; if (!H) return res;
+    var IW = W + 1, S = new Int32Array(IW * (D + 1)), i, j, k;   // how many holes lie south-west of a corner
+    for (j = 0; j < D; j++) for (i = 0, k = 0; i < W; i++) { var q = j * W + i; k += H[q >> 3] >> (q & 7) & 1; S[(j + 1) * IW + i + 1] = S[j * IW + i + 1] + k; }
+    res.cells = S[S.length - 1];
+    function near(x0, z0, x1, z1) {   // is there a hole in the box
+      var a = Math.max(0, Math.floor((x0 - t.x0) / t.cell)), b = Math.min(W, Math.floor((x1 - t.x0) / t.cell) + 1), c = Math.max(0, Math.floor((z0 - t.z0) / t.cell)), d = Math.min(D, Math.floor((z1 - t.z0) / t.cell) + 1);
+      return b > a && d > c && S[d * IW + b] - S[c * IW + b] - S[d * IW + a] + S[c * IW + a] > 0;
+    }
+    var N = HOLE_AT, g = { x0: t.x0, z0: t.z0, c: t.cell / N, nx: W * N, nz: D * N }, full = new Uint8Array(g.nx * g.nz), fill = function (at) { full[at] = 1; };
+    recs.forEach(function (r) {
+      if (r.destructible || r.cards != null) return;
+      for (var n = 0; n < r.n; n++) {
+        var m = r.m.subarray(n * 12, n * 12 + 12), e = [m[9], m[11], m[9], m[11]];
+        for (var c = 0; c < 3; c++) for (var s = 0; s < 2; s++) { var u = r.pmin[c] * m[c * 3 + s * 2], v = (r.pmin[c] + r.prange[c]) * m[c * 3 + s * 2]; e[s] += Math.min(u, v); e[2 + s] += Math.max(u, v); }
+        if (!near(e[0], e[1], e[2], e[3])) continue;
+        var p = placed(r, n), I = r.i;
+        for (var f = 0; f < I.length; f += 3) {
+          var a = I[f] * 3, b = I[f + 1] * 3, d = I[f + 2] * 3;
+          if (near(Math.min(p[a], p[b], p[d]), Math.min(p[a + 2], p[b + 2], p[d + 2]), Math.max(p[a], p[b], p[d]), Math.max(p[a + 2], p[b + 2], p[d + 2]))) overCells(g, p, a, b, d, fill);
+        }
+      }
+    });
+    var out = new Uint8Array(H.length);
+    for (j = 0; j < D; j++) for (i = 0; i < W; i++) {
+      q = j * W + i; if (!(H[q >> 3] >> (q & 7) & 1)) continue;
+      for (k = 0; k < N * N && full[(j * N + (k / N | 0)) * g.nx + i * N + k % N]; k++);
+      if (k === N * N) { out[q >> 3] |= 1 << (q & 7); res.open++; }
+    }
+    if (res.open) res.holes = out;
+    return res;
+  };
 
   // ---------------------------------------------------------------- stage 3: global colour map (ground5.global_map, pass-through)
   function chunkExtent(T) {
@@ -386,17 +454,21 @@
     // Paris (10 x 12 chunks, the one battle map not square) a pixel is 0.244 m along x and 0.293 m along z; one size
     // from the width for both ran the rows past the picture's end (black ground south of z -300). px along x, pz along z
     var L = ddsLevels(data), n = L[0].w, nh = L[0].h, px = (ext[2] - ext[0]) / n, pz = (ext[3] - ext[1]) / nh, ez1 = ext[3], ex0 = ext[0];
-    // the Python crop (ground5.global_map), then widened to 16-px boundaries so that 3 levels stay whole blocks
+    // the Python crop (ground5.global_map), then widened to 32-px boundaries so that 4 levels stay whole blocks
     var c0 = Math.floor((box[0] - ex0) / px), c1 = Math.ceil((box[2] - ex0) / px), r0 = Math.floor((ez1 - box[3]) / pz), r1 = Math.ceil((ez1 - box[1]) / pz);
-    var A = 16, ca = Math.floor(c0 / A) * A, ra = Math.floor(r0 / A) * A, W = Math.ceil((c1 - ca) / A) * A, H = Math.ceil((r1 - ra) / A) * A;
+    var A = 32, ca = Math.floor(c0 / A) * A, ra = Math.floor(r0 / A) * A, W = Math.ceil((c1 - ca) / A) * A, H = Math.ceil((r1 - ra) / A) * A;
     var levels = [];
-    for (var l = 0; l < Math.min(3, L.length); l++) {
+    for (var l = 0; l < Math.min(4, L.length); l++) {
       var s = 4 << l;
       levels.push({ w: W >> l, h: H >> l, bc1: passThrough(data, L[l], ca / s, ra / s, W / s, H / s) });
     }
-    return { glob: { x0: ex0 + ca * px, z0: ez1 - (ra + H) * pz, px: px, pz: pz, w: W, h: H, bc1: levels, source: 'spaces/' + arena + '/global_am.dds', sourceSize: src ? src.sourceSize : null,
-      level: n, extent: ext.slice(), method: 'pass-through of the DDS colour blocks (no re-encode)', fit: null },
-      py: { c0: c0, c1: c1, r0: r0, r1: r1, n: n, nh: nh, px: px, pz: pz }, L: L, data: data };
+    var glob = { x0: ex0 + ca * px, z0: ez1 - (ra + H) * pz, px: px, pz: pz, w: W, h: H, bc1: levels, source: 'spaces/' + arena + '/global_am.dds', sourceSize: src ? src.sourceSize : null,
+      level: n, extent: ext.slice(), method: 'pass-through of the DDS colour blocks (no re-encode)', fit: null };
+    // the minimap's white balance reads the 2048 level, as it always did (minimapCells: its sums at 4096 would take four times the
+    // memory for the same means)
+    var ml = 0; while (ml + 1 < L.length && L[ml].w > 2048) ml++;
+    if (ml) { n = L[ml].w; nh = L[ml].h; px = (ext[2] - ext[0]) / n; pz = (ext[3] - ext[1]) / nh; c0 = Math.floor((box[0] - ex0) / px); c1 = Math.ceil((box[2] - ex0) / px); r0 = Math.floor((ez1 - box[3]) / pz); r1 = Math.ceil((ez1 - box[1]) / pz); }
+    return { glob: glob, py: { c0: c0, c1: c1, r0: r0, r1: r1, n: n, nh: nh, px: px, pz: pz }, L: L.slice(ml), data: data };
   }
   MB.globalMap = globalMap;
   // ground5.fit_to_minimap: per-channel gain that brings the mean colour of the global map to the minimap's
@@ -468,15 +540,19 @@
 
   // ---------------------------------------------------------------- stage 4: water, sun, mode (build.build_water, build_sun, build_mode)
   function water(raw, box) {
-    var s = raw.get('space.bin/BWWa'); once('space.bin section', 'BWWa');
+    return waterPieces(waterBodies(raw).map(function (w) { return { x0: Math.max(w.x0, box[0]), z0: Math.max(w.z0, box[1]), x1: Math.min(w.x1, box[2]), z1: Math.min(w.z1, box[3]), y: w.y }; })
+      .filter(function (w) { return w.x1 > w.x0 && w.z1 > w.z0; }));
+  }
+  function waterBodies(raw) {   // the map's water rectangles whole, beyond the built box too
+    var s = raw.get('space.bin/BWWa');
     var dv = new DataView(s.buffer, s.byteOffset, s.byteLength), size = dv.getUint32(0, true), count = dv.getUint32(4, true), out = [];
     for (var i = 0; i < count; i++) {
       var p = 8 + i * size, F = [0, 1, 2, 3, 4, 5].map(function (k) { return dv.getFloat32(p + 4 * k, true); });
       out.push({ x0: F[0], z0: F[2], x1: F[3], z1: F[5], y: F[1] });
     }
-    return waterPieces(out.map(function (w) { return { x0: Math.max(w.x0, box[0]), z0: Math.max(w.z0, box[1]), x1: Math.min(w.x1, box[2]), z1: Math.min(w.z1, box[3]), y: w.y }; })
-      .filter(function (w) { return w.x1 > w.x0 && w.z1 > w.z0; }));
+    return out;
   }
+  MB.waterBodies = waterBodies;
   // 29.11 (BACKLOG 148, the user: the water flickers): rectangles at one level that overlap (Pilsen: 64 m^2 and 19 m^2 where
   // its rivers meet, measured) were two coplanar transparent planes - they fight in depth whatever the depth range, the
   // overlap flickering between one and two layers of water. Each keeps only what no earlier one at its level covers
@@ -508,6 +584,17 @@
     return { source: 'environments/' + guid + '/environment.xml day_night_cycle', angle: fl('deferred/angle')[0], angleZ: fl('deferred/angleZ')[0],
       forwardAngle: fl('forward/angle')[0], forwardAngleZ: fl('forward/angleZ')[0], startTime: fl('starttime')[0], color: fl('sunLightColor'), ambientTint: fl('ambientTint') };
   }
+  // 22.12: the game's own fog of the map - its environment.xml Fog values (the deferred renderer's): density D per m at the
+  // height H, thinning by F per m of height (powers of 2, sky.js GAME_K), from S m off the camera; the sun's glow in it
+  // (its colour, exponent, start); the low sky band (sines of the view's elevation: full at lo, gone at hi) -> null without them
+  function fogOf(raw) {
+    var e = MB.packedXml(raw.get('environment.xml'), 'environment.xml'), g = e && e.find('Fog');
+    var fl = function (p) { var t = g && g.findtext('deferred/' + p), v = t == null ? [] : floats(t); return v.length && v.every(isFinite) ? v : null; }, one = function (p, d) { var v = fl(p); return v ? v[0] : d; };
+    if (!(one('density', 0) > 0)) return null;
+    return { D: one('density'), H: one('height', 0), F: one('heightFalloff', 0), S: one('startDistance', 0), color: (fl('color') || [1, 1, 1]).slice(0, 3),
+      glow: (fl('scatterColor') || [0, 0, 0]).slice(0, 3), glowS: one('scatterStart', 0), glowE: one('scatterExponent', 1), lo: one('skyLow', 0), hi: one('skyHigh', 0) };
+  }
+  MB.fogOf = fogOf;
   // 29.11 (BACKLOG 148): THE GAME'S SKY - the standard-graphics sky dome's panorama (the mod's sky.dds: 4096x1024 DXT1,
   // the sky and the map's far surroundings, 360 degrees wide) for the page's sky sphere round the camera.
   // The mapping (docs/KNOWLEDGE.md «The game's sky panorama»): the client's dome (skyDome/forward/skybox, a 20 m sphere,
@@ -568,16 +655,17 @@
   // reading is not confirmed, docs/KNOWLEDGE.md §20).
   // Cascade 0 lies under the map's ground (FAR), cascade 1 under cascade 0 (FAR1). Spacings, depths and widths: GUESSES
   // (reasoned, not looked at). Colour (29.11 after 1.43): the outland's own tile maps where the bundle has them
-  // (tileColour, a texture per ring); else, and as each vertex's colour, a plain colour taken from the map's ground near the rim - global_am's 40 m mean at the nearest rim point, blending into the whole
+  // (tileMap, a texture per ring); else, and as each vertex's colour, a plain colour taken from the map's ground near the rim - global_am's 40 m mean at the nearest rim point, blending into the whole
   // rim's mean over 1 200 m (so cascade 1, 2.2 km and more from the map, takes the mean) -, display (sRGB) bytes. A map
   // without the file, a built box not inside the cascade or a PNG not 16-bit grey -> null (nothing drawn); cascade 1
   // only beside a cascade 0 and round it.
-  var FAR = { step: 40, grow: 1.2, stepMax: 250, edgeIn: 4, edgeDrop: 0.5, innerR: 60, innerDrop: 3, blend: 600, colourR: 20, colourBlend: 1200 };
-  // cascade 1: 400 m lines over cascade 0's box (its outer lines are 250 m), growing 1.25 a line to 2 km; its strip under
+  var FAR = { step: 40, grow: 1.08, stepMax: 60, edgeIn: 4, edgeDrop: 0.5, innerR: 60, innerDrop: 3, blend: 600, colourR: 20, colourBlend: 1200 };
+  // cascade 1: 200 m lines over cascade 0's box (its outer lines are 60 m), growing 1.1 a line to 500 m; its strip under
   // cascade 0 sunk 20 m below cascade 0's lowest within 400 m; the join fades over 3 km - GUESSES (reasoned: the far
   // pass resolves well under 20 m at 2.8 km whatever its near plane - far-relief.js split -; the rest is ground seen
-  // from 2 km and more)
-  var FAR1 = { step: 400, grow: 1.25, stepMax: 2000, edgeIn: 30, edgeDrop: 2, innerR: 400, innerDrop: 20, blend: 3000 };
+  // from 2 km and more). 22.12: both grids finer (250 m and 2 km lines before: the hills' shapes were lost between them;
+  // outputs/far-relief-look-2026-12-22), 27-57 k triangles in all, under 1 % of any map's
+  var FAR1 = { step: 200, grow: 1.1, stepMax: 500, edgeIn: 30, edgeDrop: 2, innerR: 400, innerDrop: 20, blend: 3000 };
   MB.FAR = FAR; MB.FAR1 = FAR1;
   // the grid lines along one axis: the box [a0, a1] in equal steps of about P.step, then outward to [c0, c1]
   function farAxis(a0, a1, c0, c1, P) {
@@ -626,7 +714,23 @@
       for (var jj = j0; jj <= j1; jj++) for (var ii = i0; ii <= i1; ii++) { var v = R[jj * RW + ii]; if (v < m) m = v; }
       return m;
     }
-    return { box: cb.slice(), mean: mean, low: low, path: e.path, size: [W, H] };
+    // the slopes for the shading and for what grows there: the cascade's unit normal's x and z as two bytes (128 = 0) a
+    // point, from the heights reduced to at most `most` a side -> { w, h, d }
+    function normals(most) {
+      var g = Math.max(1, Math.ceil(W / most)), w = Math.floor(W / g), h = Math.floor(H / g), B = new Float32Array(w * h), k = (cy1 - cy0) / 65535 / (g * g), d = new Uint8Array(w * h * 2);
+      for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) {
+        var s = 0; for (var a = 0; a < g; a++) for (var b = 0; b < g; b++) { var o = ((j * g + a) * W + i * g + b) * 2; s += px[o] << 8 | px[o + 1]; }
+        B[j * w + i] = s * k;
+      }
+      var mx = (cx1 - cx0) / (W - 1) * g, mz = (cz1 - cz0) / (H - 1) * g;
+      for (j = 0; j < h; j++) for (i = 0; i < w; i++) {
+        var i0 = Math.max(0, i - 1), i1 = Math.min(w - 1, i + 1), j0 = Math.max(0, j - 1), j1 = Math.min(h - 1, j + 1);
+        var x = (B[j * w + i1] - B[j * w + i0]) / ((i1 - i0) * mx), z = (B[j0 * w + i] - B[j1 * w + i]) / ((j1 - j0) * mz), l = Math.sqrt(x * x + z * z + 1), q = (j * w + i) * 2;
+        d[q] = Math.round(128 - x / l * 127); d[q + 1] = Math.round(128 - z / l * 127);
+      }
+      return { w: w, h: h, d: d };
+    }
+    return { box: cb.slice(), mean: mean, low: low, normals: normals, path: e.path, size: [W, H], tile: e.blend > 0 ? e.blend : null };
   }
   MB.heightField = heightField;
   // one ring of far relief: the cascade F round the inner surface { box: [x0, z0, x1, z1], low(xa, xb, za, zb), edge (the
@@ -672,56 +776,61 @@
       // the inner rim against the cascade under it (the edge vertex's height minus the cascade's), over the edge vertices
       rim: { n: abs.length, meanAbs: abs.length ? r1(abs.reduce(function (s, v) { return s + v; }, 0) / abs.length) : 0, maxAbs: abs.length ? r1(Math.max.apply(null, abs)) : 0 } };
   }
-  // The outland's ground colour (29.11 after 1.43, the user: the relief one smeared colour) - what the game itself
-  // colours it from (docs/KNOWLEDGE.md §20): a cascade's tile map outland/tile_<k>.png, 16-bit grey, a texel = tile A in
-  // bits 8-10, tile B in bits 12-14, A's weight in bits 0-7 (128..255: A dominant), read as wA = lo / 255 (the scale
-  // INFERRED from boundary profiles, not read); the tiles outland/tiles/<i>.dds (space.bin's table, map_raw.outland_tiles)
-  // each as its mean colour over its 64 px level (the tile's albedo on average - INFERRED; its detail, tiling and the
-  // game's outland tint are not drawn). -> { w, h, rgb (display bytes, row 0 north, as the height map), box (the
-  // cascade's), palette, source } reduced to at most FAR_TEX a side by block means, or null without the files
-  var FAR_TEX = 512;
+  // The outland's ground (29.11 after 1.43, the user: the relief one smeared colour) - what the game itself colours it
+  // from (docs/KNOWLEDGE.md §20): a cascade's tile map outland/tile_<k>.png, 16-bit grey, a texel = tile A in bits 8-11,
+  // tile B in bits 12-15 (22.12: 4 bits, not 3 - thirteen maps have 9 to 15 tiles, before drawn with a wrong one), A's
+  // weight in bits 0-7 (126..255: A dominant), read as wA = lo / 255 (the scale INFERRED from boundary profiles, not read);
+  // the tiles outland/tiles/<i>.dds (space.bin's table, map_raw.outland_tiles). 22.12: the tile map kept as it is (at most
+  // FAR_TEX a side, row 0 north, as the height map) with each tile's mean colour (display values over its 64 px level) and
+  // the tiles' own patterns; the page blends the pair's means into the ground's picture and lays the pattern over it close by
+  // (far-relief.js) -> { w, h, tiles: Uint16Array, box (the cascade's), palette, source, size }, null without the files
+  var FAR_TEX = 1024, FAR_TILES = 16;
   MB.FAR_TEX = FAR_TEX;
+  // the tiles -> { mean: [display rgb or null] x 16, lin: [linear rgb or null] x 16, levels: [{w, h, dxt5}] a layer a tile
+  // (as the rock shader's), size, n }
   function tilePalette(raw) {
-    var pal = [];
-    for (var i = 0; i < 8; i++) {
-      var n = 'outland/tiles/' + i + '.dds';
-      if (!raw.has(n)) { pal.push(null); continue; }
-      var u = u8of(raw.get(n)), L = ddsLevels(u)[0], img = decodeColour(u, L), s = [0, 0, 0], c = 0;
-      for (var o = 0; o < img.rgba.length; o += 4) { s[0] += img.rgba[o]; s[1] += img.rgba[o + 1]; s[2] += img.rgba[o + 2]; c++; }
-      pal.push(c ? s.map(function (v) { return v / c; }) : null);
+    var out = { mean: [], lin: [], levels: [], size: 0, n: 0 }, src = [];
+    for (var i = 0; i < FAR_TILES; i++) {
+      var n = 'outland/tiles/' + i + '.dds'; out.mean.push(null); out.lin.push(null); src.push(null);
+      if (!raw.has(n)) continue;
+      var u = u8of(raw.get(n)), Ls = ddsLevels(u), L = Ls.filter(function (l) { return Math.max(l.w, l.h) <= 64; })[0] || Ls[Ls.length - 1], img = decodeColour(u, L), s = [0, 0, 0], t = [0, 0, 0], c = img.rgba.length / 4;
+      for (var o = 0; o < c * 4; o++) { if ((o & 3) === 3) continue; s[o & 3] += img.rgba[o]; t[o & 3] += Math.pow(img.rgba[o] / 255, 2.2); }
+      out.mean[i] = s.map(function (v) { return v / c; }); out.lin[i] = t.map(function (v) { return Math.round(v / c * 1e4) / 1e4; });
+      if (Ls[0].four === 'DXT5' && Ls[0].w === Ls[0].h) { src[i] = { u: u, L: Ls }; out.size = Math.max(out.size, Ls[0].w); out.n = i + 1; }
     }
-    return pal;
+    // the patterns: only tiles of the one size, down to the smallest level all of them have
+    src = src.slice(0, out.n).map(function (x) { return x && x.L[0].w === out.size ? x : null; });
+    var deep = Math.min.apply(null, src.filter(Boolean).map(function (x) { return x.L.length; }));
+    for (var l = 0; out.n && l < deep; l++) {
+      var bytes = 0, w = 0; src.forEach(function (x) { if (x) { bytes = x.L[l].bw * x.L[l].bh * 16; w = x.L[l].w; } });
+      var b = new Uint8Array(bytes * out.n);
+      src.forEach(function (x, i) { if (x) b.set(x.u.subarray(x.L[l].off, x.L[l].off + bytes), i * bytes); });
+      out.levels.push({ w: w, h: w, dxt5: b });
+    }
+    src.forEach(function (x, i) { if (!x) out.lin[i] = null; });   // no pattern: the plain picture there
+    return out;
   }
   MB.tilePalette = tilePalette;
-  async function tileColour(raw, k, pal) {
+  async function tileMap(raw, k, pal) {
     var man = raw.manifest, e = (man && man.files || []).filter(function (x) { return x.name === 'outland/tile_' + k + '.png'; })[0];
     if (!e || !raw.has(e.name) || !e.box || e.box.length !== 6) return null;
-    var have = pal.filter(Boolean); if (!have.length) return null;
+    var have = pal.mean.filter(Boolean); if (!have.length) return null;
     // a tile the bundle lacks takes the others' mean
     var avg = [0, 1, 2].map(function (ch) { return have.reduce(function (a, p) { return a + p[ch]; }, 0) / have.length; });
-    var P = pal.map(function (p) { return p || avg; });
     var png = u8of(raw.get(e.name)); once('png', e.name);
     if (png[24] !== 16 || png[25] !== 0 || png[28] !== 0) return null;   // 16-bit grey, not interlaced
     var I = pngIdat(png, 0), W = I.w, H = I.h, px = unfilter(await MB.inflate(I.z), W, H, 2, new Uint8Array(W * H * 2));
-    var f = Math.max(1, Math.ceil(Math.max(W, H) / FAR_TEX)), RW = Math.floor(W / f), RH = Math.floor(H / f), rgb = new Uint8Array(RW * RH * 3);
-    for (var j = 0; j < RH; j++) for (var i = 0; i < RW; i++) {
-      var r = 0, g = 0, b = 0;
-      for (var bj = 0; bj < f; bj++) for (var bi = 0; bi < f; bi++) {
-        var o = ((j * f + bj) * W + i * f + bi) * 2, v = px[o] << 8 | px[o + 1], A = P[v >> 8 & 7], B = P[v >> 12 & 7], w = (v & 255) / 255;
-        r += A[0] * w + B[0] * (1 - w); g += A[1] * w + B[1] * (1 - w); b += A[2] * w + B[2] * (1 - w);
-      }
-      var q = (j * RW + i) * 3, n = f * f;
-      rgb[q] = Math.round(r / n); rgb[q + 1] = Math.round(g / n); rgb[q + 2] = Math.round(b / n);
-    }
-    return { w: RW, h: RH, rgb: rgb, box: e.box.slice(), palette: pal.map(function (p) { return p && p.map(Math.round); }), source: e.path, size: [W, H] };
+    var f = Math.max(1, Math.ceil(Math.max(W, H) / FAR_TEX)), RW = Math.floor(W / f), RH = Math.floor(H / f), tiles = new Uint16Array(RW * RH);
+    for (var j = 0; j < RH; j++) for (var i = 0; i < RW; i++) { var o = (j * f * W + i * f) * 2; tiles[j * RW + i] = px[o] << 8 | px[o + 1]; }
+    return { w: RW, h: RH, tiles: tiles, box: e.box.slice(), palette: pal.mean.map(function (p) { return (p || avg).map(Math.round); }), source: e.path, size: [W, H] };
   }
-  MB.tileColour = tileColour;
+  MB.tileMap = tileMap;
   async function farOf(raw, box, terrain, glob) {
     var F0 = await heightField(raw, 'outland/height_0.png'); if (!F0) return null;
     var cb = F0.box, k;
     if (!(box[0] > cb[0] && box[1] > cb[2] && box[2] < cb[3] && box[3] < cb[5])) return null;
     var th = u16of(terrain.heights), tnx = terrain.nx, tnz = terrain.nz;
-    function mapMinRect(xa, xb, za, zb) {   // the map's lowest height over [xa, xb] x [za, zb] (its 2 m grid)
+    function mapMinRect(xa, xb, za, zb) {   // the map's lowest height over [xa, xb] x [za, zb] (its grid)
       var i0 = Math.max(0, Math.floor((xa - terrain.x0) / terrain.cell)), i1 = Math.min(tnx - 1, Math.ceil((xb - terrain.x0) / terrain.cell));
       var j0 = Math.max(0, Math.floor((za - terrain.z0) / terrain.cell)), j1 = Math.min(tnz - 1, Math.ceil((zb - terrain.z0) / terrain.cell)), m = 65535;
       for (var jj = j0; jj <= j1; jj++) for (var ii = i0; ii <= i1; ii++) { var v = th[jj * tnx + ii]; if (v < m) m = v; }
@@ -758,21 +867,24 @@
       }
       return c;
     }
-    var far = { pos: P, col: colours(r0), idx: r0.idx, verts: n, tris: r0.tris, grid: r0.grid, hole: r0.hole, ext: r0.ext,
+    var far = { nrm: F0.normals(FAR_TEX), tile: F0.tile, pos: P, col: colours(r0), idx: r0.idx, verts: n, tris: r0.tris, grid: r0.grid, hole: r0.hole, ext: r0.ext,
       cascade: cb.slice(), box: box.slice(), source: F0.path, size: F0.size,
-      colour: 'plain: the map\'s ground near the rim (global_am), rim mean ' + mean.map(Math.round).join(' '), rim: r0.rim, ring: null, tex: null };
-    // 29.11 after 1.43: the game's own ground colour where the bundle has it (tileColour; the vertex colours stay the
-    // fallback a mesh without it draws)
+      colour: 'plain: the map\'s ground near the rim (global_am), rim mean ' + mean.map(Math.round).join(' '), rim: r0.rim, ring: null, tex: null, tiles: null };
+    // 29.11 after 1.43: the game's own ground where the bundle has it (tileMap; the vertex colours stay the fallback a
+    // mesh without it draws)
     var pal = tilePalette(raw);
-    far.tex = await tileColour(raw, 0, pal);
-    if (far.tex) far.colour = 'the outland\'s tile maps (' + far.tex.w + 'x' + far.tex.h + ', tiles ' + pal.filter(Boolean).length + ')';
+    far.tex = await tileMap(raw, 0, pal);
+    if (far.tex) {
+      far.colour = 'the outland\'s tile maps (' + far.tex.w + 'x' + far.tex.h + ', tiles ' + pal.mean.filter(Boolean).length + ')';
+      if (pal.levels.length) far.tiles = { size: pal.size, n: pal.n, lin: pal.lin, levels: pal.levels };
+    }
     // cascade 1 round cascade 0 (its hole under cascade 0's box), when the map has it and it holds cascade 0's box
     var F1 = await heightField(raw, 'outland/height_1.png'), c1 = F1 && F1.box;
     if (F1 && c1[0] < cb[0] && c1[2] < cb[2] && c1[3] > cb[3] && c1[5] > cb[5]) {
       var r1 = ringOf(F1, { box: [cb[0], cb[2], cb[3], cb[5]], low: F0.low,
         edge: function (xa, xb, za, zb) { return F0.mean((xa + xb) / 2, (za + zb) / 2, (xb - xa) / 2, (zb - za) / 2); } }, FAR1);
       far.ring = { pos: r1.pos, col: colours(r1), idx: r1.idx, verts: r1.verts, tris: r1.tris, grid: r1.grid, hole: r1.hole, ext: r1.ext,
-        cascade: c1.slice(), box: [cb[0], cb[2], cb[3], cb[5]], source: F1.path, size: F1.size, rim: r1.rim, tex: await tileColour(raw, 1, pal) };
+        cascade: c1.slice(), box: [cb[0], cb[2], cb[3], cb[5]], source: F1.path, size: F1.size, rim: r1.rim, tex: await tileMap(raw, 1, pal), nrm: F1.normals(FAR_TEX / 2), tile: F1.tile };
     }
     return far;
   }
@@ -818,6 +930,7 @@
     }
     return out;
   }
+  MB.placedVertices = placed;   // mapbuild9.js cutRec
   async function reliefUnder(raw, far, recs) {
     var out = { cells: [] }, worlds = [], grounds = [];
     recs.forEach(function (rec) { for (var k = 0; k < rec.n; k++) worlds.push([placed(rec, k), rec.i]); });
@@ -850,6 +963,7 @@
         for (q = 0; q < 3; q++) if (free[I[t + q]]) need[I[t + q]] = Math.max(need[I[t + q]], over / s);
       });
       for (v = 0; v < n; v++) pos[v * 3 + 1] -= need[v];
+      if (!c) out.over = { g: g, top: top };   // for what grows there (mapbuild9.js farFlora), not stored
       out[c ? 'ring' : 'far'] = { pos: pos }; grounds.push([pos, I]); out.cells.push([before, through()]);
     }
     out.tops = topsOf(worlds.concat(grounds));
@@ -941,9 +1055,10 @@
     for (i = 0; i < H; i++) zs[i] = box[1] + (i + 0.5) * PX;
     return { W: W, H: H, xs: xs, zs: zs, x0: box[0], z0: box[1] };
   }
+  MB.reliefOf = function (T, box) { return relief(T, lightGrid(box), {}); };   // tests/test_ground.cjs
   // the relief part of logL (float32 as numpy sums float32 terms): w3 * r3 + w10 * r10 + w30 * r30, r = h - blur(h)
   function relief(T, LG, times) {
-    var t = now(), HT = mosaic(T, 64), h = sample(HT, HT.x0, HT.z0, HT.px, LG.xs, LG.zs), N = LG.W * LG.H, sum = new Float32Array(N), tmp = new Float32Array(N);
+    var t = now(), HT = mosaic(T, T.n), h = sample(HT, HT.x0, HT.z0, HT.px, LG.xs, LG.zs), N = LG.W * LG.H, sum = new Float32Array(N), tmp = new Float32Array(N);
     times.heightSamples = now() - t; t = now();
     [[3, 'relief3'], [10, 'relief10'], [30, 'relief30']].forEach(function (r, ri) {
       var b = blur(h, LG.W, LG.H, r[0] / PX, tmp), w = f(HAND[r[1]]);  // numpy: a Python float times a float32 array is float32
@@ -1035,6 +1150,13 @@
   //         extent: 'chunks' (29.11, BACKLOG 148: terrain, objects and plants to the chunks' end; keys MB.keys(.., extent)),
   //         more(paths) -> Promise<manifest> (21.12, BACKLOG 225): the resources held back or copied in part that the build
   //         needs after all, whole; the objects are then gone through again over the products made so far }
+  // all the triangles a map draws with its surroundings (what grows far out is held to a share of them)
+  function trianglesOf(A, M) {
+    var sum = function (recs) { return (recs || []).reduce(function (s, r) { return s + r.nt * r.n; }, 0); }, kinds = M.trees.kinds;
+    // the ground: about 0.3 of its lattice's 2 triangles a square is drawn (far-relief.js groundIndex merges the flat places)
+    return (A.terrain.nx - 1) * (A.terrain.nz - 1) * 0.6 + sum(M.visual) + sum(M.backdrop && M.backdrop.visual) + A.far.tris + (A.far.ring ? A.far.ring.tris : 0) +
+      M.trees.groups.reduce(function (s, g) { return s + g.n * kinds[g.kind].tris; }, 0);
+  }
   var MORE_MOST = 8;   // times: past them the build fails as without `more` (the page takes the whole set)
   // Round 9: the objects, plants and lookup are built here too (mapbuild9.js); the light map's footprints and the
   // minimap white balance read their placements from them.
@@ -1050,7 +1172,7 @@
       t = now(); var terrain = buildTerrain(T, box); times.terrainGrid = now() - t;
       t = now(); G = globalMap(raw, man, chunkExtent(T), box, arena); times.globalMap = now() - t;
       t = now();
-      A = out.arena = { arena: arena, arenaBox: bb, box: box, terrain: terrain, glob: G.glob, water: water(raw, box), sun: sun(raw), modeHeights: modeHeights(root, T), version: MB.VERSION,
+      A = out.arena = { arena: arena, arenaBox: bb, box: box, terrain: terrain, glob: G.glob, water: water(raw, box), sun: sun(raw), fog: fogOf(raw), modeHeights: modeHeights(root, T), version: MB.VERSION,
         extent: opts.extent === 'chunks' ? 'chunks' : 'border', sky: skyOf(raw) };
       times.waterSun = now() - t;
       t = now(); A.far = await farOf(raw, box, terrain, G.glob); times.far = now() - t;   // 29.11 (BACKLOG 148): the far relief
@@ -1060,8 +1182,9 @@
     t = now();
     var vb = visibilityBit(raw, opts.gameplay), md = mode(raw, A.modeHeights, opts.gameplay, vb.bit, arena, root);
     times.mode = now() - t;
+    var fc = A.far && (A.far.ring || A.far).cascade, reach = fc ? [fc[0], fc[2], fc[3], fc[5]] : null;   // 22.12: the end of the far relief
     for (var O = null, asked = 0; !O; asked++) {
-      try { O = MB.buildObjects(raw, opts, box, bb, vb.bit, times, A.terrain); } catch (e) {
+      try { O = MB.buildObjects(raw, opts, box, bb, vb.bit, times, A.terrain, reach); } catch (e) {
         if (!e.heldMissing || !opts.more || asked >= MORE_MOST) throw e;
         var lack = MB.lacking(raw, opts.cache, e.heldMissing);
         try { raw.extend(await opts.more(lack), lack); } catch (x) { throw e; }
@@ -1070,11 +1193,19 @@
     var PL = O.placements;
     var mapRec = { arena: arena, gameplay: opts.gameplay, visibilityBit: vb.bit, visibilityBitSource: vb.source, mode: md, version: MB.VERSION,
       objects: O.objects, visual: O.visual, atlas: O.atlas, visualStats: O.visualStats, trees: O.trees, lookup: O.lookup };
+    var RU = null;
     if (O.backdrop && A.far) {   // 22.12: the map's own mountains and far forest, the relief under them
-      t = now(); var RU = await reliefUnder(raw, A.far, O.backdrop.visual.filter(function (r) { return r.cards == null; }));
+      t = now(); RU = await reliefUnder(raw, A.far, O.backdrop.visual.filter(function (r) { return r.cards == null; }));
       mapRec.backdrop = Object.assign(O.backdrop, { far: RU.far || null, ring: RU.ring || null, tops: RU.tops });
       mapRec.visualStats['relief cells through the mountains (before, after), per ring'] = RU.cells; times.reliefUnder = now() - t;
     }
+    if (A.far) {   // 22.12: the forest and houses the game grows on the relief
+      t = now(); mapRec.farFlora = MB.farFlora(raw, A, RU, trianglesOf(A, mapRec)); times.farFlora = now() - t;
+    }
+    t = now();   // 22.12: with the surroundings on the backdrop stands in for the models `near` (playback.js)
+    var back = opts.extent === 'chunks' && mapRec.backdrop, HO = MB.openHoles(A.terrain, back ? mapRec.visual.filter(function (r) { return !r.near; }).concat(back.visual) : mapRec.visual);
+    mapRec.holes = HO.holes; mapRec.visualStats['terrain holes (the game\'s, left out)'] = [HO.cells, HO.open]; times.holes = now() - t;
+    t = now(); mapRec.decals = MB.groundDecals(raw, A.terrain, vb.bit); times.decals = now() - t;
     t = now(); var M = masks(PL, LG); times.masks = now() - t;
     var cb = combine(reliefSum, M, LG, times, opts.keepLogL);
     mapRec.light = { x0: LG.x0, z0: LG.z0, px: PX, w: LG.W, h: LG.H, r8: cb.r8, encoding: 'value / 255 * 2 = light (1 = flat open ground)', terms: BAKED, weights: HAND,

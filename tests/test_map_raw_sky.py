@@ -21,7 +21,7 @@ INDEX = os.path.join(ROOT, 'tests', 'fixtures-local', 'far-backdrop-2026-11-29',
 
 
 def test_format_version_changed_and_page_reads_it():
-    assert map_raw.MANIFEST_VERSION == 8   # 22.12: the normal maps of the cut-out materials
+    assert map_raw.MANIFEST_VERSION == 9   # 22.12: the models by their placed box, the giants round every map
     with open(os.path.join(ROOT, 'web', 'playback', 'mapbuild-page.js')) as f:
         page = f.read()
     assert int(re.search(r'var RAW_VERSION = (\d+);', page).group(1)) == map_raw.MANIFEST_VERSION
@@ -100,13 +100,38 @@ def test_collect_lists_the_sky_and_objects_to_the_chunks_end():
     size, src = files['outland/height_1.png']
     assert size == 793050 and src['path'] == 'spaces/33_fjord/outland/height_map_cascade_1.png'
     assert src['box'] == [-21000.0, -200.0, -21000.0, 21000.0, 1100.0, 21000.0]
-    # 29.11 after 1.43 (format 7): the tile maps whole with their boxes and the 8 tiles cut to their 64 px levels
+    # 29.11 after 1.43 (format 7): the tile maps whole with their boxes and the 8 tiles; 22.12: from 256 px down (64 before), their pattern drawn too
     size, src = files['outland/tile_0.png']
     assert size == 975369 and src['path'] == 'spaces/33_fjord/outland/tile_map_cascade_0.png' and src['box'][0] == -2800.0
     size, src = files['outland/tile_1.png']
     assert size == 140798 and src['path'] == 'spaces/33_fjord/outland/tile_map_cascade_1.png'
     tiles = sorted(n for n in files if n.startswith('outland/tiles/'))
     assert tiles == ['outland/tiles/%d.dds' % i for i in range(8)]
-    assert all(files[n][0] == 5616 and '00_all_outland_tiles/' in files[n][1]['path'].lower() for n in tiles)
+    assert all(files[n][0] == 87536 and '00_all_outland_tiles/' in files[n][1]['path'].lower() for n in tiles)
+    # 22.12: what the game grows on the outland: its rules, the far models of its ground tiles, their pictures
+    assert files['flora.xml'][1]['path'] == 'spaces/33_fjord/flora.xml'
+    far = sorted((n, files[n][1]['path'].rsplit('/', 1)[-1].lower()) for n in files if n.startswith('outland/flora/'))
+    assert [n for n, _ in far] == ['outland/flora/%s' % x for x in ('0.srt', '1.srt', '2.srt', 't0.dds', 't1.dds')]
+    assert all(p.startswith('bb_tree_') for _, p in far) and files['outland/flora/t0.dds'][0] == 87536
     # objects as far as the chunks reach: the hd_out cliffs of Fjords stand beyond +-560 m
     assert len(found['objects']) > 0 and len(found['plants']) > 0
+
+
+def test_ground_decals_name_their_textures():
+    """22.12: the static decals (WGSD): the colour textures of those that fall on the terrain, each once, sorted; a section
+    cut short gives what it holds whole."""
+    def rec(size, colour, on):
+        b = bytearray(size)
+        struct.pack_into('<I', b, 73, colour)
+        b[93:94] = struct.pack('<B', on)
+        return bytes(b)
+    st = {1: 'maps/decals_pbs/B_AM.dds', 2: 'maps/decals_pbs/a_AM.dds', 3: 'maps/decals_pbs/wall_AM.dds'}
+    b = struct.pack('<I', 2) + struct.pack('<3I', 1, 3, 131) + rec(131, 1, 2) + rec(131, 3, 16) + rec(131, 1, 18)
+    assert map_raw.decal_textures(b + struct.pack('<3I', 35, 2, 156) + rec(156, 2, 34) + rec(156, 9, 2), st) == ['maps/decals_pbs/a_am.dds', 'maps/decals_pbs/b_am.dds']
+    assert map_raw.decal_textures(b + struct.pack('<3I', 35, 2, 156), st) == ['maps/decals_pbs/b_am.dds']
+    assert map_raw.decal_textures(b'', st) == []
+
+
+def test_colour_half_of_dxt5():
+    b = bytes(bytearray(range(48)))
+    assert map_raw.colour_half(b) == b[8:16] + b[24:32] + b[40:48]

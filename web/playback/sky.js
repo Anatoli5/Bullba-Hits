@@ -97,8 +97,7 @@
   // ground sliders (FAR_K (start + gradient) / height: 1.9 at his values, a third only at 30 degrees). 1..45; 12 a GUESS
   // (he wants less than 30, tunes it in the game)
   var FOG_SKY = { min: 1, max: 45, def: 12, step: 1 };
-  // 30.11 after 1.45 (the user): the map's own haze strength - a factor on the map's k (playback.js HAZE_ENV or the
-  // map's own values), 0..3, 1 = the haze as it was (the step 0.2 once for 1.46's packing in the fog floats)
+  // 30.11 after 1.45 (the user): the map's own haze strength - a factor on the map's own values (gameHaze), 0..3, 1 = the haze as it was (the step 0.2 once for 1.46's packing in the fog floats)
   var HAZE_K = { min: 0, max: 3, def: 1, step: 0.2 };
   function clampR(x, R) { return x !== '' && x !== null && x !== undefined && isFinite(+x) ? Math.max(R.min, Math.min(R.max, +x)) : R.def; }
   // ---- the fog beyond the map (03.12, BACKLOG 157, the user: his looks from the preview page in the game). ONE formula:
@@ -229,7 +228,22 @@
     var te = e / Math.max(Math.sqrt(1 - e * e), 1e-3);
     return F.band * Math.exp(-Math.log(3) * Math.pow(te / Math.max(Math.tan(F.bandH * Math.PI / 180), 1e-3), Math.pow(4, 1 - 2 * F.soft)));
   }
-  // the map's own haze (round 5d, environment.xml Fog values D, H, F, S and a strength k by eye): an exponential height
+  // 22.12: the map's own fog numbers (mapbuild.js fogOf) as hazeOD takes them. The game counts in powers of 2: its fog
+  // is 1 - 2^-(q x (distance - S)), q = D 2^(-F (camera y - H)) (1 - 2^-f) / f, f = F x (the point's y - the camera's) - read from
+  // its shader (outputs/far-relief-look-2026-12-22); in powers of e that is hazeOD with F x ln 2 and a factor ln 2 squared
+  var LN2 = Math.LN2;
+  function gameHaze(g) { return g ? { D: g.D, H: g.H, F: g.F * LN2, S: g.S, k: LN2 * LN2 } : { D: 0, H: 0, F: 0, S: 0, k: 0 }; }
+  // the game's fog and sky colours of a map as the "game" look draws them (display values): { color: its fog's colour at the
+  // sky's brightness 1, glow: the sun's in it }. The game's colours are HDR under a tone curve that is not read, so the
+  // brightness is a GUESS: its hue GAME_HUE of the way from our sky's horizon colour `band` at that colour's brightness;
+  // the glow's strength GAME_GLOW is a GUESS too
+  var GAME_HUE = 0.35, GAME_GLOW = 0.35;
+  function gameColours(g, band) {
+    var lum = function (c) { return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]; }, a = band.map(function (v) { return v * 1.05; }), top = Math.max(g.color[0], g.color[1], g.color[2], 1e-6);
+    var h = g.color.map(function (v) { return Math.pow(Math.max(v, 0) / top, 1 / 2.2); }), q = lum(a) / Math.max(lum(h), 1e-6);
+    return { color: a.map(function (v, i) { return v + (h[i] * q - v) * GAME_HUE; }), glow: g.glow.map(function (v) { return Math.pow(Math.max(v, 0), 1 / 2.2) * GAME_GLOW; }) };
+  }
+  // the map's own haze (round 5d, environment.xml Fog values D, H, F, S; since 22.12 every map's own, gameHaze): an exponential height
   // fog along the view ray from the camera - the map's atmosphere, a Map setting of its own, not part of the surroundings.
   // 29.11 after 1.44 (the user: from a camera pulled out past the border the map drowned): counted only over the part of
   // the ray inside the playable box's column (x, z within ar, any height) - hazeSpan, the slab cut of the ray c..c+w as
@@ -253,6 +267,10 @@
     var L = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) || 1e-6, base = k * E.k * E.D * Math.exp(Math.min(3, -E.F * (c[1] + s[0] * w[1] - E.H))), fd = E.F * w[1] * (s[1] - s[0]);
     return base * (Math.abs(fd) > 1e-3 ? (1 - Math.exp(-fd)) / fd : 1) * Math.max(s[1] * L - Math.max(E.S, s[0] * L), 0);
   }
+  // 22.12: with no sky behind, what the haze hides goes into BLACK: the game's dense hazes (Himmelsdorf, the night maps) would only darken
+  // the map. The factor that keeps such a haze at what every map had before the maps' own numbers: 13 % hidden 500 m away from 60 m up
+  var HAZE_BLACK = 0.14;
+  function hazeOnBlack(E, y0) { var od = E ? hazeOD(E, null, [0, y0 + 60, 0], [500, -60, 0], true) : 0; return od > HAZE_BLACK ? HAZE_BLACK / od : 1; }
   // ---- a LOOK (03.12, BACKLOG 157): the preview page's own object, taken as it is -
   //   { fog: 'F' | 'C' | 'off' (the mode), sky: 'off' | 'drawn' | 'game', skyB, raise, mix (the picture's share),
   //     far (the far relief switch), values: { F: { layers: [{ on, b, t, k, pts: [[d, a, h], ...] }], ceil, view, band,
@@ -263,13 +281,13 @@
   // The route to the shaders (the two fog floats were full): shared uniform objects - every value a Float32Array, which
   // three.js's uniform cloning passes on by reference, so one write reaches every material. uSfP[F_LAYERS x F_POINTS]
   // the points (distance, amount, 1 / height or 0 = no limit), uSfL[F_LAYERS] per layer (point count, on, brightness,
-  // tint strength), uSfT[F_LAYERS] the layers' tints, uSfX (ceiling, view range, layer count), uSfS the sky band (tan of
+  // tint strength), uSfT[F_LAYERS] the layers' tints, uSfX (ceiling, view range, layer count, 22.12: 1 = the game's own fog), uSfS the sky band (tan of
   // its height, strength, exponent), uSfH the band's tint (rgb, strength), uSfLook (0 off / 1 drawn / 2 game, the
   // picture's share, the sky's brightness, the haze brightness), uSfMap (the map's haze on, its reach everywhere, its
-  // strength, the far relief shown)
+  // strength, the far relief shown), uSfSun the way to the sun (game axes; playback.js setSun)
   function uniforms() {
     var u = function (n) { return { value: new Float32Array(n) }; };
-    return { uSfP: u(4 * F_LAYERS * F_POINTS), uSfL: u(4 * F_LAYERS), uSfT: u(3 * F_LAYERS), uSfX: u(4), uSfS: u(4), uSfH: u(4), uSfLook: u(4), uSfMap: u(4) };
+    return { uSfP: u(4 * F_LAYERS * F_POINTS), uSfL: u(4 * F_LAYERS), uSfT: u(3 * F_LAYERS), uSfX: u(4), uSfS: u(4), uSfH: u(4), uSfLook: u(4), uSfMap: u(4), uSfSun: u(3) };
   }
   // the F values a look draws, or null (no fog)
   function lookFog(look) {
@@ -296,7 +314,7 @@
       put(U.uSfT.value, 3 * li, tintRgb(l && l.t));
       for (var pi = 0; pi < F_POINTS; pi++) { var p = l && l.pts[pi]; put(U.uSfP.value, 4 * (li * F_POINTS + pi), [p ? p[0] : 0, p ? p[1] : 0, p && p[2] < H_NONE ? 1 / p[2] : 0, 0]); }
     }
-    put(U.uSfX.value, 0, [F ? F.ceil : 0, F ? F.view : 0, L.length, 0]);
+    put(U.uSfX.value, 0, [F ? F.ceil : 0, F ? F.view : 0, L.length, on && look.fog === 'game' ? 1 : 0]);
     put(U.uSfS.value, 0, F ? [Math.tan(F.bandH * Math.PI / 180), F.band, Math.pow(4, 1 - 2 * F.soft), 0] : [1, 0, 1, 0]);
     var hc = tintRgb(F && F.hazeT); put(U.uSfH.value, 0, [hc[0], hc[1], hc[2], F && F.hazeT ? F.hazeTk : 0]);
     put(U.uSfLook.value, 0, [m === 'game' ? 2 : m === 'drawn' ? 1 : 0, mix, skyB, F ? F.hazeB : 0]);
@@ -330,17 +348,20 @@
     sky: { choice: 'game', bright: 0.65, horizon: 0, share: 1 }, far: true };
   // the choice "custom": the Surroundings sliders (the look before 19.12's default)
   var CUSTOM = 'custom';
-  // the reader's state: the file's looks by slot and the choice (wanted: null = the built-in look, CUSTOM = the sliders,
+  // 22.12: the choice "game": the game's own fog of the map (its numbers, FOG_GLSL sfGame) under its own sky; sky
+  // brightness and the rest as the built-in look's
+  var GAME = 'game', GAME_LOOK = { fog: 'game', sky: 'game', skyB: 0.65, raise: 0, mix: 1, far: true, values: {} };
+  // the reader's state: the file's looks by slot and the choice (wanted: null = the built-in look, CUSTOM = the sliders, GAME,
   // a slot number - remembered even while the file lacks it).
   //   receive(data) -> { list: the list of slots changed, redraw: the look to draw changed } (an unknown version, a
   //                    stamp already read, a malformed file: nothing changes)
-  //   pick(null | '' | 'custom' | slot) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look
+  //   pick(null | '' | 'custom' | 'game' | slot) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look
   //                    to draw, or null = the sliders ('custom'); nothing chosen, or a chosen slot not in the file: the
   //                    built-in look (fileLook(DEFAULT_LOOK))
   function looks() {
     var byslot = {}, order = [], stamp = null, wanted = null;
     function key() { var l = drawn(); return l ? JSON.stringify(l) : ''; }
-    function drawn() { return wanted === CUSTOM ? null : wanted != null && byslot[wanted] ? byslot[wanted] : fileLook(DEFAULT_LOOK); }
+    function drawn() { return wanted === CUSTOM ? null : wanted === GAME ? GAME_LOOK : wanted != null && byslot[wanted] ? byslot[wanted] : fileLook(DEFAULT_LOOK); }
     return {
       receive: function (d) {
         if (!d || d.version !== LOOKS_VERSION || !Array.isArray(d.looks) || d.stamp === stamp) return { list: false, redraw: false };
@@ -351,7 +372,7 @@
       },
       pick: function (slot) {
         var k0 = key();
-        wanted = slot === CUSTOM ? CUSTOM : slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot);
+        wanted = slot === CUSTOM || slot === GAME ? slot : slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot);
         return { list: false, redraw: key() !== k0 };
       },
       slots: function () { return order.slice(); },
@@ -365,8 +386,8 @@
   // (sfBehind: the look's colour by direction under the haze), the rim fade's distance (fogOut) and the map's haze, with
   // the map's constants (playback.js setupHaze). Arrays indexed by loop indices only
   function FOG_GLSL(cfg) {
-    var E = cfg.E || { D: 0, H: 0, F: 0, S: 0, k: 0 }, ar = cfg.ar, y0 = num(cfg.y0), N = F_LAYERS * F_POINTS, v3 = function (c) { return 'vec3( ' + c.map(num).join(', ') + ' )'; };
-    return ['uniform vec4 uSfP[ ' + N + ' ]; uniform vec4 uSfL[ ' + F_LAYERS + ' ]; uniform vec3 uSfT[ ' + F_LAYERS + ' ]; uniform vec4 uSfX, uSfS, uSfH, uSfLook, uSfMap;',
+    var E = cfg.E || { D: 0, H: 0, F: 0, S: 0, k: 0 }, ar = cfg.ar, y0 = num(cfg.y0), g = cfg.game, GC = g && gameColours(g, cfg.band || DRAWN.band), N = F_LAYERS * F_POINTS, v3 = function (c) { return 'vec3( ' + c.map(num).join(', ') + ' )'; };
+    return ['uniform vec4 uSfP[ ' + N + ' ]; uniform vec4 uSfL[ ' + F_LAYERS + ' ]; uniform vec3 uSfT[ ' + F_LAYERS + ' ]; uniform vec4 uSfX, uSfS, uSfH, uSfLook, uSfMap; uniform vec3 uSfSun;',
       'float fogOut( vec2 g ) { return max( max( ' + num(ar[0]) + ' - g.x, g.x - ' + num(ar[2]) + ' ), max( ' + num(ar[1]) + ' - g.y, g.y - ' + num(ar[3]) + ' ) ); }',
       'float sfRoundOut( vec2 g ) { vec2 d = max( vec2( max( ' + num(ar[0]) + ' - g.x, g.x - ' + num(ar[2]) + ' ), max( ' + num(ar[1]) + ' - g.y, g.y - ' + num(ar[3]) + ' ) ), 0.0 ); return length( d ); }',
       // (amount, the layers' colour) at the point c + w (c the camera, game axes)
@@ -390,10 +411,15 @@
       '  vec3 lc = mix( hz * ly.z, uSfT[ l ], ly.w ); keep *= 1.0 - x; bb = first > 0.5 ? lc : mix( bb, lc, x ); first = 0.0;',
       ' }',
       ' return vec4( uSfX.x * ( 1.0 - keep ), bb ); }',
+      // 22.12: the game's fog colour and the sun's glow in it in direction d (gameColours)
+      'vec3 sfGameCol() { return ' + (g ? v3(GC.color) : 'vec3( 0.0 )') + ' * uSfLook.z; }',
+      'vec3 sfGameGlow( vec3 d ) { return ' + (g ? v3(GC.glow) + ' * pow( max( dot( d, uSfSun ), 1e-4 ), ' + num(Math.max(g.glowE, 1e-3)) + ' )' : 'vec3( 0.0 )') + '; }',
       // the drawn sky clean: the zenith colour above the horizon, into the below colour under it (the haze is laid over it)
       'vec3 sfDrawn( vec3 d ) { return d.y >= 0.0 ? ' + v3(DRAWN.zen) + ' : mix( ' + v3(DRAWN.zen) + ', ' + v3(DRAWN.below) + ', smoothstep( 0.0, 0.10, - d.y ) ); }',
       // the sky's colour sc in direction d (normalised) under the haze band: its natural colour toward the picked one
       'vec3 sfSky( vec3 sc, vec3 d ) {',
+      // 22.12: under the game's own fog its low sky band instead: full at and under skyLow, gone at skyHigh, squared
+      ' if ( uSfX.w > 0.5 ) { ' + (g ? 'float gb = clamp( ( ' + num(g.hi) + ' - d.y ) / ' + num(Math.max(g.hi - g.lo, 1e-3)) + ', 0.0, 1.0 ); return mix( sc, sfGameCol() + sfGameGlow( d ), gb * gb );' : 'return sc;') + ' }',
       ' float te = d.y / max( sqrt( 1.0 - d.y * d.y ), 1e-3 );',
       ' float sb = d.y <= 0.0 ? uSfS.y : uSfS.y * exp( - 1.0986123 * pow( te / max( uSfS.x, 1e-3 ), uSfS.z ) );',
       ' return mix( sc, mix( lookHor( uSfLook.x, uSfLook.y, uSfLook.w ), uSfH.rgb, uSfH.w ), sb ); }',
@@ -407,7 +433,12 @@
       'float hazeOD( vec3 c, vec3 w, float rch, float m ) { vec2 s = rch > 0.5 ? vec2( 0.0, 1.0 ) : hazeSpan( c, w ); if ( s.y <= s.x ) return 0.0;',
       ' float L = max( length( w ), 1e-6 ), fd = ' + num(E.F) + ' * w.y * ( s.y - s.x );',
       ' float base = m * ' + num(E.k * E.D) + ' * exp( min( 3.0, - ' + num(E.F) + ' * ( c.y + s.x * w.y - ' + num(E.H) + ' ) ) );',
-      ' return base * ( abs( fd ) > 1e-3 ? ( 1.0 - exp( - fd ) ) / fd : 1.0 ) * max( s.y * L - max( ' + num(E.S) + ', s.x * L ), 0.0 ); }'].join('\n');
+      ' return base * ( abs( fd ) > 1e-3 ? ( 1.0 - exp( - fd ) ) / fd : 1.0 ) * max( s.y * L - max( ' + num(E.S) + ', s.x * L ), 0.0 ); }',
+      // 22.12: a point's colour col in the game's own fog, w from the camera c: over the whole ray, whatever the map's haze
+      // is set to; the glow counts from its own start with the same density
+      'vec3 sfGame( vec3 col, vec3 c, vec3 w ) {',
+      ' float od = hazeOD( c, w, 1.0, 1.0 ), L = length( w ), gl = 1.0 - exp( - od * max( L - ' + num(g ? g.glowS : 0) + ', 0.0 ) / max( L - ' + num(E.S) + ', 1e-3 ) );',
+      ' return mix( col, sfGameCol(), 1.0 - exp( - od ) ) + sfGameGlow( w / max( L, 1e-6 ) ) * gl; }'].join('\n');
   }
   var GLSL = ['uniform vec4 uSkyR;', 'uniform vec3 uSkyV;',   // row0.xz, row2.xz; v at eye level, v per 90 degrees, u0
     'vec2 skyUv( vec3 g ) { float lx = dot( g.xz, uSkyR.xy ), lz = dot( g.xz, uSkyR.zw );',
@@ -417,9 +448,9 @@
   G.BullbaSky = { DRAWN: DRAWN, BLACK: BLACK, CHOICES: CHOICES, DEFAULT: DEFAULT, usable: usable, mode: mode, colours: colours, uv: uv, fade: fade, GLSL: GLSL,
     HORIZON_V: HORIZON_V, RAISE: RAISE, BRIGHT: BRIGHT, MIX: MIX, eyeV: eyeV, LOOK_GLSL: LOOK_GLSL,
     FOG: FOG, FOG_START: FOG_START, FOG_GRAD: FOG_GRAD, FOG_HEIGHT: FOG_HEIGHT, FOGB: FOGB, FOG_SKY: FOG_SKY, HAZE_K: HAZE_K, OLD_DEFAULTS: OLD_DEFAULTS,
-    FAR_K: FAR_K, clamp: clampR, hazeSpan: hazeSpan, hazeOD: hazeOD, FOG_GLSL: FOG_GLSL,
+    FAR_K: FAR_K, clamp: clampR, hazeSpan: hazeSpan, hazeOD: hazeOD, hazeOnBlack: hazeOnBlack, FOG_GLSL: FOG_GLSL,
     F_LAYERS: F_LAYERS, F_POINTS: F_POINTS, H_NONE: H_NONE, LAYER_B: LAYER_B, F_SCALARS: F_SCALARS, MIN_GAP: MIN_GAP, GAP_K: GAP_K, gap: gap,
     tintRgb: tintRgb, tintFix: tintFix, cleanLayers: cleanLayers, fValues: fValues, presetF: presetF, roundOut: roundOut, fogOut: fogOut, fCurve: fCurve,
     fogAt: fogAt, hazeAt: hazeAt, uniforms: uniforms, lookFog: lookFog, setLook: setLook, setMap: setMap, sliderLook: sliderLook,
-    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, looks: looks, DEFAULT_LOOK: DEFAULT_LOOK, CUSTOM: CUSTOM };
+    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, looks: looks, GAME: GAME, GAME_LOOK: GAME_LOOK, gameHaze: gameHaze, gameColours: gameColours, DEFAULT_LOOK: DEFAULT_LOOK, CUSTOM: CUSTOM };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

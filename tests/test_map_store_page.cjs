@@ -142,7 +142,7 @@ function loadPage(idb, extra) {
   // (Measured in his IndexedDB: map|114_czech|comp7|e69186573423b7b9~chunks and built|114_czech|comp7|chunks client
   // v.2.4.2.1 present, the poplar kind's record deleted in the log after 21:14; the store's Prohorovka variant names it.)
   const CFG = 'file:///C:/G/mods/configs/local.armor_inspector/';
-  const K = 'kind|vegetation/broadleaves/poplar/poplar_regular.srt|2964841684|2|p3', TX = 'ptex|vegetation/broadleaves/poplar/poplar_am.dds|965368592|128|p3';
+  const K = 'kind|vegetation/broadleaves/poplar/poplar_regular.srt|2964841684|2|p3', TX = 'ptex|vegetation/broadleaves/poplar/poplar_am.dds|965368592|256|p3';
   const stub = () => ({ trees: { kinds: [{ kindKey: K, texKeys: { leaf: TX }, geo: [{ n: 3 }], tex: { leaf: { w: 2 } } }] } });
   const kindProd = () => ({ geo: [{ p: new Float32Array([0, 1, 2]), uv: new Float32Array([0, 1]), i: new Uint16Array([0, 1, 2]) }] });
   /* the game's page: classic scripts from a fake game folder, MapBuild loaded, a fake build worker */

@@ -254,10 +254,11 @@
   }
   // the raw set's format the builder reads (map_raw.MANIFEST_VERSION): an older set on disk is the one the mod is copying
   // again - read meanwhile (the page's look while it waits), it would be built from the old files
-  var RAW_VERSION = 8;   // 4 (21.11): the map's scenarios (scenario.json); 5 (29.11, BACKLOG 148): sky.dds, objects to the chunks' end;
+  var RAW_VERSION = 9;   // 4 (21.11): the map's scenarios (scenario.json); 5 (29.11, BACKLOG 148): sky.dds, objects to the chunks' end;
   //                       6 (29.11, BACKLOG 148): outland/height_0.png (the far relief); 7 (29.11 after 1.43): the
   //                       outland's tile maps and tiles (outland/tile_<n>.png, outland/tiles/<i>.dds: the relief's colour);
-  //                       8 (22.12): the normal maps of the objects' cut-out materials
+  //                       8 (22.12): the normal maps of the objects' cut-out materials; 9 (22.12): the models by their placed box,
+  //                       the giants round every map, flora.xml with its far models, the outland's tiles from 256 px
   var manifests = {};
   window.MapRaw = { manifest: function (m) { manifests[m.arena] = m; }, put: function () {} };
   // 21.12 (backlog 223): a set made or checked by the mod under other packages (its `sig` is not packages.js') is not

@@ -24,7 +24,7 @@ import array, bisect, io, json, logging, math, os, re, shutil, struct, sys, thre
 LOG = logging.getLogger('local.armor_inspector')
 PART_BYTES = 8 << 20       # raw bytes per part script (~11 MB of base64 text)
 INDEX_VERSION = 3
-MANIFEST_VERSION = 8       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json; 8 (22.12): the normal maps of the cut-out materials
+MANIFEST_VERSION = 9       # of <arena>/manifest.js; an older one is copied again (exporter.request_map_raw); 4 (21.11): scenario.json; 8 (22.12): the normal maps of the cut-out materials; 9 (22.12): the models by their placed box, the giants round every map, flora.xml with its far models (outland/flora/), the outland's tiles from 256 px; the ground picture's 4096 level (its colour alone), the terrain's holes, the ground decals; each model's own visual (`own`), tiled walls' textures, leaves 256 px, a finer level of each model
 #                            5 (29.11, BACKLOG 148): sky.dds (the forward sky panorama) and the objects / plants to the chunks' end
 #                            6 (29.11, BACKLOG 148): outland/height_0.png and outland/height_1.png (the outland cascades'
 #                              height maps, their boxes; format 6 was never built, so cascade 1 joined it unbumped)
@@ -299,28 +299,30 @@ class Parts(object):
 
 
 # ---------------------------------------------------------------- a stored zip inside a member (the terrain chunks)
-def inner_member(pk, pkg, entry, member):
-    """(bytes, crc32) of one member of a zip stored as a package member, reading only its directory and that member."""
+def inner_member(pk, pkg, entry, *members):
+    """(bytes, crc32) of each of `members` ((None, None) for one that is not there; the pair itself for a single name)
+    of a zip stored as a package member, reading only its directory and those members."""
     size = entry[4]
     tail = pk.read(pkg, entry, max(0, size - 4096), min(size, 4096))
     e = tail.rfind(b'PK\x05\x06')
     n, cd_size, cd_off = struct.unpack_from('<HII', tail, e + 10)
     cd = tail[cd_off - size:e] if size - len(tail) <= cd_off else pk.read(pkg, entry, cd_off, cd_size)
-    p = 0
+    p, out = 0, [(None, None)] * len(members)
     for _ in range(n):
         method, crc, csize, usize, nl, xl, cl = struct.unpack_from('<10xH4xIIIHHH', cd, p)
         lho = struct.unpack_from('<I', cd, p + 42)[0]
         name = cd[p + 46:p + 46 + nl].decode('utf-8')
-        if name == member:
+        if name in members:
             h = pk.read(pkg, entry, lho, min(size - lho, 30 + nl + 64 + csize))
             hn, hx = struct.unpack_from('<HH', h, 26)
             b = h[30 + hn + hx:30 + hn + hx + csize]
             if len(b) < csize: b = pk.read(pkg, entry, lho + 30 + hn + hx, csize)
             if method == 8:
                 b = zlib.decompressobj(-15).decompress(b)
-            return b, crc
+            out[members.index(name)] = (b, crc)
+            if all(m[1] is not None for m in out): break
         p += 46 + nl + xl + cl
-    return None, None
+    return out if len(members) > 1 else out[0]
 
 
 # ---------------------------------------------------------------- packed XML: only what finds activeEnvironment
@@ -457,25 +459,35 @@ def space_strings(d):
     return out
 
 
-# 22.12.2026: a map's own backdrop - the outland mountains the game stands round it and the far forest on them -, taken
-# wherever they lie, beyond the terrain too. Switched on per map and per model folder: the same mountains stand in
-# 212_epic_random_valley too, left as it was. The same table: map-raw.js, mapbuild9.js
-BACKDROP = {'07_lakeville': dict(mountains=('content/outland/hd_out_eu_003_swissmountains/', 'content/outland/hd_out_eu_003_swissmountains_cut/'),
-                                 forest=('content/decor/hd_dec_uni_014_outtrees/',))}
-# the largest levels copied for the mountains (px): the colour of a whole mountain (a texture of the outland's own folders),
-# the rock shader's tiles, its blend mask and global texture (one texel of a mask covers 2-10 m)
+# 22.12.2026: THE EDGE OF THE MAP. A model belongs to the map when its placed box meets the map's (not when its origin does): a
+# cliff whose middle lies beyond the ground still holds the trees on its ledges. And what the game stands round the map -
+# mountains, sea cliffs, the far forest's flat cards on them - is wanted wherever it lies (the backdrop, mapbuild9.js): a
+# placement over GIANT m corner to corner, one over BEYOND m wholly off the ground, one ending more than PASS m past it, any
+# of the models of FOREST. The same in map-raw.js and mapbuild9.js (tests/test_far_forest.cjs)
+GIANT, BEYOND, PASS, FOREST = 400, 100, 200, 'content/decor/hd_dec_uni_014_outtrees/'
+# the largest levels copied for a model the backdrop can take (px): the colour of a whole mountain (a texture of the outland's
+# own folders), the rock shader's tiles, its blend mask and global texture (one texel of a mask covers 2-10 m)
 BACKDROP_TEX, BACKDROP_ROCK, BACKDROP_MASK, BACKDROP_OWN = 1024, 256, 1024, 'content/outland/'
 
 
-def of_backdrop(arena, prim, part=None):
-    """Is `prim` a model of the arena's backdrop (part 'mountains' or 'forest'; None: either)?"""
-    b, low = BACKDROP.get(arena), (prim or '').lower()
-    return bool(b) and any(low.startswith(f) for k in (part and (part,) or ('mountains', 'forest')) for f in b[k])
+def placed_box(b, t):
+    """The placed box [x0, y0, z0, x1, y1, z1] of a model's own box b (six numbers) by the rows of t (16 numbers)."""
+    o = [t[12], t[13], t[14], t[12], t[13], t[14]]
+    for r in (0, 1, 2):
+        lo, hi = b[r], b[3 + r]
+        for c in (0, 1, 2):
+            u, v = lo * t[r * 4 + c], hi * t[r * 4 + c]
+            if u > v: u, v = v, u
+            o[c] += u
+            o[3 + c] += v
+    return o
 
 
-def space_objects(bsmi, bsmo, st, box, arena=None):
-    """(primitives path, havok path) of every static model instance inside the box, any gameplay (a superset: the
-    copy is per arena, the builder picks the gameplay's visibility bit), and of the arena's backdrop wherever it is."""
+def space_objects(bsmi, bsmo, st, box, rim, far):
+    """(primitives path, havok path) of every static model instance that is wanted (above), any gameplay (a superset: the
+    copy is per arena, the builder picks the gameplay's visibility bit); far: a set that gets the paths of the models with
+    a placement the backdrop can take, past the ground or past `rim` - the box built with the surroundings off (its texture
+    sizes)."""
     s, n, ta, p = vec(bsmi, 0)
     s2, n2, a2, p = vec(bsmi, p)
     s3, n3, va, p = vec(bsmi, p)
@@ -487,16 +499,22 @@ def space_objects(bsmi, bsmo, st, box, arena=None):
         p = vec(bsmo, p)[3]
     cs, cn, ca, p = vec(bsmo, p)
     x0, z0, x1, z1 = box
-    out = set()
+    out, rows, model, boxes = set(), struct.Struct('<16f'), struct.Struct('<6fI'), {}
     for i in range(n):
-        tx, tz = struct.unpack_from('<f', bsmi, ta + i * s + 48)[0], struct.unpack_from('<f', bsmi, ta + i * s + 56)[0]
-        inside = x0 <= tx <= x1 and z0 <= tz <= z1
-        if not inside and arena not in BACKDROP:
-            continue
+        t = rows.unpack_from(bsmi, ta + i * s)
         m = struct.unpack_from('<I', bsmi, ma + i * s4)[0]
-        prim = st.get(struct.unpack_from('<I', bsmo, ba + m * bs + 24)[0])
-        if not inside and not of_backdrop(arena, prim):
+        b = boxes.get(m)
+        if b is None:
+            b = boxes[m] = model.unpack_from(bsmo, ba + m * bs)
+        prim, o = st.get(b[6]), placed_box(b, t)
+        size = math.sqrt((o[3] - o[0]) * (o[3] - o[0]) + (o[4] - o[1]) * (o[4] - o[1]) + (o[5] - o[2]) * (o[5] - o[2]))
+        inside = (x0 <= t[12] <= x1 and z0 <= t[14] <= z1) or (o[0] <= x1 and o[3] >= x0 and o[2] <= z1 and o[5] >= z0)
+        if not inside and not size > BEYOND and not (prim or '').lower().startswith(FOREST):
             continue
+        past = max(rim[0] - o[0], o[3] - rim[2], rim[1] - o[2], o[5] - rim[3])
+        off = o[0] > rim[2] or o[3] < rim[0] or o[2] > rim[3] or o[5] < rim[1]
+        if prim and (size > GIANT or (size > BEYOND and off) or past > PASS):
+            far.add(prim)
         hh = struct.unpack_from('<I', bsmo, ca + m * cs)[0]
         out.add((prim, st.get(hh) if hh else None))
     return sorted(out, key=lambda x: (x[0] or '', x[1] or ''))
@@ -663,6 +681,26 @@ def scenario_objects(pk, scen):
     return sorted(out, key=lambda x: (x[0] or '', x[1] or ''))
 
 
+def lone_models(bsmo, st):
+    """{the geometry file (without its ending, lower case) of a model without collision whose name no model of the map
+    (space.bin's strings) bears: the map's models that no geometry or collision file is named after} - its own is among
+    them (Resources.own_stem; map-raw.js loneModels)."""
+    p = vec(bsmo, vec(bsmo, 0)[3])[3]
+    bs, bn, ba, p = vec(bsmo, p)
+    for _ in range(12):
+        p = vec(bsmo, p)[3]
+    cs, cn, ca, p = vec(bsmo, p)
+    used, bare = set(), set()
+    for i in range(bn):
+        g, h = st.get(struct.unpack_from('<I', bsmo, ba + i * bs + 24)[0]), struct.unpack_from('<I', bsmo, ca + i * cs)[0]
+        for name in (g, st.get(h) if h else None):
+            if name: used.add(name.rsplit('.', 1)[0].lower())
+        if g and not h and not skipped(g): bare.add(g.rsplit('.', 1)[0].lower())
+    models = [v[:-6] for v in st.values() if v.endswith('.model')]
+    lone = sorted(v for v in models if v.lower() not in used)
+    return dict((g, lone) for g in bare.difference(v.lower() for v in models))
+
+
 def space_plants(sptr, st, box):
     size, n, at, _ = vec(sptr, 0)
     x0, z0, x1, z1 = box
@@ -676,7 +714,12 @@ def space_plants(sptr, st, box):
 
 # objects_visual.texture_of / skip_path, the same rules (the copy step must copy what the builder will read)
 SKIP_PREFIX = ('particles/', 'objects/misc/', 'system/')
-TEX_MAX = 128          # the builder reads texture mips no larger than this (leaves 128, bark 64)
+def skipped(prim):
+    return not prim.endswith('.primitives') or prim.lower().startswith(SKIP_PREFIX) or 'null_model' in prim.lower()
+
+
+TEX_MAX = 128          # a texture's copy starts at this level where the caller names no other
+LEAF_MAX = 256         # the plants' textures (22.12: leaves 256, were 128; bark 64)
 KIND_V = 2             # the plant kind product's version in its key (mapbuild9.js KIND_V; 2 (28.11): textures from the render states)
 VIS_TEX_MAX = 512      # the visual models' textures (23.11, NOTEBOOK A6): atlas tiles sized to one texel density, up to 512 px (mapbuild9.js TILE_MAX)
 
@@ -725,8 +768,11 @@ class Resources(object):
     would read is held is listed in the manifest (path, crc, held) but not copied. The rock shader's inputs are read raw
     by the builder (no product of their own): always copied."""
 
-    def __init__(self, pk, parts, index_dir, held=None, resv=None, whole_only=False, arena=None):
-        self.pk, self.parts, self.whole_only, self.arena = pk, parts, whole_only, arena
+    def __init__(self, pk, parts, index_dir, held=None, resv=None, whole_only=False, far=(), names=None):
+        self.names, self.own = names or {}, {}   # 22.12: lone_models; {'<primitives>|<havok>': the model's own name} where it is not its geometry's (own_stem)
+        self.prims = {}         # a visual -> its primitives file, where that bears another name (prim_of; the manifest entry's `prim`)
+        self.pk, self.parts, self.whole_only = pk, parts, whole_only
+        self.far = far          # 22.12: the models the backdrop can take (space_objects), copied with the backdrop's texture sizes
         self.held, self.resv = held or set(), resv
         self.deps = References(index_dir)
         self.entries = {}       # lower path -> manifest entry
@@ -758,9 +804,50 @@ class Resources(object):
         if got is None: got = self.told[key] = fnv(key) in self.held
         return got
 
+    def peek(self, path, find, kind=None):
+        """find(bytes) of a resource, found once (References), without the resource joining the set; None: no such file."""
+        e = self.entry(path)[1]
+        if e is None:
+            return None
+        key = '%s|%08x' % (e[0], e[5]) + ('|' + kind if kind else '')
+        out = self.deps.get(key)
+        if out is None:
+            out = find(self.bytes(path))
+            self.deps.put(key, out)
+            self.count['depsFound'] += 1
+        return out
+
+    def prim_of(self, vs):
+        """The primitives file of a visual: the one it names (22.12: several models share one), else the one beside it."""
+        named = self.peek(vs + '.visual_processed', visual_primitives, 'prim')
+        beside = vs + '.primitives_processed'
+        if not named or (named[0] + '.primitives_processed').lower() == beside.lower():
+            return beside
+        self.prims[vs.lower() + '.visual_processed'] = (named[0] + '.primitives_processed').lower()
+        return named[0] + '.primitives_processed'
+
+    def own_stem(self, prim, hav):
+        """A model's own name: its collision file's when that model's visual has these primitives; without collision, the
+        first of its `names` (lone_models) whose visual has them; else the geometry file's."""
+        stem, own = prim.rsplit('.', 1)[0], None
+        want = (stem + '.primitives_processed').lower()
+        if hav:
+            h = hav.rsplit('.', 1)[0]
+            if h.lower() != stem.lower() and self.exists(h + '.visual_processed') and self.prim_of(h).lower() == want:
+                own = h
+        else:
+            for n in self.names.get(stem.lower(), ()):
+                r = self.peek(n + '.model', model_refs)
+                if r and self.prim_of(r[0] or n).lower() == want:
+                    own = n
+                    break
+        if own:
+            self.own['%s|%s' % (prim, hav or '')] = own
+        return own or stem
+
     def lod_cover(self, vs):
         """The products of one visual LOD (mapbuild9.js lodInfo, lodGeometry): its groups and its geometry."""
-        pe = self.entry(vs + '.primitives_processed')[1]
+        pe = self.entry(self.prim_of(vs))[1]
         if pe is None:
             return None
         return [self.key('lod', vs + '.visual_processed', pe[5]), self.key('geo', vs + '.visual_processed', pe[5])]
@@ -794,15 +881,11 @@ class Resources(object):
         """A texture's levels from the first no larger than `size` px down (dds_slice): a stored member is read from
         that level on, its header first; a deflated or a small one whole."""
         pkg, e = self.entry(path)
-        if e[2] == 0 and e[4] > READ_AT_ONCE:
-            head = self.pk.read(pkg, e, 0, min(e[4], 148))
-            cut = dds_cut(head, size)
-            if cut is not None:
-                hdr, start = cut
-                b = hdr + self.pk.read(pkg, e, start, e[4] - start)
-                self.count['bytesRead'] += len(b)
-                self.count['texturesCut'] += 1
-                return b
+        b = read_cut(self.pk, pkg, e, size)
+        if b is not None:
+            self.count['bytesRead'] += len(b)
+            self.count['texturesCut'] += 1
+            return b
         return dds_slice(self.bytes(path), size)
 
     def add(self, path, texture=False, cover=None):
@@ -840,6 +923,7 @@ class Resources(object):
             return None
         if held:
             ent = self.entries[low] = dict(path=low, crc=e[5], held=True, sourceSize=e[4])
+            if low in self.prims: ent['prim'] = self.prims[low]
             self.count['held'] += 1
             self.count['heldSourceBytes'] += e[4]
             return ent
@@ -848,6 +932,7 @@ class Resources(object):
         ent = dict(path=low, crc=e[5], name=name, part=self.parts.put(name, b), size=len(b), sourceSize=e[4])
         if size is not None and size != TEX_MAX:
             ent['slice'] = size
+        if low in self.prims: ent['prim'] = self.prims[low]
         self.count['resources'] += 1
         self.count['bytesRaw'] += len(b)
         self.entries[low] = ent
@@ -968,6 +1053,22 @@ def dds_slice(b, size):
     return cut[0] + b[cut[1]:]
 
 
+def read_cut(pk, pkg, e, size):
+    """A stored DDS read from its first level no larger than `size` px down, its header first; None for a deflated or a
+    small member and for one that is not block-compressed (the caller reads it whole)."""
+    if e[2] != 0 or e[4] <= READ_AT_ONCE: return None
+    cut = dds_cut(pk.read(pkg, e, 0, min(e[4], 148)), size)
+    return None if cut is None else cut[0] + pk.read(pkg, e, cut[1], e[4] - cut[1])
+
+
+def colour_half(b):
+    """The colour blocks of DXT5 levels alone (8 of each block's 16 bytes: the builder reads nothing else of global_am),
+    by slices: no loop over the blocks in the game."""
+    out = bytearray(len(b) // 2)
+    for k in range(8): out[k::8] = b[8 + k::16]
+    return bytes(out)
+
+
 def model_refs(b):
     m = packed_xml(b)
     if m is None:
@@ -1025,14 +1126,19 @@ def visual_cuts(b):
 
 # ---------------------------------------------------------------- 19.11: the rock shader's inputs (objects_visual.Rocks)
 ROCK_FX = 'pbs_tiled_atlas_global'
-ROCK_SIZE = 128                      # objects_visual.ROCK_SIZE: every layer is copied at the mip where it is 128 px
+TILED_FX = ('/pbs_tiled.fx', '/pbs_tiled_global.fx')   # 22.12: drawn by the same shader (mapbuild9.js Rocks.tiled)
+TILED_TEX = (('tile', 'albedoHeightTile0'), ('tile', 'albedoHeightTile1'), ('tile', 'albedoHeightTile2'), ('whole', 'blendMask'),
+             ('whole', 'globalTex'), ('whole', 'colorTex'), ('tile', 'dirtMap'))
+ROCK_SIZE = 128                      # objects_visual.ROCK_SIZE: a tile is copied at the mip where it is 128 px
+ROCK_MASK = 256                      # a blend mask, a global or a colour texture where it (a cell of an atlas) is 256 px
+BACKDROP_TILED = 512                 # PBS_tiled's masks ('whole') in the backdrop
 ROCK_SIZES = (2, 2, 8, 1)            # g_atlasSizes' default (the shader's cbuffer)
 
 
 def visual_rocks(b):
-    """The rock-shader groups' inputs of a visual (objects_visual.Rocks.material reads them): [albedo-height atlas,
-    blend mask, global texture, dirt map, cells across the albedo atlas, cells across the blend mask] (the larger of a
-    grid's columns and rows: the copy keeps the levels where a cell is ROCK_SIZE px)."""
+    """What the rock shader reads of a visual's groups (mapbuild9.js Rocks): [['atlas' (an .atlas) | 'tile' | 'mask', path,
+    cells across]] (the larger of a grid's columns and rows: the copy keeps the levels where a cell is ROCK_SIZE or
+    ROCK_MASK px); 22.12: PBS_tiled and PBS_tiled_global too, their masks as 'whole' (map-raw.js visualRocks)."""
     v = packed_xml(b)
     out = []
     if v is None:
@@ -1041,7 +1147,9 @@ def visual_rocks(b):
         for g in [k for k in rs.kids if k.tag == 'geometry']:
             for pg in [k for k in g.kids if k.tag == 'primitiveGroup']:
                 m = pg.find('material')
-                if m is None or ROCK_FX not in (m.findtext('fx') or '').strip().lower():
+                fx = (m.findtext('fx') or '').strip().lower() if m is not None else ''
+                tiled = fx.endswith(TILED_FX)
+                if not tiled and ROCK_FX not in fx:
                     continue
                 props, sizes = {}, list(ROCK_SIZES)
                 for pp in [k for k in m.kids if k.tag == 'property']:
@@ -1058,10 +1166,12 @@ def visual_rocks(b):
                                 except ValueError:
                                     sizes = list(ROCK_SIZES)
                 cols, rows, bcols, brows = [max(1, int(round(x))) for x in sizes[:4]]
-                item = [props.get('atlasAlbedoHeight') or '', props.get('atlasBlend') or '', props.get('globalTex') or '',
-                        props.get('dirtMap') or '', max(cols, rows), max(bcols, brows)]
-                if item not in out:
-                    out.append(item)
+                alb = props.get('atlasAlbedoHeight') or ''
+                items = [[what, props.get(name) or '', 1] for what, name in TILED_TEX] if tiled else [
+                    ['atlas' if alb.lower().endswith('.atlas') else 'tile', alb, max(cols, rows)],
+                    ['mask', props.get('atlasBlend') or '', max(bcols, brows)], ['mask', props.get('globalTex') or '', 1],
+                    ['tile', props.get('dirtMap') or '', 1]]
+                out += [item for i, item in enumerate(items) if item[1] and item not in out and item not in items[:i]]
     return out
 
 
@@ -1099,24 +1209,19 @@ def atlas_tiles(R, data):
     return out
 
 
-def rock_textures(R, item, size=ROCK_SIZE, mask=ROCK_SIZE):
-    """Copy what the rock stage reads for one rock material: the atlas' tiles (an .atlas) or the atlas texture (a .dds,
-    at the levels where a cell is `size` px), the blend mask (likewise, `mask` px), the global texture (`mask` px) and the
-    dirt map (`size` px)."""
-    alb, blend, glob, dirt, grid, bgrid = item
-    if alb.lower().endswith('.atlas'):
-        ap = alb.rsplit('.', 1)[0] + '.atlas_processed'
+def rock_textures(R, item, size=ROCK_SIZE, mask=ROCK_MASK, whole=ROCK_MASK):
+    """Copy one input of the rock shader (visual_rocks): an .atlas' tiles, or a texture from the level where a cell is `size`
+    px (a tile, the dirt map) or `mask` px (a blend mask, the global texture; PBS_tiled's: `whole`)."""
+    what, path, grid = item
+    if what == 'atlas':
+        ap = path.rsplit('.', 1)[0] + '.atlas_processed'
         if R.exists(ap):
             for t in R.refs(ap, lambda b: atlas_tiles(R, b), 'rock-tiles'):
                 R.add(t, texture=size)
-    elif alb:
-        d = dds_of(R, alb)
+    else:
+        d = dds_of(R, path)
         if d:
-            R.add(d, texture=size * grid)
-    for p, px in ((blend, mask * bgrid), (glob, mask), (dirt, size)):
-        d = dds_of(R, p)
-        if d:
-            R.add(d, texture=px)
+            R.add(d, texture=(mask if what == 'mask' else whole if what == 'whole' else size) * grid)
 
 
 # 19.11: the builder's LOD choice (mapbuild9.js chooseLod): along a model's LOD chain, the first LOD whose textured
@@ -1124,6 +1229,14 @@ def rock_textures(R, item, size=ROCK_SIZE, mask=ROCK_SIZE):
 # last one. Only the LODs that can be chosen for some budget there are drawn (their geometry read: lodGeometry); of the
 # others the builder reads only the triangle counts (lodInfo: the block table, each index block's header and groups).
 BUDGET_LO, BUDGET_HI = 100, 800
+FINE_HI = 3200   # 22.12: the finer level near the camera (mapbuild9.js fineBudget): this one budget above BUDGET_HI
+
+
+def visual_primitives(b):
+    """[the geometry file a visual names, without its ending], or []."""
+    v = packed_xml(b) if b'primitivesName' in b else None
+    n = (v.findtext('primitivesName') or '').strip() if v is not None else ''
+    return [n] if n else []
 
 
 def visual_groups(b):
@@ -1158,7 +1271,8 @@ def visual_groups(b):
 def lod_info(R, vs):
     """(textured triangles, ranges of the primitives file lodInfo reads) of one visual LOD, or None when it has no visual
     or no primitives (lodInfo: null). Kept with the references by both files' CRCs."""
-    pkg, pe = R.entry(vs + '.primitives_processed')
+    prim = R.prim_of(vs)
+    pkg, pe = R.entry(prim)
     ve = R.entry(vs + '.visual_processed')[1]
     if pe is None or ve is None:
         return None
@@ -1167,7 +1281,7 @@ def lod_info(R, vs):
     if got is None:
         groups = R.refs(vs + '.visual_processed', visual_groups, 'groups', cover=[R.key('lod', vs + '.visual_processed', pe[5])])
         size = pe[4]
-        whole = R.small(vs + '.primitives_processed')
+        whole = R.small(prim)
 
         def read(o, n):
             return R.pk.read(pkg, pe, o, n) if whole is None else whole[o:o + n]
@@ -1245,11 +1359,14 @@ def lod_chain_walked(chain):
 
 def lod_drawn(chain):
     """Of [(visual, textured triangles[, its textures])] along a chain, the LODs chooseLod can pick for some budget in
-    [BUDGET_LO, BUDGET_HI]: each first to fit a budget there, and the last one when none fits the smallest - along the
+    [BUDGET_LO, BUDGET_HI] or FINE_HI: each first to fit a budget there, and the last one when none fits the smallest - along the
     part of the chain its walk reaches (lod_chain_walked)."""
     chain = [(c[0], c[1]) for c in lod_chain_walked(chain)]
-    out, best = set(), None
+    out, best, fine = set(), None, False
     for vs, n in chain:
+        if n <= FINE_HI and not fine:
+            out.add(vs)
+            fine = True
         if n <= BUDGET_HI and (best is None or (n < best and best > BUDGET_LO)):
             out.add(vs)
         best = n if best is None else min(best, n)
@@ -1267,10 +1384,10 @@ def collect_resources(R, objects, plants):
         yield
         if hav:
             R.add(hav, cover=[R.key('hav', hav)])
-        if not prim or not prim.endswith('.primitives') or prim.lower().startswith(SKIP_PREFIX) or 'null_model' in prim.lower():
+        if not prim or skipped(prim):
             continue
-        far = of_backdrop(R.arena, prim, 'mountains')
-        stem = prim.rsplit('.', 1)[0]
+        far = prim in R.far
+        stem = R.own_stem(prim, hav)
         R.add(stem + '.visual_processed', cover=(R.lod_cover(stem) or [])[:1] or None)
         seen, chain, textures = set(), [], {}
         while stem and stem.lower() not in seen:
@@ -1290,8 +1407,6 @@ def collect_resources(R, objects, plants):
                     own += R.refs(ap, lambda b, tex=tex: atlas_tile(R, b), cover=[R.key('atl', ap)]) if R.exists(ap) else ([tex] if tex.lower().endswith('.dds') and R.exists(tex) else [])
                 else:
                     own.append(tex)
-            for item in R.refs(vs + '.visual_processed', visual_rocks, 'rock1', cover=lod[:1] if lod else None):   # 19.11: the rock shader's inputs
-                rock_textures(R, item, *((BACKDROP_ROCK, BACKDROP_MASK) if far else ()))
             stem = r[1]
         # the LODs that can be drawn whole (and their visual for the geometry product) with their colour textures (23.11:
         # from VIS_TEX_MAX px down, only a drawn LOD's), the others' counts only
@@ -1300,22 +1415,24 @@ def collect_resources(R, objects, plants):
             if vs in drawn:
                 lod = R.lod_cover(vs)
                 R.add(vs + '.visual_processed', cover=lod)
-                R.add(vs + '.primitives_processed', cover=lod)
+                R.add(R.prim_of(vs), cover=lod)
                 for t in textures.get(vs, ()):
-                    if far and t.lower().startswith(BACKDROP_OWN): R.add(t, texture=BACKDROP_TEX, cover=[R.key('tex', t, BACKDROP_TEX)])
+                    if far and t.lower().startswith(BACKDROP_OWN): R.add(t, texture=BACKDROP_TEX, cover=[R.key('tex', t, BACKDROP_TEX), R.key('tex', t)])
                     else: R.add(t, texture=VIS_TEX_MAX, cover=[R.key('tex', t)])
+                for item in R.refs(vs + '.visual_processed', visual_rocks, 'rock2', cover=lod):   # 19.11: the rock shader's inputs
+                    rock_textures(R, item, *((BACKDROP_ROCK, BACKDROP_MASK, BACKDROP_TILED) if far else ()))
                 for t in R.refs(vs + '.visual_processed', visual_cuts, 'cut1', cover=lod):   # 22.12: the cut-out's normal maps
                     R.add(t, texture=VIS_TEX_MAX, cover=[R.key('tex', t)])
             else:
-                R.add_sparse(vs + '.primitives_processed', info[1], cover=R.lod_cover(vs)[:1])
+                R.add_sparse(R.prim_of(vs), info[1], cover=R.lod_cover(vs)[:1])
     for path in plants:
         yield
         if R.add(path, cover=[R.key('kind', path, KIND_V)]) is None:
             continue
         folder = path.rsplit('/', 1)[0]
-        for n in R.refs(path, lambda b: sorted(set(m.decode('ascii') for m in re.findall(br'([A-Za-z0-9_\-]+_AM\.dds)\x00', b) if b'billboard' not in m.lower())), cover=[R.key('kind', path, KIND_V)]):
-            t = folder + '/' + n   # a leaf (128 px) or a bark (64 px) texture: the kind says which (mapbuild9.js plants)
-            R.add(t, texture=True, cover=[(R.key('ptex', t, 128), R.key('ptex', t, 64))])
+        for n in R.refs(path, srt_pictures, cover=[R.key('kind', path, KIND_V)]):
+            t = folder + '/' + n   # a leaf (LEAF_MAX px) or a bark (64 px) texture: the kind says which (mapbuild9.js plants)
+            R.add(t, texture=LEAF_MAX, cover=[(R.key('ptex', t, LEAF_MAX), R.key('ptex', t, 64))])
     for p, kind in (('scripts/destructibles.xml', 'destr'), ('vegetation/bushes.xml', 'bush')):
         R.add(p, cover=[R.key(kind, p)])
 
@@ -1335,8 +1452,9 @@ def atlas_tile(R, data):
 # ---------------------------------------------------------------- the default view's raw set
 # terrain table + bbox, water bodies, user data objects (spawn points); round 9: strings, static models and their
 # placements, speed trees, destructibles' table
-SPACE_SECTIONS = ('BWT2', 'BWWa', 'UDOS', 'BWST', 'BSMI', 'BSMO', 'SpTr', 'WGDE', 'WTCP')  # WTCP: the base circles (19.11)
-GLOBAL_LEVELS = 3                          # global_am.dds: the 2048, 1024 and 512 levels
+SPACE_SECTIONS = ('BWT2', 'BWWa', 'UDOS', 'BWST', 'BSMI', 'BSMO', 'SpTr', 'WGDE', 'WTCP', 'WGSD')  # WTCP: the base circles (19.11); WGSD: the ground decals (22.12)
+GLOBAL_TOP, GLOBAL_LEVELS = 4096, 4        # global_am.dds: the 4096, 2048, 1024 and 512 levels (22.12; before, from 2048)
+DECAL_TEX = 256                            # the ground decals' colour textures: the largest level copied, px
 
 
 def chunk_box(names, sp):
@@ -1354,6 +1472,23 @@ def chunk_box(names, sp):
     if not xs:
         return None
     return (min(xs) * 100.0, min(zs) * 100.0, (max(xs) + 1) * 100.0, (max(zs) + 1) * 100.0)
+
+
+def decal_textures(b, st):
+    """The colour textures (paths, sorted) of the static decals that fall on the terrain, in a WGSD section
+    (docs/KNOWLEDGE.md «Static decals»; mapbuild.js decalRows reads the rest): u32 groups, each u32 kind, count, size and
+    `count` records of `size` bytes; the colour texture's BWST hash at 73, the byte of what it falls on (bit 1: the
+    terrain) at 93."""
+    seen, p = set(), 4
+    for _ in range(struct.unpack_from('<I', b, 0)[0] if len(b) >= 4 else 0):
+        if p + 12 > len(b): break
+        n, size = struct.unpack_from('<4x2I', b, p)
+        p += 12
+        if size < 94 or p + n * size > len(b): break
+        row = struct.Struct('<73xI16xB%dx' % (size - 94))
+        seen.update(h for h, on in (row.unpack_from(b, p + i * size) for i in range(n)) if on & 2)
+        p += n * size
+    return sorted(set(st[h].lower() for h in seen if st.get(h)))
 
 
 def outland_vector(b2):
@@ -1376,9 +1511,10 @@ def outland_vector(b2):
 
 def outland_tiles(b2, st):
     """The outland's ground tiles of a BWT2 section: the vector right after the outland vector, 4-byte BWST hashes, its
-    position the index the cascades' tile maps hold (bits 8-10 and 12-14 of each 16-bit texel) - each a path
+    position the index the cascades' tile maps hold (bits 8-11 and 12-15 of each 16-bit texel; 22.12: 4 bits each, not
+    3 - maps with 9 to 15 tiles use them) - each a path
     'maps/landscape/00_All_Outland_Tiles/<name>.dds' (None for a name the table lacks). Measured 29.11.2026 on
-    Prokhorovka, Fjords, Pilsen (NA 2.4.2.0): 8 tiles each, the only references to those names in space.bin. [] where
+    Prokhorovka, Fjords, Pilsen (NA 2.4.2.0): 8 tiles each (7 to 15 on the others), the only references to those names in space.bin. [] where
     the section has none or ends early."""
     v = outland_vector(b2)
     if not v:
@@ -1392,12 +1528,36 @@ def outland_tiles(b2, st):
     return [st.get(h) for h in struct.unpack_from('<%dI' % n, b2, at)]
 
 
+def srt_pictures(b):
+    """The colour pictures a .srt names (not the billboards', which no package holds)."""
+    return sorted(set(m.decode('ascii') for m in re.findall(br'([A-Za-z0-9_\-]+_AM\.dds)\x00', b) if b'billboard' not in m.lower()))
+
+
+def flora_models(b, tiles):
+    """The models a flora.xml grows on the ground tiles `tiles` (speedgrass/population by tileType, its grassType/layer
+    models), each once, in the file's order, lower case."""
+    x = packed_xml(b)
+    on = set(t.lower() for t in tiles if t)
+    kids = lambda e, tag: [k for k in e.kids if k.tag == tag]
+    out = []
+    for sg in kids(x, 'speedgrass')[:1] if x is not None else ():
+        for p in kids(sg, 'population'):
+            if not any((t.text or '').strip().lower() in on for t in kids(p, 'tileType')):
+                continue
+            for g in kids(p, 'grassType'):
+                for l in kids(g, 'layer'):
+                    m = (l.findtext('model') or '').strip().lower()
+                    if m and m not in out:
+                        out.append(m)
+    return out
+
+
 def outland_cascades(b2, st):
     """The outland (far terrain round the map) of a BWT2 section: per cascade, nearest first, a dict of its box
     (x0, y0, z0, x1, y1, z1 in metres; y the height range its 16-bit height map spans), the height, normal and tile map
-    paths (space.bin's string table) and its last float (90 / 900 m on Prokhorovka: a blend width between cascades -
-    a guess). BWT2 after its 128-byte settings: the LOD distances, a vector skipped, then the outland vector of 40-byte
-    elements 6f3If (work/map-recon/spacebin.py bwt2; measured on Prokhorovka, Fjords, Pilsen, NA 2.4, 29.11.2026).
+    paths (space.bin's string table) and its last float (90 / 900 m on Prokhorovka: the size of a ground tile on the
+    ground - inferred 22.12 from its range over all maps, 20..120 m near and 20..1000 m far). BWT2 after its 128-byte
+    settings: the LOD distances, a vector skipped, then the outland vector of 40-byte elements 6f3If (work/map-recon/spacebin.py bwt2; measured on Prokhorovka, Fjords, Pilsen, NA 2.4, 29.11.2026).
     [] where the section has none or ends early."""
     v = outland_vector(b2)
     if not v:
@@ -1432,12 +1592,12 @@ def collect(pk, arena, minimap, out, found):
     names = pk.chunks(arena)
     if not names and get(sp + 'space.bin', False)[1] is None:
         raise RuntimeError('no package holds %s' % sp)
-    # terrain chunks: only terrain2/heights of each <x><z>o.cdata_processed (16-bit hex x, z)
+    # terrain chunks: terrain2/heights and, where the chunk has it, terrain2/holes of each <x><z>o.cdata_processed (16-bit hex x, z)
     for i, path in enumerate(names):
         pkg, e = get(path)
-        b, crc = inner_member(pk, pkg, e, 'terrain2/heights')
-        if b is not None:
-            out('chunk/%s/heights' % path[len(sp):len(sp) + 8].lower(), b, dict(path=path, pkg=pkg, crc=e[5], member='terrain2/heights', memberCrc=crc))
+        for member, (b, crc) in zip(('heights', 'holes'), inner_member(pk, pkg, e, 'terrain2/heights', 'terrain2/holes')):
+            if b is not None:
+                out('chunk/%s/%s' % (path[len(sp):len(sp) + 8].lower(), member), b, dict(path=path, pkg=pkg, crc=e[5], member='terrain2/' + member, memberCrc=crc))
         if i % 32 == 31: yield
     yield
     # space.bin: the table of contents, then only the sections the builder reads
@@ -1465,10 +1625,13 @@ def collect(pk, arena, minimap, out, found):
     q += 8 + struct.unpack_from('<I', b2, q)[0] * struct.unpack_from('<I', b2, q + 4)[0]
     q += 8 + struct.unpack_from('<I', b2, q)[0] * struct.unpack_from('<I', b2, q + 4)[0]
     bb = struct.unpack_from('<4f', b2, q + 4 + 128 - 16)
-    box = chunk_box(names, sp) or (bb[0] - 60.0, bb[1] - 60.0, bb[2] + 60.0, bb[3] + 60.0)
+    rim = (bb[0] - 60.0, bb[1] - 60.0, bb[2] + 60.0, bb[3] + 60.0)
+    box = chunk_box(names, sp) or rim
     st = space_strings(secs['BWST'])
     yield
-    found['objects'] = space_objects(secs['BSMI'], secs['BSMO'], st, box, arena)
+    found['far'] = set()
+    found['objects'] = space_objects(secs['BSMI'], secs['BSMO'], st, box, rim, found['far'])
+    found['names'] = lone_models(secs['BSMO'], st)
     yield
     # 21.11: the scenarios' standing and ruin models - their files through the same per-model copy, their placements
     # in scenario.json (the builder adds them to the BSMI instances)
@@ -1523,21 +1686,50 @@ def collect(pk, arena, minimap, out, found):
                                                               blend=c['blend'], cascades=len(ol)))
         # 29.11 after 1.43 (format 7, the user: the far relief had no detail): what the game colours the outland
         # with - each cascade's tile map whole as outland/tile_<n>.png (16-bit: two tile indices and a weight a texel)
-        # and, below, the tiles it indexes (outland_tiles) cut to their 64 px levels down as outland/tiles/<i>.dds
-        # (DXT5, ~5.5 KB each of 1.4 MB); the page averages a tile's colour and blends the pair (mapbuild.js
-        # tileColour). A missing file: none copied
+        # and, below, the tiles it indexes (outland_tiles) cut to their 256 px levels down (22.12; 64 before) as
+        # outland/tiles/<i>.dds (DXT5, ~87 KB each of 1.4 MB); the page blends the pair's mean colours and draws the
+        # tile's own pattern close by (mapbuild.js tileMap, far-relief.js). A missing file: none copied
         tpkg, te = get(c['tile'], False) if c['tile'] else (None, None)
         if te:
             out('outland/tile_%d.png' % k, pk.read(tpkg, te), dict(path=te[0], pkg=tpkg, crc=te[5], box=c['box']))
-    for i, name in enumerate(outland_tiles(b2, st) if ol else []):
+    tiles = outland_tiles(b2, st) if ol else []
+    for i, name in enumerate(tiles):
         pkg, e = get(name, False) if name else (None, None)
         if e:
-            out('outland/tiles/%d.dds' % i, dds_slice(pk.read(pkg, e), 64), dict(path=e[0], pkg=pkg, crc=e[5], tile=i))
+            out('outland/tiles/%d.dds' % i, dds_slice(pk.read(pkg, e), 256), dict(path=e[0], pkg=pkg, crc=e[5], tile=i))
+    # 22.12: what the game grows on the outland (flora.xml: the far forest and houses) - the file, the models whose ground
+    # tile the outland has (flora_models) whole and their pictures from 256 px down; placed by the page (mapbuild9.js farFlora)
+    pkg, e = get(sp + 'flora.xml', False) if tiles else (None, None)
+    b = pk.read(pkg, e) if e else None
+    models, pics = flora_models(b, tiles) if e else [], []
+    if models:
+        out('flora.xml', b, dict(path=e[0], pkg=pkg, crc=e[5]))
+    for i, name in enumerate(models):
+        yield
+        pkg, e = get(name, False)
+        if not e:
+            continue
+        b = pk.read(pkg, e)
+        out('outland/flora/%d.srt' % i, b, dict(path=e[0], pkg=pkg, crc=e[5]))
+        for n in srt_pictures(b):
+            p = name.rsplit('/', 1)[0] + '/' + n
+            pkg, e = get(p, False) if p not in pics else (None, None)
+            if e:
+                out('outland/flora/t%d.dds' % len(pics), dds_slice(pk.read(pkg, e), 256), dict(path=e[0], pkg=pkg, crc=e[5]))
+                pics.append(p)
+    # 22.12: the colour textures of the static decals lying on the terrain (puddles, tracks, paving, leaves), cut to DECAL_TEX
+    for i, name in enumerate(decal_textures(secs.get('WGSD', b''), st)):
+        pkg, e = get(name, False)
+        if e:
+            b = read_cut(pk, pkg, e, DECAL_TEX)
+            out('decals/%d.dds' % i, dds_slice(pk.read(pkg, e), DECAL_TEX) if b is None else b, dict(path=e[0], pkg=pkg, crc=e[5]))
+            yield
     # the arena definition (bases, control point, spawns per gameplay)
     pkg, e = get('scripts/arena_defs/%s.xml' % arena)
     out('arena_defs.xml', pk.read(pkg, e), dict(path=e[0], pkg=pkg, crc=e[5]))
     yield
-    # global colour map: header + the levels from 2048 down (a DDS of its own: width, height, mip count rewritten)
+    # global colour map: header + the levels from GLOBAL_TOP down (a DDS of its own: width, height, mip count rewritten),
+    # of a DXT5 picture the colour half alone, as DXT1 (22.12: 11 MB a map instead of 22)
     pkg, e = get(sp + 'global_am.dds')
     hdr = bytearray(pk.read(pkg, e, 0, 128))
     h, w = struct.unpack_from('<2I', hdr, 12)
@@ -1547,14 +1739,19 @@ def collect(pk, arena, minimap, out, found):
     p, ww, hh, first, lv = 128, w, h, None, 0
     for level in range(mips):
         nb = max(1, (ww + 3) // 4) * max(1, (hh + 3) // 4) * bs
-        if first is None and max(ww, hh) <= 2048:
+        if first is None and max(ww, hh) <= GLOBAL_TOP:
             first, fw, fh, start = level, ww, hh, p
         if first is not None and lv < GLOBAL_LEVELS:
             lv += 1; end = p + nb
         p += nb; ww, hh = max(1, ww // 2), max(1, hh // 2)
     struct.pack_into('<2I', hdr, 12, fh, fw)
     struct.pack_into('<I', hdr, 28, lv)
-    out('global_am.dds', bytes(hdr) + pk.read(pkg, e, start, end - start),
+    yield
+    blocks = pk.read(pkg, e, start, end - start)
+    if four == b'DXT5':
+        hdr[84:88] = b'DXT1'
+        blocks = colour_half(blocks)
+    out('global_am.dds', bytes(hdr) + blocks,
         dict(path=e[0], pkg=pkg, crc=e[5], sourceSize=w, firstLevel=first, levels=lv))
     if minimap:
         pkg, e = get(sp + 'mmap.dds')
@@ -1753,7 +1950,8 @@ def copy_steps(client, root, arena, report, held=None, resv=None, whole=False, s
         found, pk.lookups = {}, {}
         report.update(stage='terrain')
         for _ in collect(pk, arena, arena in MINIMAP_RENDERED, put, found): yield
-        R = Resources(pk, parts, index_dir, None if whole else held, resv, whole_only=whole, arena=arena)
+        R = Resources(pk, parts, index_dir, None if whole else held, resv, whole_only=whole, far=found.get('far') or (),
+                      names=found.get('names'))
         report.update(stage='objects', done=0, total=len(found['objects']) + len(found['plants']))
         for _ in collect_resources(R, found['objects'], found['plants']):
             report['done'] += 1
@@ -1765,7 +1963,7 @@ def copy_steps(client, root, arena, report, held=None, resv=None, whole=False, s
     parts.flush()
     yield
     manifest = dict(files=files, parts=parts.names,
-                    res=[e for k, e in sorted(R.entries.items()) if e], made=time.strftime('%Y-%m-%d %H:%M:%S'))
+                    res=[e for k, e in sorted(R.entries.items()) if e], own=R.own, made=time.strftime('%Y-%m-%d %H:%M:%S'))
     # what was looked up besides: files not there, the scenarios' prefabs - a change in them is the map's too
     known = recipe_of(dict(manifest, arena=arena))
     manifest['lookups'] = dict((p, crc) for p, crc in pk.lookups.items() if p not in known)
@@ -1802,11 +2000,12 @@ def add_steps(client, root, arena, report, paths, sig):
         yield
         for path in paths:
             old = entries.get(path.lower())
-            px = BACKDROP_TEX if arena in BACKDROP and path.lower().startswith(BACKDROP_OWN) else VIS_TEX_MAX
+            px = BACKDROP_TEX if path.lower().startswith(BACKDROP_OWN) else VIS_TEX_MAX
             new = R.add(path, texture=px if path.lower().endswith('.dds') else False) if old else None
             if new is None or new['crc'] != old['crc']: raise ValueError('not a resource of the set: %s' % path)
+            prim = old.get('prim')
             old.clear()
-            old.update(new)
+            old.update(new, **(dict(prim=prim) if prim else {}))
             report['done'] += 1
             yield
     finally:

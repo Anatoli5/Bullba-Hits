@@ -41,13 +41,13 @@ function page() {
     follow: null, followed: [], under: null, renders: 0,
     setFollow(r) { box.follow = r; }, followFromList(r) { box.followed.push(r); box.follow = r; },
     smoothCam: () => true, requestRender() { box.renders++; }, dragDirect: () => false, move() {}, camSnap() {},
-    pickVehicle: () => box.under, tileState: (r) => (r.dead ? 'dead' : 'world'),
+    pickVehicle: (x, y, exact) => (exact ? box.aimed : box.under), aimed: null, tileState: (r) => (r.dead ? 'dead' : 'world'),
     fpEnter() {},
   };
   vm.createContext(box);
   vm.runInContext('var pickRay = null, pickNdc = null, fp = null;\n' + cut('screenRay') + '\n' + cut('glideAt') + '\n' +
     POINTER + '\n' + BLOCK + '\n' +
-    'this.api = { isClick: isClick, insideBox: insideBox, groundAlong: groundAlong, focusPoint: focusPoint, focus: function () { return focusGlide; }, glideAt: glideAt, outlineColor: outlineColor, smoothNormals: smoothNormals, outline: outline, hoverWant: hoverWant, hoverStep: hoverStep, hovered: function () { return hovered; }, overTile: function (r) { hoverTile = r; }, CLICK: CLICK };', box);
+    'this.api = { isClick: isClick, insideBox: insideBox, groundAlong: groundAlong, focusPoint: focusPoint, focus: function () { return focusGlide; }, glideAt: glideAt, outlineColor: outlineColor, smoothNormals: smoothNormals, outline: outline, hoverWant: hoverWant, hoverStep: hoverStep, hovered: function () { return hovered; }, overTile: function (r) { hoverTile = r; }, sight: function (on, at) { fp = on ? {} : null; fpCentre = at; }, CLICK: CLICK };', box);
   return box;
 }
 function fire(box, n, e) { (box.listeners[n] || []).forEach((f) => f(e)); }
@@ -159,6 +159,29 @@ ok('22.12: a wreck is outlined too; the vehicle whose team tile is under the poi
   A.visible = false; api.hoverStep(5); assert.ok(!outlineOf(A).visible && api.hovered() === null, 'not drawn: none');
   api.overTile(null); api.hoverWant(null); api.hoverStep(6); assert.strictEqual(api.hovered(), null, 'the pointer left the lists');
   assert.ok(/box\.addEventListener\('pointerover'[\s\S]{0,160}x\.el\.contains\(e\.target\)[\s\S]{0,60}hoverTile = row \? row\.r : null/.test(SRC) && /box\.addEventListener\('pointerleave', function \(\) \{ hoverTile = null; \}\)/.test(SRC), 'set by the two lists');
+});
+ok('22.12: first person - the vehicle under the centre mark is outlined, ally or enemy, before the pointer\'s; no wreck; none with no mark or outside the first person', () => {
+  const box = page(), api = box.api, E = vehicleRec('enemy'), A = vehicleRec('ally');
+  box.aimed = E; api.hoverStep(1); assert.strictEqual(api.hovered(), null, 'not in the first person');
+  api.sight(true, null); api.hoverStep(2); assert.strictEqual(api.hovered(), null, 'no centre mark drawn');
+  api.sight(true, { x: 0.5, y: 0.5 }); api.hoverStep(3); assert.ok(outlineOf(E).visible, 'an enemy');
+  box.under = E; api.hoverWant(1, 1); box.aimed = A; api.hoverStep(4); assert.ok(outlineOf(A).visible && !outlineOf(E).visible, 'an ally, before the pointer\'s');
+  api.overTile(E); api.hoverStep(5); assert.strictEqual(api.hovered(), E, 'a team tile goes first'); api.overTile(null); api.hoverWant(null);
+  A.dead = true; api.hoverStep(6); assert.strictEqual(api.hovered(), null, 'a wreck: none');
+  A.dead = false; api.hoverStep(7); api.sight(false, null); api.hoverStep(8); assert.strictEqual(api.hovered(), null, 'left');
+});
+ok('22.12: the outer contour alone - the whole vehicle masks the rim (one stencil bit); with a shot view open no mask, the outline stays', () => {
+  const box = page(), api = box.api, E = vehicleRec('enemy');
+  box.under = E; api.hoverWant(1, 1); api.hoverStep(1);
+  const o = outlineOf(E), k = E.body.userData.outlineMaskMesh, a = o.material, b = k.material;
+  assert.ok(k.visible && k.renderOrder < o.renderOrder && a.transparent && b.transparent, 'the mask first, in one queue');
+  assert.ok(!b.colorWrite && !b.depthWrite && !b.depthTest && b.stencilWrite && b.stencilZPass === T.ReplaceStencilOp && b.stencilWriteMask === b.stencilRef, 'it writes its bit alone');
+  assert.ok(a.stencilWrite && a.stencilFunc === T.NotEqualStencilFunc && a.stencilRef === b.stencilRef && a.stencilFuncMask === a.stencilRef && a.stencilWriteMask === 0 && a.depthTest, 'the rim outside it');
+  assert.ok((b.stencilRef & 3) === 0, 'not the bits of the plants (2) and the shot view (1)');
+  assert.strictEqual(k.raycast(), undefined);
+  box.shotView = { active: () => true }; api.hoverStep(2); assert.ok(outlineOf(E).visible && !k.visible, 'a shot view open');
+  box.shotView = null; api.hoverStep(3); assert.ok(outlineOf(E).visible && k.visible);
+  api.hoverWant(null); api.hoverStep(4); assert.ok(!o.visible && !k.visible);
 });
 ok('no outline on the vehicle the eye is inside (first person, the shot view\'s shooter), nor while a button is held', () => {
   const box = page(), api = box.api, V = vehicleRec('ally');

@@ -114,22 +114,23 @@ const show = (a) => a.map((x) => x.toFixed(2)).join(' ');
   });
   const V = MB.objectModels(raw, objects(PRIMS), 4096, { get: (k) => cache.get(k), put: (k, v) => cache.set(k, v) }), levels = V.atlas.levels.map(alphas);
   const rec = (n) => V.recs.filter((r) => r.name.toLowerCase() === n.toLowerCase())[0];
-  ok('both tree models are cut out whole', () => ['hd_dec_UNI_014_OutTrees_01', 'hd_dec_UNI_014_OutTrees_02'].forEach((n) => assert.strictEqual(rec(n).cutAt, 0, n)));
+  const cutAt = (r) => { const x = r.runs[r.runs.length - 1]; return x[0] === 2 ? x[1] : null; };   // the cut groups' first index: the last run
+  ok('both tree models are cut out whole', () => ['hd_dec_UNI_014_OutTrees_01', 'hd_dec_UNI_014_OutTrees_02'].forEach((n) => assert.strictEqual(cutAt(rec(n)), 0, n)));
   ok('the share of a card drawn: the mask\'s 0.41 on every atlas level (1.00 before), neither thinning out nor filling up', () => {
     ['hd_dec_UNI_014_OutTrees_01', 'hd_dec_UNI_014_OutTrees_02'].forEach((n) => {
-      const r = rec(n), s = drawn(r, V.atlas, levels, r.cutAt == null ? 0 : r.cutAt, r.i.length);
+      const r = rec(n), s = drawn(r, V.atlas, levels, cutAt(r) || 0, r.i.length);
       console.log('# ' + n + ': ' + show(s));
       s.forEach((x) => assert(x > 0.37 && x < 0.45, show(s)));
     });
   });
   ok('a DXT5 colour (the container): cut by its mask, 0.97 of it drawn, on every level', () => {
-    const r = rec('hd_env_UNI_063_Container'), s = drawn(r, V.atlas, levels, r.cutAt, r.i.length);
-    console.log('# container: cut from ' + r.cutAt + ' of ' + r.i.length + ', ' + show(s));
+    const r = rec('hd_env_UNI_063_Container'), s = drawn(r, V.atlas, levels, cutAt(r), r.i.length);
+    console.log('# container: cut from ' + cutAt(r) + ' of ' + r.i.length + ', ' + show(s));
     s.forEach((x) => assert(x > 0.95 && x < 0.99, show(s)));
   });
   ok('the flower pot: its opaque groups first and opaque on every level, its flowers cut', () => {
-    const r = rec('hd_env_EU_028_Flowerpot_12'); assert(r.cutAt > 0 && r.cutAt < r.i.length, 'cut from ' + r.cutAt + ' of ' + r.i.length);
-    const whole = drawn(r, V.atlas, levels, 0, r.cutAt), cut = drawn(r, V.atlas, levels, r.cutAt, r.i.length);
+    const r = rec('hd_env_EU_028_Flowerpot_12'); assert(cutAt(r) > 0 && cutAt(r) < r.i.length, 'cut from ' + cutAt(r) + ' of ' + r.i.length);
+    const whole = drawn(r, V.atlas, levels, 0, cutAt(r)), cut = drawn(r, V.atlas, levels, cutAt(r), r.i.length);
     console.log('# flower pot: whole ' + show(whole) + '; cut ' + show(cut));
     whole.forEach((x) => assert(x > 0.999, show(whole))); cut.slice(0, 4).forEach((x) => assert(x < 0.6 && Math.abs(x - cut[0]) < 0.08, show(cut)));
   });
@@ -149,7 +150,7 @@ const show = (a) => a.map((x) => x.toFixed(2)).join(' ');
     'function withCut() {} function withModules(m) { m.modules = true; return m; }\n' + code + '\nreturn { buildVisual, visRecs, info };')(T, true);
   ok('the page: cut groups by a two-sided material that leaves the transparent texels out, their shadow too; the rest as before', () => {
     page.buildVisual(V.recs, V.atlas);
-    const mesh = (n) => page.visRecs[V.recs.indexOf(rec(n))].mesh, tree = mesh('hd_dec_UNI_014_OutTrees_01'), pot = mesh('hd_env_EU_028_Flowerpot_12'), at = rec('hd_env_EU_028_Flowerpot_12').cutAt;
+    const mesh = (n) => page.visRecs[V.recs.indexOf(rec(n))].mesh, tree = mesh('hd_dec_UNI_014_OutTrees_01'), pot = mesh('hd_env_EU_028_Flowerpot_12'), at = cutAt(rec('hd_env_EU_028_Flowerpot_12'));
     assert.strictEqual(tree.material.side, T.DoubleSide); assert.strictEqual(tree.material.map.format, T.RGBA_S3TC_DXT1_Format);
     assert.deepStrictEqual(pot.geometry.groups.map((g) => [g.start, g.count, g.materialIndex]), [[0, at, 0], [at, pot.geometry.index.count - at, 1]]);
     assert.strictEqual(pot.material[1], tree.material); assert.strictEqual(pot.material[0].side, T.FrontSide);

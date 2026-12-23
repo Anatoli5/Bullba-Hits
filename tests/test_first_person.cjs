@@ -91,7 +91,7 @@ function page() {
   vm.createContext(box);
   vm.runInContext('var follow = null, followSmooth, followKey, followGlide, followSrcShown;\n' + cut('search') + '\n' +
     cut('setFollow') + '\n' + cut('followFromList') + '\n' + cut('zoomBy') + '\n' + FP + '\n' + POINTER + '\n' + LISTS +
-    '\nthis.api = { button: fpButton, light: fpLight, follow: function () { return follow; }, fp: function () { return fp; }, place: fpPlace, choice: fpChoice, gunPose: fpGunPose, recordOk: fpRecordOk, enter: fpEnter, tile: function (r) { followFromList(follow === r ? null : r); }, setFollow: setFollow, zoomBy: zoomBy, FP_FOV: FP_FOV, sight: fpSight, words: fpAimWords };', box);
+    '\nthis.api = { button: fpButton, offered: fpOffered, light: fpLight, follow: function () { return follow; }, fp: function () { return fp; }, place: fpPlace, choice: fpChoice, gunPose: fpGunPose, recordOk: fpRecordOk, enter: fpEnter, tile: function (r) { followFromList(follow === r ? null : r); }, setFollow: setFollow, zoomBy: zoomBy, FP_FOV: FP_FOV, sight: fpSight, words: fpAimWords };', box);
   return box;
 }
 function fire(box, where, n, e) { (box.listeners[where][n] || []).forEach((f) => f(e)); }
@@ -178,8 +178,15 @@ ok('the button that shows the way in: in the followed row, the same fpEnter as t
   assert.ok(api.fp() === null && api.follow() === A, 'pressed again: left, still following');
   api.light(b, false); assert.ok(!b.classList.contains('on') && b.attr['aria-pressed'] === 'false');
   const html = fs.readFileSync(path.join(WEB, 'playback.html'), 'utf8');
-  assert.ok(/\.veh:not\(\.follow\) \.fp-btn \{ display:none; \}/.test(html), 'shown only beside the followed tile');
-  assert.ok(/var fb = fpButton\(r\); el\.appendChild\(fb\);/.test(SRC) && /if \(row\.fb\) fpLight\(row\.fb, !!fp && fp\.r === r\);/.test(SRC), 'every team row has it, lit from renderList');
+  assert.ok(/\.veh:not\(\.follow\) \.fp-btn, \.veh \.fp-btn\[hidden\] \{ display:none; \}/.test(html), 'shown only beside the followed tile');
+  assert.ok(/var fb = fpButton\(r\); el\.appendChild\(fb\);/.test(SRC) && /if \(row\.fb\) \{ row\.fb\.hidden = !fpOffered\(r\); fpLight\(row\.fb, !!fp && fp\.r === r\); \}/.test(SRC), 'every team row has it, lit from renderList');
+});
+ok('22.12: a wreck and a vehicle not drawn are not offered the first person - no button, a double click only follows; while its view is on the button stays', () => {
+  const box = page(), api = box.api, W = vehicle(box, 1, {}), O = vehicle(box, 2, {}), A = vehicle(box, 3, {});
+  W.deadNow = true; O.visible = false;
+  assert.deepStrictEqual([W, O, A].map(api.offered), [false, false, true]);
+  [W, O].forEach((r) => { api.enter(r); assert.ok(!api.fp() && api.follow() === r, 'followed only'); });
+  api.enter(A); A.deadNow = true; assert.ok(api.fp().r === A && api.offered(A), 'destroyed while its view is on: the button to leave stays');
 });
 ok('leaving: Esc, the bar\'s Leave and an orbit drag end only the first person (the follow kept, the lens and the model back); a pan, the tile\'s click or another vehicle end it with the follow', () => {
   const box = page(), api = box.api, A = vehicle(box, 1, {}), B = vehicle(box, 2, {});
@@ -236,8 +243,8 @@ ok('out of sight: the last place held and said; never seen since the double clic
   assert.ok(api.place(), 'held');
   assert.ok(box.camera.position.distanceTo(new T.Vector3(10, 2, -5)) < 1e-9, 'at its last place');
   assert.ok(/not in sight now/.test(box.els.words.textContent));
-  const box2 = page(), B = vehicle(box2, 2, { visible: false }); B.gunM = null;
-  box2.api.enter(B); box2.camera.position.set(1, 2, 3);
+  const box2 = page(), B = vehicle(box2, 2, {});
+  box2.api.enter(B); B.visible = false; B.gunM = null; /* gone before its first frame (22.12: not entered while out of sight) */ box2.camera.position.set(1, 2, 3);
   assert.strictEqual(box2.api.place(), false, 'nothing placed: the follow\'s rule takes over (the camera stays)');
   assert.ok(box2.camera.position.x === 1 && /starts when it is seen/.test(box2.els.words.textContent));
 });
