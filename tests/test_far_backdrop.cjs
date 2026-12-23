@@ -229,7 +229,7 @@ ok('Settings > Surroundings: the sky\'s and the fog\'s sliders with sky.js\'s ra
   assert.strictEqual((js.match(/BullbaSky\.FOG_GLSL\(FOG_CFG\)/g) || []).length, 2, 'the one fog in both shaders');
   assert.ok(!/fogOD|fogDens\(|skyLook|hazeFactor|fogNear\(|fogFar\(|surNear|skyFog/.test(js), 'no packed floats, no 1.46 formula left in the page');
   assert.ok(/var sur = \$\('sw-surround'\)\.checked, o = BullbaSky\.setLook\(FOG_U, look, \{ on: sur, sky: skyTexture \? mapData\.sky : null \}\);/.test(js) &&
-    /drawLook\(fogLooks\.drawn\(\) \|\| BullbaSky\.sliderLook\(\{ sky: skyChoice,/.test(js) && /fogSky: skySlider\('rng-fog-sky', BullbaSky\.FOG_SKY\)/.test(js), 'the sliders one look, drawn by the one entry');
+    /drawLook\(fogLooks\.drawn\(\) \|\| slidersLook\(\)\);/.test(js) && /return BullbaSky\.sliderLook\(\{ sky: skyChoice,/.test(js) && /fogSky: skySlider\('rng-fog-sky', BullbaSky\.FOG_SKY\)/.test(js), 'the sliders one look, drawn by the one entry');
   ['rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-mix', 'rng-sky-bright'].forEach(id => {
     const m = new RegExp('<label title="([^"]*)">[^<]*<input type="range" id="' + id + '"').exec(html); assert.ok(m, id);
     assert.ok(/^[^&]+&#10;[^&]+\.&#10;• /.test(m[1]) && /experimental/i.test(m[1]), id + ': title, one sentence, points, experimental');
@@ -283,10 +283,10 @@ ok('Settings: the far relief switch in the block Load, on by default (22.12: che
   assert.ok(/\$\('sw-far'\)\.onchange = function \(\) \{ setFar\(this\.checked\); \}/.test(js), 'handled');
   assert.ok(html.indexOf('playback/far-relief.js') > 0 && html.indexOf('playback/far-relief.js') < html.indexOf('playback/playback.js'), 'far-relief.js before playback.js');
   assert.ok(/buildTerrain\(mapData\.terrain\); buildFar\(mapData\.far, mapData\.backdrop, mapData\.farFlora\);/.test(js), 'built after the ground');
-  // 22.12: the forest and houses on it, a checkbox right under it, on by default, at once
-  const f = /<div class="srow sub"><label title="([^"]*)"><input type="checkbox" id="sw-far-flora"( checked)?> far forest<\/label><\/div>/.exec(html);
-  assert.ok(f && f[2] && /^Far forest&#10;[^&]+\.&#10;• on \(default\)/.test(f[1]) && html.indexOf('id="sw-far-flora"') > sw && html.indexOf('id="sw-far-flora"') < html.indexOf('id="rng-fog"'), 'far forest under it');
-  assert.ok(/\$\('sw-far-flora'\)\.onchange = function \(\) \{ setFarFlora\(this\.checked\); \};/.test(js) && /farFlora: M\.farFlora \|\| null/.test(js));
+  // 22.12: the forest and houses on it, its density right under it, the game's own by default
+  const f = /<div class="srow sub"><label title="([^"]*)">far forest <input type="range" id="rng-far-flora" min="0" max="100" step="5" value="100"><\/label> <span id="far-flora-v" class="dim val">100 %<\/span><\/div>/.exec(html);
+  assert.ok(f && /^Far forest&#10;[^&]+\.&#10;• 100 % \(default\)/.test(f[1]) && html.indexOf('id="rng-far-flora"') > sw && html.indexOf('id="rng-far-flora"') < html.indexOf('id="rng-fog"'), 'far forest under it');
+  assert.ok(/\$\('rng-far-flora'\)\.oninput = setFarFlora;/.test(js) && /farFlora: M\.farFlora \|\| null/.test(js));
   assert.ok(/far: A\.far \|\| null/.test(js), 'the arena record\'s far relief reaches the map data');
   assert.ok(/uSfMap\.w > 0\.5 \? smoothstep\( ' \+ num\(farFade\[0\]\)/.test(js), 'the rim fade takes the relief\'s range while it is shown');
 });

@@ -5,7 +5,7 @@
    drawn). Cheap by design: ~4..29 000 + ~5..28 000 triangles (22.12, finer lines: 5 400 + 2 900 before), under 1 % of any
    map's, one draw call each, no shadow. 22.12: lit by the normals of the game's height map itself (`nrm`) and close by
    with the game's own ground patterns over the picture of its colours (`ground`), and what the game grows on it: the far
-   forest and houses (flora; mapbuild9.js farFlora), Settings > Load > far forest. They go into the page's one fog (playback.js setupHaze's chunk, sky.js sfAt / fogAt: by where
+   forest and houses (flora; mapbuild9.js farFlora), Settings > Load > far forest (thin: its density). They go into the page's one fog (playback.js setupHaze's chunk, sky.js sfAt / fogAt: by where
    each point lies beyond the playable border, the look's curves); while the relief is shown the end of what is built
    lies at this file's `fade` (sky.js setMap carries the switch), so the map's
    ground runs on into the relief and its outer edge never shows; with the sky, the haze and the fog all off, the linear
@@ -169,11 +169,22 @@
         g.index = base.index; Object.keys(base.attributes).forEach(function (k) { g.setAttribute(k, base.attributes[k]); });
         g.setAttribute('iPlace', new T.InterleavedBufferAttribute(b, 4, 0)); g.setAttribute('iTurn', new T.InterleavedBufferAttribute(b, 4, 4)); g.instanceCount = count;
         g.boundingSphere = new T.Sphere(new T.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2), Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 + pad);
-        var im = new T.Mesh(g, mat); im.castShadow = im.receiveShadow = false; im.name = 'far flora ' + m.name; im.userData.top = hi[1] + pad; im.renderOrder = -1;
+        var im = new T.Mesh(g, mat); im.castShadow = im.receiveShadow = false; im.name = 'far flora ' + m.name; im.userData.top = hi[1] + pad; im.userData.all = a.slice(); im.renderOrder = -1;
         out.push(im);
       });
     });
     return out;
+  }
+  // a forest mesh (flora) drawn with `share` (0..1) of its placements: by the golden ratio's sequence over their order (nearest the
+  // map first), so any share is spread evenly near and far, a smaller one is part of a larger, and the order stays
+  function thin(m, share) {
+    var all = m.userData.all, b = m.geometry.attributes.iPlace.data, n = 0;
+    for (var i = 0; i < all.length; i += 8) {
+      if (share < 1 && (i / 8 + 1) * 0.6180339887498949 % 1 >= share) continue;
+      for (var k = 0; k < 8; k++) b.array[n * 8 + k] = all[i + k];
+      n++;
+    }
+    b.needsUpdate = true; m.geometry.instanceCount = n; m.visible = n > 0;
   }
   // ---- the depth split. A 24-bit depth buffer (the in-game browser, Chromium 109 on ANGLE / D3D11, gives D24S8 with a
   // stencil asked for - inferred, not read from the client) holds 2^24 steps; with a standard projection the step at
@@ -310,6 +321,6 @@
       return new Uint16Array(out);   // at most 129 x 129 corners a tile
     };
   }
-  G.BullbaFarRelief = { usable: usable, ringUsable: ringUsable, fade: fade, FADE_AT: FADE_AT, colours: colours, texUsable: texUsable, texUv: texUv, baked: baked, mesh: mesh, flora: flora, GRAIN: GRAIN, OUT_DIM: OUT_DIM, split: split, slices: slices, depthStep: depthStep,
+  G.BullbaFarRelief = { usable: usable, ringUsable: ringUsable, fade: fade, FADE_AT: FADE_AT, colours: colours, texUsable: texUsable, texUv: texUv, baked: baked, mesh: mesh, flora: flora, thin: thin, GRAIN: GRAIN, OUT_DIM: OUT_DIM, split: split, slices: slices, depthStep: depthStep,
     groundIndex: groundIndex, FLAT: FLAT, topGrid: topGrid, clearance: clearance, NEAR: NEAR, NEAR_CAP: NEAR_CAP, PAD: PAD, TOP: TOP };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

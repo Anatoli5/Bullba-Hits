@@ -35,7 +35,7 @@ const has = (re, src) => re.test(src || JS);
 const facts = [
   [/^• Click a vehicle: follow it$/, () => has(/var r = pickVehicle\(e\.clientX, e\.clientY\);/) && has(/followFromList\(r\);/)],
   [/^• Click the ground: turn the camera onto that point$/, () => has(/if \(!r\) \{ focusPoint\(e\.clientX, e\.clientY\); return; \}/)],
-  [/^• Drag: orbit the camera$/, () => has(/if \(drag\.b === 0\) \{\s*var p0 = camGoal\.pitch; camGoal\.yaw -= dx \* 0\.005;/)],
+  [/^• Drag: orbit the camera$/, () => has(/if \(drag\.b === 0\) \{\s*focusGlide = null;[^\n]*\s*var p0 = camGoal\.pitch; camGoal\.yaw -= dx \* 0\.005;/)],
   [/^• Right drag or Shift \+ drag: pan \(stops following\)$/, () => has(/b: e\.button === 0 && e\.shiftKey \? 2 : e\.button/) && has(/setFollow\(null\); var s = Math\.max\(camGoal\.dist, PAN\.floor\)/)],
   [/^• Wheel: zoom$/, () => has(/addEventListener\('wheel', function \(e\) \{ e\.preventDefault\(\); zoomBy\(/)],
   [/^• W A S D: move the camera$/, () => has(/var CAMERA_KEYS = \{ KeyW: 1, KeyA: 1, KeyS: 1, KeyD: 1, KeyR: 1, KeyF: 1 \};/)],

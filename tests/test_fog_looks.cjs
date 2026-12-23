@@ -67,8 +67,8 @@ ok('the page: the file loaded by a removed script tag about once a second, the r
   // 18.12.2026: from a web address a missing file stops the look after its first failure (no 404 each second); from disk as before
   assert.ok(/var fogLookDisk = \/\^file:\/i\.test\(location\.href\), fogLookGone = false;/.test(js), 'from disk told apart by the page\'s address');
   assert.ok(/if \(fogLookGone \|\| fogLookTag \|\| document\.hidden \|\| !skyMesh \|\| !\$\('sw-surround'\)\.checked\) return;/.test(js) && /setInterval\(fogLookPoll, 1000\);/.test(js), 'only while visible, the map up, the surroundings on');
-  assert.ok(/drawLook\(fogLooks\.drawn\(\) \|\| BullbaSky\.sliderLook\(\{/.test(js), 'one path: the default, a file look or the sliders');
-  assert.ok(/<div class="srow" id="row-fog-look"><label title="Fog look \(experimental\)&#10;[^&]+\.&#10;• [^"]*">fog look <select id="sel-fog-look"><option value="" selected>default<\/option><option value="custom">custom<\/option><option value="game">game<\/option><\/select><\/label><\/div>/.test(html), 'the row always shown: default (selected), then custom, then game');
+  assert.ok(/drawLook\(fogLooks\.drawn\(\) \|\| slidersLook\(\)\);/.test(js) && /function slidersLook\(\) \{\s*return BullbaSky\.sliderLook\(\{/.test(js), 'one path: the default, a file look or the sliders');
+  assert.ok(/<div class="srow" id="row-fog-look"><label title="Fog look \(experimental\)&#10;[^&]+\.&#10;• [^"]*">fog look <select id="sel-fog-look"><option value="" selected>default<\/option><option value="custom">custom<\/option><option value="game">game<\/option><\/select><\/label><button id=\"fog-edit\" [^>]*><svg .*?<\/svg><\/button><\/div>/.test(html), 'the row always shown: default (selected), then custom, then game');
   const sur = html.indexOf('id="set-surroundings"'), row = html.indexOf('id="row-fog-look"');
   assert.ok(row > sur && row < html.indexOf('id="sel-sky"'), 'the first row of Surroundings');
   assert.ok(/:not\(#sel-fog-look\)/.test(js) && /o\.fogLook = fogLooks\.wanted\(\);/.test(js) && /fogLookPick\(settingStore\.field\('fogLook'\)\);/.test(js), 'kept as a field (its options come after restore)');

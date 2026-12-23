@@ -18,7 +18,8 @@
    BullbaSky.setMap(U, o)       -> the map's own haze { haze, reach, k } and the far relief shown { far } into U
    BullbaSky.sliderLook(o)      -> the Surroundings sliders as a look (mode C, drawn as the page's "1.46" button: presetF)
    BullbaSky.fileLook(l)        -> one look of the looks file (looks/fog.js) as a look; looks() the file reader's state
-                                   and the choice (19.12: nothing chosen = the built-in DEFAULT_LOOK, 'custom' = the sliders)
+                                   and the choice (19.12: nothing chosen = the built-in DEFAULT_LOOK, 'custom' = the sliders);
+                                   lookFile(look, slot) the way back, every value made usable (22.12, fog-editor.js)
    BullbaSky.lookFog(look)      -> the F values a look draws (F as it is, C by presetF; off: null)
    BullbaSky.fogAt(cfg, p, F)   -> { total, b, x } of the fog at a point p (game axes) by place (GLSL sfAt, the view
                                    range not applied); hazeAt(F, e) the haze band's amount on the sky at elevation sine e
@@ -137,6 +138,13 @@
   // the least passage between neighbouring points beyond one at distance d (20 m, or a tenth of the distance)
   var MIN_GAP = 20, GAP_K = 0.1;
   function gap(d) { return Math.max(MIN_GAP, GAP_K * Math.max(d, 0)); }
+  // where point i of pts may lie: [lo, hi] (the first point: on the border); hi is the inverse of d + gap(d)
+  function bounds(pts, i) {
+    if (i <= 0) return [0, 0];
+    var lo = pts[i - 1][0] + gap(pts[i - 1][0]), n = pts[i + 1];
+    if (!n) return [lo, Infinity];
+    return [lo, n[0] - MIN_GAP <= MIN_GAP / GAP_K ? n[0] - MIN_GAP : n[0] / (1 + GAP_K)];
+  }
   // the page's clamp (a value that is not a number: the default)
   function clampS(x, s) { x = +x; return x === x && isFinite(x) ? Math.max(s.min, Math.min(s.max, x)) : s.def; }
   // tints: rrggbb display values; a layer's colour = mix(natural, picked, strength)
@@ -338,6 +346,12 @@
     var s = (l && l.sky) || {}, f = l && l.fog && typeof l.fog === 'object' ? l.fog : null;
     return { fog: f ? 'F' : 'off', sky: s.choice, skyB: s.bright, raise: s.horizon, mix: s.share, far: !!(l && l.far), values: f ? { F: f } : {} };
   }
+  // the way back (22.12, the page's own looks: web/playback/fog-editor.js): any look as one of the file's, its fog as F's
+  // values made usable (the sliders' by presetF; none, or the game's own fog: null)
+  function lookFile(look, slot) {
+    return { slot: slot, fog: lookFog(look), sky: { choice: CHOICES.indexOf(look.sky) >= 0 ? look.sky : DEFAULT, bright: clampR(look.skyB, BRIGHT),
+      horizon: clampR(look.raise, RAISE), share: clampR(look.mix, MIX) }, far: look.far !== false };
+  }
   // the built-in look (19.12.2026, the owner: a player who turns Surroundings on must see a good look at once, not the
   // black sky of the sliders' starting values): drawn while nothing is chosen in Settings > Surroundings > fog look
   // ("default"). Data in the looks file's own shape, converted by fileLook - replacing it with another of the owner's
@@ -358,24 +372,42 @@
   //   pick(null | '' | 'custom' | 'game' | slot) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look
   //                    to draw, or null = the sliders ('custom'); nothing chosen, or a chosen slot not in the file: the
   //                    built-in look (fileLook(DEFAULT_LOOK))
+  // 22.12: the player's OWN looks (made in the page's fog editor, kept by fog-editor.js), in the file's shape: one with a
+  // slot number of the file goes before the file's, the others stand after them
+  //   setOwn([looks]) -> the same answer, all of them; putOwn(slot, look | null: gone) one; own() -> [looks] by number
+  //   entry(slot) -> the slot's look in the file's shape, or null; inFile(slot), isOwn(slot); free() -> a new look's number,
+  //                    above all there are
   function looks() {
-    var byslot = {}, order = [], stamp = null, wanted = null;
+    var byslot = {}, order = [], stamp = null, wanted = null, own = {};
+    function look(n) { return own[n] ? fileLook(own[n]) : byslot[n]; }
+    function ownSlots() { return Object.keys(own).map(Number).sort(function (a, b) { return a - b; }); }
+    function slots() { return order.concat(ownSlots().filter(function (n) { return !byslot[n]; })); }
     function key() { var l = drawn(); return l ? JSON.stringify(l) : ''; }
-    function drawn() { return wanted === CUSTOM ? null : wanted === GAME ? GAME_LOOK : wanted != null && byslot[wanted] ? byslot[wanted] : fileLook(DEFAULT_LOOK); }
+    function drawn() { return wanted === CUSTOM ? null : wanted === GAME ? GAME_LOOK : wanted != null && look(wanted) ? look(wanted) : fileLook(DEFAULT_LOOK); }
+    function change(fn) { var k0 = key(), o0 = slots().join(); fn(); return { list: slots().join() !== o0, redraw: key() !== k0 }; }
     return {
       receive: function (d) {
         if (!d || d.version !== LOOKS_VERSION || !Array.isArray(d.looks) || d.stamp === stamp) return { list: false, redraw: false };
-        var k0 = key(), o0 = order.join();
-        stamp = d.stamp; byslot = {}; order = [];
-        d.looks.forEach(function (l) { var n = l && Math.round(+l.slot); if (n > 0 && !byslot[n]) { byslot[n] = fileLook(l); order.push(n); } });
-        return { list: order.join() !== o0, redraw: key() !== k0 };
+        return change(function () {
+          stamp = d.stamp; byslot = {}; order = [];
+          d.looks.forEach(function (l) { var n = l && Math.round(+l.slot); if (n > 0 && !byslot[n]) { byslot[n] = fileLook(l); order.push(n); } });
+        });
       },
       pick: function (slot) {
-        var k0 = key();
-        wanted = slot === CUSTOM || slot === GAME ? slot : slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot);
-        return { list: false, redraw: key() !== k0 };
+        return change(function () { wanted = slot === CUSTOM || slot === GAME ? slot : slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot); });
       },
-      slots: function () { return order.slice(); },
+      setOwn: function (list) {
+        return change(function () {
+          own = {}; (Array.isArray(list) ? list : []).forEach(function (l) { var n = l && Math.round(+l.slot); if (n > 0 && !own[n]) own[n] = lookFile(fileLook(l), n); });
+        });
+      },
+      putOwn: function (slot, l) { return change(function () { if (l) own[slot] = lookFile(fileLook(l), slot); else delete own[slot]; }); },
+      own: function () { return ownSlots().map(function (n) { return own[n]; }); },
+      entry: function (n) { var l = look(n); return l ? lookFile(l, n) : null; },
+      inFile: function (n) { return !!byslot[n]; },
+      isOwn: function (n) { return !!own[n]; },
+      free: function () { return Math.max.apply(null, [0].concat(slots())) + 1; },
+      slots: slots,
       wanted: function () { return wanted; },
       drawn: drawn };
   }
@@ -449,8 +481,8 @@
     HORIZON_V: HORIZON_V, RAISE: RAISE, BRIGHT: BRIGHT, MIX: MIX, eyeV: eyeV, LOOK_GLSL: LOOK_GLSL,
     FOG: FOG, FOG_START: FOG_START, FOG_GRAD: FOG_GRAD, FOG_HEIGHT: FOG_HEIGHT, FOGB: FOGB, FOG_SKY: FOG_SKY, HAZE_K: HAZE_K, OLD_DEFAULTS: OLD_DEFAULTS,
     FAR_K: FAR_K, clamp: clampR, hazeSpan: hazeSpan, hazeOD: hazeOD, hazeOnBlack: hazeOnBlack, FOG_GLSL: FOG_GLSL,
-    F_LAYERS: F_LAYERS, F_POINTS: F_POINTS, H_NONE: H_NONE, LAYER_B: LAYER_B, F_SCALARS: F_SCALARS, MIN_GAP: MIN_GAP, GAP_K: GAP_K, gap: gap,
-    tintRgb: tintRgb, tintFix: tintFix, cleanLayers: cleanLayers, fValues: fValues, presetF: presetF, roundOut: roundOut, fogOut: fogOut, fCurve: fCurve,
+    F_LAYERS: F_LAYERS, F_POINTS: F_POINTS, H_NONE: H_NONE, LAYER_B: LAYER_B, F_SCALARS: F_SCALARS, MIN_GAP: MIN_GAP, GAP_K: GAP_K, gap: gap, bounds: bounds,
+    tintRgb: tintRgb, tintOf: tintOf, rgbHex: rgbHex, tintFix: tintFix, cleanLayers: cleanLayers, fValues: fValues, presetF: presetF, roundOut: roundOut, fogOut: fogOut, fCurve: fCurve,
     fogAt: fogAt, hazeAt: hazeAt, uniforms: uniforms, lookFog: lookFog, setLook: setLook, setMap: setMap, sliderLook: sliderLook,
-    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, looks: looks, GAME: GAME, GAME_LOOK: GAME_LOOK, gameHaze: gameHaze, gameColours: gameColours, DEFAULT_LOOK: DEFAULT_LOOK, CUSTOM: CUSTOM };
+    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, lookFile: lookFile, looks: looks, GAME: GAME, GAME_LOOK: GAME_LOOK, gameHaze: gameHaze, gameColours: gameColours, DEFAULT_LOOK: DEFAULT_LOOK, CUSTOM: CUSTOM };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

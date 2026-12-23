@@ -10,7 +10,9 @@ turns the upload's figures and the page's own into ONE log line. 'mapstore' (18.
 file of the shared store of prepared maps - its last line '/*mapstore:<name>*/' names it (packs/<id>.js or
 maps/<arena>.js); the checked file is renamed into CFG/mapstore/<name> (no copy: the upload's own file), a pack that is
 there already is dropped, an arena's document only when every pack it names is there. Its uploads print no line each:
-a publication's ONE line comes with its document (bytes, chunks, seconds, the longest chunk's write and game-thread time). Everything in the folder is the mod's own
+a publication's ONE line comes with its document (bytes, chunks, seconds, the longest chunk's write and game-thread time).
+'foglooks' (22.12.2026, web/playback/fog-editor.js): the player's own fog looks, checked to be that file and nothing else,
+become CFG/looks/own.js (looks/fog.js beside it is the fog preview page's and never written here). Everything in the folder is the mod's own
 scratch: leftovers are removed when the thread starts.
 
 Python 2.7 (the client) and 3 (the tests)."""
@@ -30,7 +32,7 @@ except ImportError: import queue
 LOG = logging.getLogger('local.armor_inspector')
 UPLOAD_ID = re.compile(r'^[-A-Za-z0-9_]{1,64}\Z')
 DIGEST = re.compile(r'^crc32:[0-9a-f]{8}\Z')
-PURPOSES = ('probe', 'mapstore')
+PURPOSES = ('probe', 'mapstore', 'foglooks')
 MAX_COUNT = 4096
 MAX_SIZE = 48 * 1024 * 1024   # 18.12: a map store pack (map-store.js PACK_MAX 24 MB of products, as base64 text)
 MAX_CHUNK_CHARS = 8 * 1024 * 1024
@@ -47,6 +49,10 @@ REPORT_TEXT = 160
 SWEEP_AGE = 600.0
 # A map store file's last line: its name in the store (web/map-store.js uploadTo).
 MAPSTORE_NAME = re.compile(r'/\*mapstore:(packs/[0-9a-f]{9,24}\.js|maps/([0-9a-z_]{1,80})\.js)\*/\s*\Z')
+# The own fog looks' file: this one call with JSON in it, no larger than this (bytes).
+LOOKS_HEAD = u'(window.BullbaFogLooks || { own: function () {} }).own('
+LOOKS_TAIL = u');\n'
+LOOKS_MAX = 512 * 1024
 # A fine clock for one chunk's write (time.clock on the client's Python 2.7 on Windows; time.time ticks in ms there).
 CLOCK = getattr(time, 'perf_counter', None) or time.clock
 
@@ -217,9 +223,24 @@ class Uploads(object):
             item['state'], item['done_at'] = 'done', self.clock()
 
     def consume(self, item, path):
-        """The finished, checked file to its purpose. 'probe': nothing keeps it; 'mapstore': into the store."""
+        """The finished, checked file to its purpose. 'probe': nothing keeps it; 'mapstore': into the store; 'foglooks': the
+        own fog looks' file."""
         if item['purpose'] == 'probe': os.remove(path)
         elif item['purpose'] == 'mapstore': self.store_file(item, path)
+        elif item['purpose'] == 'foglooks': self.looks_file(item, path)
+
+    def looks_file(self, item, path):
+        """The player's own fog looks into CFG/looks/own.js, the previous file replaced whole. Raises on anything else."""
+        from .map_raw import replace_file
+        if item['size'] > LOOKS_MAX: raise ValueError('own fog looks of %d bytes' % item['size'])
+        with open(path, 'rb') as f: text = f.read().decode('utf-8')
+        if not text.startswith(LOOKS_HEAD) or not text.endswith(LOOKS_TAIL): raise ValueError('not the own fog looks')
+        doc = json.loads(text[len(LOOKS_HEAD):-len(LOOKS_TAIL)])
+        if not isinstance(doc, dict) or doc.get('version') != 1 or not isinstance(doc.get('looks'), list):
+            raise ValueError('not the own fog looks')
+        folder = os.path.join(os.path.dirname(self.store), 'looks')
+        if not os.path.isdir(folder): os.makedirs(folder)
+        replace_file(path, os.path.join(folder, 'own.js'))
 
     def store_file(self, item, path):
         """A map store file into place by the name its last line gives (MAPSTORE_NAME). Raises on a refusal (the upload
@@ -289,8 +310,8 @@ class Uploads(object):
 
     @staticmethod
     def quiet(item):
-        """A map store file put in place prints no line of its own (its publication's line says it)."""
-        return bool(item and item['purpose'] == 'mapstore' and item['state'] == 'done')
+        """A map store file put in place prints no line of its own (its publication's line says it), nor do the fog looks."""
+        return bool(item and item['purpose'] in ('mapstore', 'foglooks') and item['state'] == 'done')
 
     @staticmethod
     def line(upload, item, page):

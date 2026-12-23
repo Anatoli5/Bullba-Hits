@@ -1,7 +1,7 @@
 // Two wishes of the user on Bullba Replays' scene (21.12.2026), on the REAL code of web/playback/playback.js cut out and run
 // over stubs (no browser):
-// (1) A CLICK ON THE MAP: a single left click on the ground inside the playable map's bounds moves the camera's focus there
-//     (gliding as a follow does), ending a follow; a click on a vehicle still follows the vehicle (its own centre, not the
+// (1) A CLICK ON THE MAP: a single left click on the ground inside the playable map's bounds turns the camera to that point
+//     where it stands (22.12, the user: it must not travel), the point then the orbit's centre, ending a follow; a click on a vehicle still follows the vehicle (its own centre, not the
 //     point clicked on its hull); a drag is no click; outside the bounds, on the sky, or with a shot view open nothing
 //     happens. Pure: isClick, insideBox, groundAlong.
 // (2) THE VEHICLE UNDER THE POINTER outlined: green (the lists' mint) for an ally or his own vehicle, red for an enemy, none
@@ -45,9 +45,9 @@ function page() {
     fpEnter() {},
   };
   vm.createContext(box);
-  vm.runInContext('var pickRay = null, pickNdc = null, fp = null;\n' + cut('screenRay') + '\n' + cut('glideAt') + '\n' +
+  vm.runInContext('var pickRay = null, pickNdc = null, fp = null;\n' + cut('screenRay') + '\n' + cut('turnAt') + '\n' +
     POINTER + '\n' + BLOCK + '\n' +
-    'this.api = { isClick: isClick, insideBox: insideBox, groundAlong: groundAlong, focusPoint: focusPoint, focus: function () { return focusGlide; }, glideAt: glideAt, outlineColor: outlineColor, smoothNormals: smoothNormals, outline: outline, hoverWant: hoverWant, hoverStep: hoverStep, hovered: function () { return hovered; }, overTile: function (r) { hoverTile = r; }, sight: function (on, at) { fp = on ? {} : null; fpCentre = at; }, CLICK: CLICK };', box);
+    'this.api = { isClick: isClick, insideBox: insideBox, groundAlong: groundAlong, focusPoint: focusPoint, focus: function () { return focusGlide; }, turnAt: turnAt, outlineColor: outlineColor, smoothNormals: smoothNormals, outline: outline, hoverWant: hoverWant, hoverStep: hoverStep, hovered: function () { return hovered; }, overTile: function (r) { hoverTile = r; }, sight: function (on, at) { fp = on ? {} : null; fpCentre = at; }, CLICK: CLICK };', box);
   return box;
 }
 function fire(box, n, e) { (box.listeners[n] || []).forEach((f) => f(e)); }
@@ -84,20 +84,30 @@ ok('the ground along a ray: the first crossing of the drawn ground (a slope and 
   assert.strictEqual(groundAlong([0, 10, 0], n([1, 1, 0]), flat, 4000), null, 'the sky');
   assert.strictEqual(groundAlong([0, -1, 0], [1, 0, 0], flat, 4000), null, 'from under the ground');
 });
-ok('a click on the ground: the focus glides to the point clicked (the follow\'s glide, 0.4 s), the follow ended; the camera then looks at it', () => {
-  const box = page(), api = box.api, V = { v: { id: 7 } };
-  box.follow = V;
-  press(box, 400, 400);   // the screen's centre: the camera looks at the map's centre (0, 0, 0)
+ok('a click on the ground: the camera turns to the point where it stands - the eye never moves -, the point then the centre it orbits; the follow ended', () => {
+  const box = page(), api = box.api, eye = box.camera.position;
+  box.follow = { v: { id: 7 } };
+  press(box, 600, 600);   // the screen's lower right: the ground east of the centre and nearer the camera (game z < 0)
   assert.strictEqual(box.follow, null, 'the follow ended');
-  const g = api.focus(); assert.ok(g, 'a glide started');
-  assert.ok(Math.hypot(g.to[0], g.to[1], g.to[2]) < 1e-3, 'to the point under the cursor: ' + g.to);
-  box.cam.tx = 50; box.cam.tz = 50; g.x = 50; g.z = 50;
-  box.clock = g.t0 + 200; assert.strictEqual(api.glideAt(g, 0, 0, 0), false);
-  assert.ok(box.cam.tx > 0 && box.cam.tx < 50, 'half way at 0.2 s: ' + box.cam.tx);
-  box.clock = g.t0 + 400; assert.strictEqual(api.glideAt(g, 0, 0, 0), true);
-  assert.ok(box.cam.tx === 0 && box.cam.tz === 0, 'there at 0.4 s');
-  // a point off the centre: the screen's lower right - the ground there, south-east of the centre
-  press(box, 600, 600); const h = api.focus(); assert.ok(h.to[0] > 0 && h.to[2] < 0, 'right and below on screen: east of the centre and nearer the camera (game z < 0): ' + h.to);
+  const g = api.focus(), c = box.cam, l0 = box.camera.getWorldDirection(new T.Vector3()); assert.ok(g && g.to[0] > 0 && g.to[2] < 0, 'the point under the cursor');
+  // placeCamera's orbit: the eye and the look of `cam` (the scene's axes)
+  const eyeNow = () => new T.Vector3(c.tx + c.dist * Math.cos(c.pitch) * Math.sin(c.yaw), c.ty + c.dist * Math.sin(c.pitch), -c.tz + c.dist * Math.cos(c.pitch) * Math.cos(c.yaw));
+  const look = () => new T.Vector3(c.tx, c.ty, -c.tz).sub(eyeNow()).normalize(), end = new T.Vector3(g.to[0], g.to[1], -g.to[2]).sub(eye).normalize();
+  let last = Infinity;
+  [0, 100, 200, 300, 400].forEach((ms) => {
+    box.clock = g.t0 + ms; assert.strictEqual(api.turnAt(g), ms === 400);
+    assert.ok(eyeNow().distanceTo(eye) < 1e-6, 'the eye stays at ' + ms + ' ms: ' + eyeNow().toArray());
+    if (ms === 0) assert.ok(look().angleTo(l0) < 1e-6, 'it starts from the look drawn');
+    const a = look().angleTo(end); assert.ok(a < last, 'and turns nearer the point'); last = a;
+  });
+  assert.ok(Math.hypot(c.tx - g.to[0], c.ty - g.to[1], c.tz - g.to[2]) < 1e-6, 'at 0.4 s the point clicked is the centre: ' + [c.tx, c.ty, c.tz]);
+});
+ok('the turn takes the short way round, and a hand on the camera stops it', () => {
+  const box = page(), api = box.api;
+  box.camera.position.set(0, 50, 0); box.camera.lookAt(20, 0, 100); box.camera.updateMatrixWorld();   // the look toward game south, its yaw near the half turn
+  press(box, 100, 400); const f = api.focus(); assert.ok(f && Math.abs(f.dyaw) < Math.PI / 2, 'dyaw ' + (f && f.dyaw));
+  box.clock += 1000; fire(box, 'pointerdown', { button: 0, shiftKey: false, clientX: 0, clientY: 0, pointerId: 1 }); fire(box, 'pointermove', { clientX: 30, clientY: 0 });
+  assert.strictEqual(api.focus(), null, 'an orbit drag stops it');
 });
 ok('a click on a vehicle follows it (its own centre, as before); a drag, the sky, a point outside the map or an open shot view: nothing', () => {
   const box = page(), api = box.api, V = { v: { id: 7 } };

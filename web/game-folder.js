@@ -3,8 +3,8 @@
    as the fog page keeps its own - outputs/preview/fog/page.js) and reads the game's files through it. 18.12.2026 (the
    owner's word, the shared map store): the same window carries ONE checkbox, ticked by default - also allow saving; then
    the folder is asked for 'readwrite' and the pages write ONLY under mods/configs/local.armor_inspector/mapstore/
-   (web/map-store.js publishTo); unticked or refused, read only and everything works as before. A folder allowed for
-   reading only stays so until the user clicks allowSaving's control (saveControl) - never a prompt of its own.
+   (web/map-store.js publishTo) and, 22.12, the player's own fog looks, looks/own.js (save below); unticked or refused,
+   read only and everything works as before. A folder allowed for reading only stays so until the user clicks allowSaving's control (saveControl) - never a prompt of its own.
      BullbaGameFolder.open(o)      -> Promise<reader>: the stored folder when the browser still allows it, else the prompt
                                       (o.parent: where it stands - the place of the page's "cannot read" message; o.what:
                                       the page's own name for the words; o.reads: what it reads, 'the replays and maps' by
@@ -32,6 +32,8 @@
                                       (from disk only; from a web address {} - the worker imports them natively)
      BullbaGameFolder.canSave()    -> Promise<bool>: the stored folder is allowed for writing now (no prompt)
      BullbaGameFolder.allowSaving() -> Promise<bool>: the browser asked to allow writing the stored folder (on a click)
+     BullbaGameFolder.save(dir, name, bytes) -> Promise: a small file of the mod's folder written whole (no prompt; refused
+                                      where writing is not allowed)
      BullbaGameFolder.saveControl(parent) -> the one control that does it (a button; gone when writing is allowed)
      BullbaGameFolder.source()     -> 'shell' | 'browser' | null: where this visit's folder came from
      BullbaGameFolder.replays(what), onReplays(fn), dropFile(file), withReplays(rd, handle): the replays of another folder
@@ -448,7 +450,7 @@
     var s = el('style'); s.id = 'gf-style'; s.textContent = CSS; document.head.appendChild(s);
   }
   /* the one checkbox: also allow saving prepared maps (ticked: the browser is asked for 'readwrite') */
-  var SAVE_TEXT = 'Also save prepared maps in the mod\'s folder, so the game and other browsers do not build them again.';
+  var SAVE_TEXT = 'Also save prepared maps and your own fog looks in the mod\'s folder, for the game and other browsers.';
   function saveBox(on) {
     var l = el('label', 'gf-save'), c = el('input'); c.type = 'checkbox'; c.checked = !!on;
     l.append(c, el('span', null, SAVE_TEXT)); l.box = c;
@@ -555,6 +557,15 @@
     if (!h || typeof h.requestPermission !== 'function') return false;
     try { var ok = await h.requestPermission({ mode: 'readwrite' }) === 'granted'; if (ok) wish(true); return ok; } catch (e) { return false; }
   }
+  /* a file of a folder directly under the mod's own (made when missing) written whole: the browser swaps it in on close, a
+     reader never sees half of it. No prompt: without the right to write it rejects */
+  async function save(dir, name, bytes) {
+    if (!(await stored()) || !(await canSave())) throw new Error('the game folder is not allowed for writing');
+    var d = current.handle, parts = MOD_DIR.split('/');
+    for (var i = 0; i < parts.length; i++) d = await d.getDirectoryHandle(parts[i]);
+    var f = await (await d.getDirectoryHandle(dir, { create: true })).getFileHandle(name, { create: true }), w = await f.createWritable();
+    try { await w.write(bytes); await w.close(); } catch (e) { try { await w.abort(); } catch (x) { /* gone */ } throw e; }
+  }
   /* the one control for a folder allowed for reading only: a button that asks the browser; gone once writing is allowed */
   function saveControl(parent) {
     var b = el('button', 'gf-allow-save', 'Allow saving maps');
@@ -613,7 +624,7 @@
   }
 
   var api = { open: open, stored: stored, reader: reader, kv: kv, check: check, likelyPath: likelyPath, pathOf: pathOf, worker: worker,
-    scripts: scripts, supported: supported, source: source, replays: replays, onReplays: onReplays, dropFile: dropFile, withReplays: withReplays, toggleFull: toggleFull, windowFull: windowFull, onFull: onFull, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
+    scripts: scripts, save: save, supported: supported, source: source, replays: replays, onReplays: onReplays, dropFile: dropFile, withReplays: withReplays, toggleFull: toggleFull, windowFull: windowFull, onFull: onFull, canSave: canSave, allowSaving: allowSaving, saveControl: saveControl, SAVE_TEXT: SAVE_TEXT,
     EXE: EXE, PACKAGES: PACKAGES, MOD_DIR: MOD_DIR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.BullbaGameFolder = api;
 }(typeof self !== 'undefined' ? self : typeof window !== 'undefined' ? window : globalThis));

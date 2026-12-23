@@ -1,0 +1,42 @@
+/* The fog editor's strip (fog-editor.js, 22.12): over the bottom of the scene, just above the time bar. While it is open
+   (html.fog-edit) what else stands there gives up its height, --fe-h: the team lists, the shot lists, the bottom-right
+   column, the shot view's bar, the Settings panel */
+.fog-editor{left:8px;right:8px;bottom:56px;z-index:6;box-sizing:border-box;padding:4px 6px}
+.fog-editor[hidden]{display:none}
+html.fog-edit #list-own,html.fog-edit .shots-panel[data-side=own]{max-height:calc(100% - 72px - var(--fe-h,0px))}
+html.fog-edit #list-enemy,html.fog-edit .shots-panel[data-side=enemy]{max-height:calc(100% - 112px - var(--br-h,0px) - var(--fe-h,0px))}
+html.fog-edit #br-stack{bottom:calc(56px + var(--fe-h,0px))}
+html.fog-edit .sv-bar{bottom:calc(52px + var(--fe-h,0px))}
+html.fog-edit .bb-tl-panel{max-height:calc(100vh - 110px - var(--fe-h,0px))}
+/* the button that opens it, beside the fog look list */
+#fog-edit{flex:none;padding:2px 5px;line-height:0}
+#fog-edit.on{color:var(--gold)}
+#fog-edit[aria-disabled=true]{opacity:var(--mute);cursor:default}
+.fe-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.fe-head input[type=range]{width:64px;flex:none;margin:0}
+.fe-head input[type=checkbox]{margin:0 2px}
+.fog-editor .val{min-width:2.6em;text-align:right}
+.fe-name{margin-right:4px;font-weight:600;white-space:nowrap}
+.fe-tabs{display:flex;gap:2px}
+.fe-gap{flex:1 1 0}
+.fog-editor button{min-height:0}
+.fe-ico{padding:3px 5px;line-height:0}
+.fe-ico.ask{padding:1px 6px;line-height:16px;color:#ff8a7a}
+.fe-tab{width:22px;padding:1px 0;line-height:16px;color:var(--fe-col);text-align:center}
+.fe-tab[aria-pressed=true]{background:var(--fe-col);color:#0d1114}
+.fe-tab.off{opacity:var(--mute)}
+.fe-num{display:inline-flex;align-items:center;gap:2px;color:var(--muted)}
+.fe-num input{width:50px;box-sizing:border-box;padding:1px 3px;font-size:12px}
+.fe-swatch{width:18px;height:16px;padding:0;flex:none}
+.fe-body{display:flex;gap:8px;height:184px;margin-top:4px}
+.fe-graph{display:block;flex:1 1 0;width:0;min-width:0;height:100%;touch-action:none;outline:none}
+.fe-side{display:flex;flex-flow:column wrap;gap:4px 8px;flex:none;width:368px;height:100%}
+.fe-block{box-sizing:border-box;width:180px;padding:1px 6px 2px;border:1px solid rgba(255,255,255,.18);border-radius:4px}
+.fe-block .set-title{margin:0;font-size:12px;line-height:16px;font-weight:600}
+.fe-row{display:flex;align-items:center;gap:4px;height:18px}
+.fe-label{flex:0 0 60px;white-space:nowrap}
+.fe-row input[type=range]{flex:1 1 0;width:0;min-width:0;margin:0}
+.fe-row select{margin-left:auto;min-height:0;padding:0 4px;font-size:12px}
+.fe-palette{z-index:1;display:grid;grid-template-columns:repeat(13,16px);gap:2px;padding:6px}
+.fe-colour{width:16px;height:16px;padding:0;border-radius:2px}
+.fe-palette input{grid-column:1/-1;box-sizing:border-box;width:100%}

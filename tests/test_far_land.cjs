@@ -112,5 +112,14 @@ function gameFog(g, c, p) {
     assert.strictEqual(s.uniforms.uOutside, u); assert.strictEqual((s.vertexShader.match(/vec3 transformed\b/g) || []).length, 1); assert.ok(!/#include <begin_vertex>/.test(s.vertexShader), 'the plain start replaced');
     ['objectNormal.xz = ', 'gl_Position = vec4(0.0, 0.0, 2.0, 1.0)'].forEach((t) => assert.ok(s.vertexShader.includes(t), t)); assert.ok(s.fragmentShader.includes('normal = normalize(vNormal)'));
   });
+  await ok('its density (the user: too dense at times): a share of the placements, spread evenly near and far, a smaller one part of a larger; all back at 100 %', () => {
+    const T = require('../web/vendor/three.min.js'), L = FR.flora(T, F, { value: 0 }, () => new T.Texture()), m = L.reduce((a, b) => (b.geometry.instanceCount > a.geometry.instanceCount ? b : a));
+    const n = m.geometry.instanceCount, all = m.userData.all.slice(), at = () => { const a = m.geometry.attributes.iPlace.data.array, s = []; for (let i = 0; i < m.geometry.instanceCount; i++) s.push(a.slice(i * 8, i * 8 + 8).join()); return s; }, whole = at();
+    FR.thin(m, 0.5); const half = at(), first = whole.slice(0, n >> 1), near = half.filter((x) => first.includes(x)).length;
+    assert.ok(n > 100 && Math.abs(half.length - n / 2) < 3 && Math.abs(near - half.length / 2) < 3, n + ' -> ' + half.length + ', the nearer half ' + near);
+    FR.thin(m, 0.2); const fifth = at(), set = new Set(half); assert.ok(Math.abs(fifth.length - n / 5) < 3 && fifth.every((x) => set.has(x)));
+    FR.thin(m, 0); assert.ok(!m.visible && m.geometry.instanceCount === 0);
+    FR.thin(m, 1); assert.ok(m.visible); assert.deepStrictEqual(at(), whole); assert.deepStrictEqual(m.userData.all, all);
+  });
   console.log('# ' + passed + ' passed');
 })().catch((e) => { console.error(e); process.exit(1); });

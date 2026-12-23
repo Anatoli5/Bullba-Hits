@@ -95,6 +95,24 @@ class UploadsTests(unittest.TestCase):
         self.assertIn('page: chunkChars 8, replyVia {"listen":7}, state done, next none', line)
         self.assertIsNone(self.uploads.status('u1'))
 
+    def test_the_own_fog_looks_become_their_file_and_nothing_else_does(self):
+        """22.12.2026, web/playback/fog-editor.js: CFG/looks/own.js, replaced whole; another text changes nothing."""
+        target = os.path.join(self.temp.name, 'looks', 'own.js')
+        def send(text, upload):
+            for chunk in chunks(text.encode('utf-8'), upload=upload, purpose='foglooks', chars=64):
+                self.assertIsNone(page_upload.valid_chunk(chunk))
+                self.uploads.chunk(chunk)
+            return self.uploads.status(upload)['state']
+        def look(body): return page_upload.LOOKS_HEAD + body + page_upload.LOOKS_TAIL
+        good = look('{"version":1,"stamp":2,"looks":[{"slot":4}]}')
+        self.assertEqual(send(look('{"version":1,"stamp":1,"looks":[]}'), 'a'), 'done')
+        self.assertEqual(send(good, 'b'), 'done')
+        for i, bad in enumerate(['alert(1);\n', look('alert(1)'), look('{"version":2,"looks":[]}'), look('[]'), good + 'x']):
+            self.assertEqual(send(bad, 'c%d' % i), 'failed', bad)
+        with open(target, 'rb') as stream: self.assertEqual(stream.read().decode('utf-8'), good)
+        self.assertEqual(os.listdir(os.path.dirname(target)), ['own.js'])
+        self.assertEqual(os.listdir(self.folder), [])
+
     def test_a_wrong_digest_or_size_fails_and_leaves_no_file(self):
         payload = os.urandom(20)
         for chunk in chunks(payload, upload='bad', digest='crc32:00000000'): self.uploads.chunk(chunk)

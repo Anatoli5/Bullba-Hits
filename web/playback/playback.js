@@ -272,10 +272,14 @@
   // "1.46" button), drawn by drawLook - the one entry for any look of the preview page (stage 2: looks from a file)
   function applySky() {
     skyReadouts();
-    drawLook(fogLooks.drawn() || BullbaSky.sliderLook({ sky: skyChoice, skyB: skySlider('rng-sky-bright', BullbaSky.BRIGHT), raise: skySlider('rng-sky-hor', BullbaSky.RAISE),
+    drawLook(fogLooks.drawn() || slidersLook());
+    fogEditState();
+  }
+  function slidersLook() {
+    return BullbaSky.sliderLook({ sky: skyChoice, skyB: skySlider('rng-sky-bright', BullbaSky.BRIGHT), raise: skySlider('rng-sky-hor', BullbaSky.RAISE),
       mix: skySlider('rng-sky-mix', BullbaSky.MIX), far: $('sw-far').checked, dens: skySlider('rng-fog', BullbaSky.FOG), start: skySlider('rng-fog-start', BullbaSky.FOG_START),
       grad: skySlider('rng-fog-grad', BullbaSky.FOG_GRAD), height: skySlider('rng-fog-height', BullbaSky.FOG_HEIGHT), fogSky: skySlider('rng-fog-sky', BullbaSky.FOG_SKY),
-      fogB: skySlider('rng-fog-bright', BullbaSky.FOGB) }));
+      fogB: skySlider('rng-fog-bright', BullbaSky.FOGB) });
   }
   // 03.12 (BACKLOG 157 stage 2): the looks the user marks "To game" on the fog preview page, which rewrites them into ONE
   // file about 150 ms after a change - mods/configs/local.armor_inspector/looks/fog.js, i.e. ../looks/fog.js from this
@@ -302,6 +306,7 @@
     ns.forEach(function (n) { var o = document.createElement('option'); o.value = String(n); o.textContent = 'slot ' + n; el.appendChild(o); });
     el.value = !on ? BullbaSky.CUSTOM : w === BullbaSky.GAME ? w : w != null && ns.indexOf(w) >= 0 ? String(w) : '';
     FOG_LOOK_SET.forEach(function (id) { $(id).disabled = on; });
+    fogEditState();
   }
   function fogLookPick(slot) { fogLookAnswer(fogLooks.pick(slot)); fogLookList(); }
   // 18.12.2026 (the page from a web address): there a missing file is a request answered 404 each second - the look
@@ -316,6 +321,72 @@
     document.head.appendChild(t);
   }
   setInterval(fogLookPoll, 1000);
+  // THE FOG EDITOR (22.12.2026, fog-editor.js): the strip with the look's curves, opened by #fog-edit beside the list. The
+  // looks made in it are the player's own: slots of the list like the file's, one of the same number before the file's
+  // (sky.js looks()), kept by its keeper in this browser (a key of its own, so Reset leaves them) and in ONE file for the
+  // game and the program, looks/own.js beside looks/fog.js. Written by the mod (page_upload.py 'foglooks') in the game,
+  // through the game folder outside it; read like fog.js from disk, through the folder outside
+  var OWN_LOOKS = 'mods/configs/local.armor_inspector/looks/own.js', ownLooksIn, fogEdit = null;
+  window.BullbaFogLooks.own = function (d) { ownLooksIn = d; };
+  function ownLooksTag() {
+    return new Promise(function (ok) {
+      var t = document.createElement('script'); ownLooksIn = undefined;
+      t.src = '../looks/own.js?t=' + Date.now();
+      t.onload = function () { t.remove(); ok(ownLooksIn); };
+      t.onerror = function () { t.remove(); ok(null); };
+      document.head.appendChild(t);
+    });
+  }
+  function ownLooksRead() {   // null: no file; undefined: not to be read, so not to be written over either
+    if (!outside()) return ownLooksTag();
+    return BullbaGameFolder.stored().then(function (rd) {
+      if (!rd) return undefined;
+      return rd.read(OWN_LOOKS).then(function (b) { return BullbaFogEditor.fileData(new TextDecoder().decode(b)); }, function (e) { if (e && e.missing) return null; throw e; });
+    });
+  }
+  function ownLooksWrite(text) {
+    var b = new TextEncoder().encode(text);
+    if (outside()) return BullbaGameFolder.save('looks', 'own.js', b);
+    if (!host.canSend()) return Promise.reject(new Error('no way to write from here'));
+    return host.upload('foglooks', b).then(function (r) { if (r.state === 'failed') throw new Error(r.error || 'upload failed'); });
+  }
+  var fogKeeper = BullbaFogEditor.keeper({ looks: fogLooks, read: ownLooksRead, write: ownLooksWrite, changed: fogLookAnswer,
+    box: { get: function () { try { return JSON.parse(localStorage.getItem(BullbaFogEditor.KEY)); } catch (e) { return null; } },
+      put: function (v) { try { localStorage.setItem(BullbaFogEditor.KEY, JSON.stringify(v)); } catch (e) { /* the file alone */ } } },
+    later: function (fn, ms) { return setTimeout(fn, ms); }, cancel: function (id) { clearTimeout(id); }, now: function () { return Date.now(); } });
+  function ownLooksPoll() { if (!document.hidden && skyMesh && $('sw-surround').checked) fogKeeper.round(); }
+  setInterval(ownLooksPoll, 10000);   // the other window's changes
+  window.addEventListener('pagehide', function () { fogKeeper.flush(); });
+  // where what is built ends, metres beyond the border at the nearest side: the map's own ground, the near and the far relief
+  function fogEditMarks() {
+    var ar = mapData && mapData.arena, f = mapData && mapData.far, c = f && f.cascade, r = f && f.ring && f.ring.cascade, out = [];
+    function end(b, word) { var d = b ? Math.min(ar[0] - b[0], ar[1] - b[1], b[2] - ar[2], b[3] - ar[3]) : 0; if (d > 0) out.push([d, word]); }
+    if (ar) { end(mapData.box, 'map'); end(c && [c[0], c[2], c[3], c[5]], 'near'); end(r && [r[0], r[2], r[3], r[5]], 'far'); }
+    return out;
+  }
+  // the colour a layer without a tint has: the horizon's of the sky drawn (sky.js lookHor)
+  function fogEditHorizon() {
+    if (skyMode === 'off') return BullbaSky.BLACK;
+    var d = BullbaSky.DRAWN.band, k = skyU.uSkyMix.value;
+    return skyMode === 'game' && SKY_GAME ? d.map(function (v, i) { return v + (SKY_GAME.band[i] - v) * k; }) : d;
+  }
+  // its button acts while the surroundings are drawn; the strip follows the look drawn and closes with them
+  function fogEditState() {
+    var b = $('fog-edit'), on = !!skyMesh && $('sw-surround').checked;
+    b.setAttribute('aria-disabled', String(!on));
+    var words = 'Fog editor\nOpens the curves of this fog look over the bottom of the scene.' + (on ? '\n\u2022 default, custom, game: the first change makes a new slot\n\u2022 game: starts from the default, the game\'s fog has no curves'
+      : '\n\u2022 Off now: turn on the surroundings switch in the top line');
+    if (b.feWords !== words) { b.feWords = words; b.title = words; }
+    if (fogEdit) fogEdit.sync();
+  }
+  // made with the first opening
+  function fogEditOpen() {
+    if ($('fog-edit').getAttribute('aria-disabled') === 'true') return;
+    if (!fogEdit) fogEdit = BullbaFogEditor.create({ looks: fogLooks, sliders: slidersLook, button: $('fog-edit'),
+      on: function () { return !!skyMesh && $('sw-surround').checked; }, changed: fogLookAnswer, touch: fogKeeper.touch,
+      pick: function (slot) { fogLookPick(slot); settingStore.save(); }, marks: fogEditMarks, horizon: fogEditHorizon, render: requestRender, shown: placeChips });
+    fogEdit.toggle(); ownLooksPoll();
+  }
   // a look (the preview page's own object, sky.js "a LOOK") onto the scene: the fog and the sky's haze into the shared
   // uniforms (sky.js setLook), the sky choice, brightness, horizon height and picture share onto the sky sphere, its far
   // relief switch; the map's own haze (Settings > Map) is not part of a look
@@ -360,7 +431,7 @@
   // through them, everything of the far scenery always in the far scene, drawn slice by slice (far-relief.js slices)
   // nearMeshes: the parts of those giants over the map's own ground (mapbuild9.js rec.near), the map's objects while the backdrop is not drawn
   // floraMeshes (22.12): the forest and houses the game grows on the near relief (mapData.farFlora), hung on its mesh - drawn in
-  // its pass and gone with it; Settings > Load > far forest hides them (setFarFlora)
+  // its pass and gone with it; Settings > Load > far forest thins them out (setFarFlora)
   var farOn = false, farLayers = [], backdropMeshes = [], nearMeshes = [], floraMeshes = [];
   function buildFar(far, backdrop, flora) {
     if (!BullbaFarRelief.usable(far) || !groundUniforms) return;
@@ -379,10 +450,14 @@
       farRoot.add(m);
     });
     info.farTris = far.tris + (BullbaFarRelief.ringUsable(far) ? far.ring.tris : 0) + (flora ? flora.tris : 0);
-    setFarFlora($('sw-far-flora').checked);
+    setFarFlora();
     setFar($('sw-far').checked);
   }
-  function setFarFlora(on) { $('sw-far-flora').checked = !!on; floraMeshes.forEach(function (m) { m.visible = !!on; }); }
+  // 22.12 (the user: the forest is too dense at times): its density, % of the game's own
+  function setFarFlora() {
+    var v = +$('rng-far-flora').value || 0; $('far-flora-v').textContent = v ? v + ' %' : 'off';
+    floraMeshes.forEach(function (m) { BullbaFarRelief.thin(m, v / 100); });
+  }
   function setFar(on) {
     $('sw-far').checked = !!on;
     applySky();   // farOn there; sky.js setMap carries it (the rim fade's range)
@@ -3621,11 +3696,20 @@
     if (Math.abs(d) < 0.005) { camGoal.ty = cam.tyGoal; cam.tyGoal = null; return; }
     camGoal.ty += d * (1 - Math.exp(-dt / 0.12));  // time constant 0.12 s: no jump over a cliff edge, no lag felt
   }
-  // the follow's glide (Z15) as one step, also a clicked point's (focusPoint): the orbit's centre from g's start {x, y, z,
+  // the follow's glide (Z15) as one step: the orbit's centre from g's start {x, y, z,
   // t0} toward (x, y, z) over FOLLOW_GLIDE s, eased in and out; true once there
   function glideAt(g, x, y, z) {
     var u = Math.min(1, (performance.now() - g.t0) / 1000 / FOLLOW_GLIDE), s = u * u * (3 - 2 * u);
     cam.tx = g.x + (x - g.x) * s; cam.ty = g.y + (y - g.y) * s; cam.tz = g.z + (z - g.z) * s;
+    return u >= 1;
+  }
+  // a clicked point's turn (focusPoint) as one step: the eye stays at g.eye (game axes), the look turns from (yaw0, pitch0)
+  // by (dyaw, dpitch) over FOLLOW_GLIDE s, eased in and out, the orbit's centre g.dist m ahead of the eye - at the end on
+  // the point clicked; true once there
+  function turnAt(g) {
+    var u = Math.min(1, (performance.now() - g.t0) / 1000 / FOLLOW_GLIDE), s = u * u * (3 - 2 * u), h;
+    cam.yaw = g.yaw0 + g.dyaw * s; cam.pitch = g.pitch0 + g.dpitch * s; cam.dist = g.dist; h = g.dist * Math.cos(cam.pitch);
+    cam.tx = g.eye[0] - h * Math.sin(cam.yaw); cam.ty = g.eye[1] - g.dist * Math.sin(cam.pitch); cam.tz = g.eye[2] + h * Math.cos(cam.yaw);
     return u >= 1;
   }
   function placeCamera() {
@@ -3661,10 +3745,9 @@
       else { cam.tx = fgx; cam.ty = fgy; cam.tz = fgz; }
       camSnap(['tx', 'ty', 'tz']);
     } else if (focusGlide && !follow) {
-      // a clicked point of the map (focusPoint): the follow's glide onto a fixed point
-      var fg = focusGlide;
-      if (glideAt(fg, fg.to[0], fg.to[1], fg.to[2])) { focusGlide = null; if (heightAt) cam.tyOff = cam.ty - heightAt(cam.tx, cam.tz); }
-      camSnap(['tx', 'ty', 'tz']);
+      // a clicked point of the map (focusPoint): the camera turns to it where it stands
+      if (turnAt(focusGlide)) { focusGlide = null; if (heightAt) cam.tyOff = Math.max(0, cam.ty - heightAt(cam.tx, cam.tz)); }
+      camSnap();
     }
     var x = cam.tx + cam.dist * Math.cos(cam.pitch) * Math.sin(cam.yaw), y = cam.ty + cam.dist * Math.sin(cam.pitch),
       z = -cam.tz + cam.dist * Math.cos(cam.pitch) * Math.cos(cam.yaw);
@@ -3729,6 +3812,7 @@
     if (!dx && !dy) return;
     if (fp && drag.b === 0) fpEnd(true);   // an orbit drag takes the camera back from the first person (BACKLOG 166), the follow kept
     if (drag.b === 0) {
+      focusGlide = null;   // a hand on the camera stops a turn to a clicked point (turnAt); so do the wheel, R / F and move()
       var p0 = camGoal.pitch; camGoal.yaw -= dx * 0.005; camGoal.pitch = Math.max(PITCH_MIN, Math.min(1.55, p0 + dy * 0.005));
       if (direct) { cam.yaw -= dx * 0.005; cam.pitch += camGoal.pitch - p0; }
     } else {
@@ -3778,12 +3862,13 @@
     });
     return best;
   }
-  // A CLICK ON THE MAP (21.12.2026, the user): a single left click on the ground inside the playable map's bounds (no vehicle
-  // under it: pickVehicle) moves the camera's focus - the point it looks at and orbits round - there, gliding as a follow
-  // does (glideAt, FOLLOW_GLIDE); the camera's distance and angles stay, so it turns onto the point as the follow turns onto
-  // a vehicle. It ends a follow (setFollow(null), the pan's path). Outside the bounds, on the sky, or with a shot view open
-  // (its camera drives the centre) nothing happens. The point: the page's one ray (screenRay) marched to the DRAWN ground
-  // (heightAt, the mesh's own triangles); objects on the ground are not hit - the ground under them is taken.
+  // A CLICK ON THE MAP (21.12.2026, the user; 22.12, his correction: the camera must not travel): a single left click on the
+  // ground inside the playable map's bounds (no vehicle under it: pickVehicle) turns the camera to that point where it
+  // stands (turnAt, FOLLOW_GLIDE s): the point comes to the middle of the view and is what the camera orbits round from then
+  // on, its distance to the eye the orbit's new distance. It ends a follow (setFollow(null), the pan's path). Outside the
+  // bounds, on the sky, or with a shot view open (its camera drives the centre) nothing happens. The point: the page's one
+  // ray (screenRay) marched to the DRAWN ground (heightAt, the mesh's own triangles); objects on the ground are not hit -
+  // the ground behind them is taken, on the same line of sight. An orbit drag, a pan or the wheel stops the turn.
   // FOCUS_REACH m: how far along the ray the ground is looked for (the camera's far plane); FOCUS_STEP: the march's step,
   // a share of the distance already gone, at least FOCUS_STEP.min m (then 30 halvings).
   var FOCUS_REACH = 4000, FOCUS_STEP = { min: 0.5, share: 0.01 }, focusGlide = null;
@@ -3809,9 +3894,13 @@
     if (!screenRay(cx, cy)) return false;
     var R = pickRay.ray, p = groundAlong([R.origin.x, R.origin.y, -R.origin.z], [R.direction.x, R.direction.y, -R.direction.z], heightAt, FOCUS_REACH);
     if (!p || !insideBox(mapData.arena || mapData.box, p[0], p[2])) return false;
+    // the eye and the look as drawn now, before setFollow puts a first person's orbit behind the vehicle
+    var e = camera.position, eye = [e.x, e.y, -e.z], l = camera.getWorldDirection(new T.Vector3());
+    var bx = eye[0] - p[0], by = eye[1] - p[1], bz = p[2] - eye[2], dist = Math.sqrt(bx * bx + by * by + bz * bz), yaw0 = Math.atan2(-l.x, -l.z), dyaw = Math.atan2(bx, bz) - yaw0;
+    var pitch0 = Math.asin(Math.max(-1, Math.min(1, -l.y))), pitch = Math.max(PITCH_MIN, Math.min(1.55, Math.asin(by / dist)));
     setFollow(null);
     // smooth camera off: at once, as a follow (placeCamera)
-    focusGlide = { x: cam.tx, y: cam.ty, z: cam.tz, to: p, t0: smoothCam() ? performance.now() : -Infinity };
+    focusGlide = { eye: eye, to: p, dist: dist, yaw0: yaw0, dyaw: Math.atan2(Math.sin(dyaw), Math.cos(dyaw)), pitch0: pitch0, dpitch: pitch - pitch0, t0: smoothCam() ? performance.now() : -Infinity };
     cam.tyGoal = null;
     requestRender();
     return true;
@@ -3937,6 +4026,7 @@
   var ZOOM = { inFrac: 0.23, outFrac: 0.30, floor: 0.8, min: 1.0, max: 2500 };
   function zoomBy(clicks) {
     if (fp) { fpWheel(Math.max(-3, Math.min(3, clicks))); return; }   // the first person: its field of view (BACKLOG 166)
+    focusGlide = null;
     var n = Math.min(3, Math.abs(clicks)), d = camGoal.dist;
     d = clicks > 0 ? d + Math.max(ZOOM.outFrac * d, ZOOM.floor) * n : d - Math.max(ZOOM.inFrac * d, ZOOM.floor) * n;
     camGoal.dist = Math.max(ZOOM.min, Math.min(ZOOM.max, d));
@@ -3980,7 +4070,7 @@
   }
   function move(right, fwd) { // in the screen's ground plane, game coordinates (z north = scene -z)
     if (shotView) shotView.panned();  // the shot view: a pan or a move key frees the orbit's centre from the target
-    focusGlide = null;   // and stops a glide to a clicked point (focusPoint)
+    focusGlide = null;   // and stops a turn to a clicked point (focusPoint)
     var sy = Math.sin(camGoal.yaw), cy = Math.cos(camGoal.yaw);
     camGoal.tx += right * cy - fwd * sy; camGoal.tz += right * sy + fwd * cy;
     holdCamera();
@@ -4006,6 +4096,7 @@
     if (keys.KeyW) { move(0, s); any = true; } if (keys.KeyS) { move(0, -s); any = true; }
     if (keys.KeyA) { move(-s, 0); any = true; } if (keys.KeyD) { move(s, 0); any = true; }
     if (keys.KeyR || keys.KeyF) {
+      focusGlide = null;
       camGoal.ty += (keys.KeyR ? 1 : -1) * s * 0.5; cam.tyGoal = null;
       if (heightAt && !follow) {
         var g0 = heightAt(camGoal.tx, camGoal.tz);
@@ -4424,6 +4515,7 @@
   $('sw-haze').onchange = function () { setHaze(this.checked); };
   $('sel-sky').onchange = function () { setSky(this.value); };
   $('sel-fog-look').onchange = function () { fogLookPick(this.value); settingStore.save(); };   // kept as the box's field fogLook (extra)
+  $('fog-edit').onclick = fogEditOpen;
   fogLookList();   // 19.12: the default look's state (the controls it replaces greyed) from the start, before restore
   // 29.11 after 1.44 (EXPERIMENTAL): the top line's surroundings switch; Settings > Surroundings - the sky's horizon
   // height, brightness and picture share, the fog's density, start, gradient, height and brightness (applySky reads them)
@@ -4492,7 +4584,7 @@
   // so a change opens the page again where it stands (viewState), building that map once if it is not stored yet;
   // a restore of the value the map was opened with does nothing
   $('sw-far').onchange = function () { setFar(this.checked); };   // 29.11 (BACKLOG 148): Settings > Load > far relief
-  $('sw-far-flora').onchange = function () { setFarFlora(this.checked); };   // 22.12: the forest and houses on it
+  $('rng-far-flora').oninput = setFarFlora;   // 22.12: the forest and houses on it
   $('sel-extent').onchange = function () {
     if (!mapData || (this.value === 'chunks' ? 'chunks' : 'border') === (mapData.extent || 'border')) return;
     // the one value written at once (a saveNow inside Reset to defaults would write the controls not reset yet)
@@ -6967,6 +7059,9 @@
     // 22.12, version 11: the far relief switch rules under every look and is on by default; before, it counted only with the
     // custom look, so what is stored beside another look was never his choice
     if (v && !(box.v >= 11) && box.fogLook !== 'custom') { v = Object.assign({}, v); delete v['sw-far']; }
+    // 22.12, version 12: object detail off by default (the user), so what 1.70 stored (its default, 100) goes; the far forest is
+    // a density now, its old switch turned off = none
+    if (v && !(box.v >= 12)) { v = Object.assign({}, v); delete v['rng-detail']; if (v['sw-far-flora'] === false) v['rng-far-flora'] = '0'; delete v['sw-far-flora']; }
     // 29.11 (the user on 1.40), any version: the controls taken off the page - the layer switches (a layer is always drawn),
     // the marker opacity (the markers are drawn whole) and the destruction list's switch - and (29.11, the user on 1.41) the
     // client delay switch (the delay is always on; a stored "off" must not turn it off) are dropped from what was stored, so no stored value of theirs
@@ -6976,7 +7071,7 @@
     return v;
   }
   // end settingsRead
-  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 11,
+  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 12,
     read: settingsRead,
     extra: function () { var o = surroundSets ? { sets: surroundSets } : {}; o.fogLook = fogLooks.wanted(); return o; },
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here
@@ -7101,6 +7196,7 @@
       buildImpostors(mapData.trees.kinds);
       surroundSets = surroundOpen(settingStore);  // 30.11 after 1.45: the Map settings' two sets, before restore applies the stored ones
       settingStore.restore();  // runs every control's handler, the crowns' setCrowns among them
+      ownLooksPoll();
       fogLookPick(settingStore.field('fogLook'));  // 03.12: the fog look chosen (a slot drawn once the looks file has it; 19.12: nothing stored = default)
       // 21.11, once: a remembered foliage of exactly 0.8 is the shot view's forced value saved by the defect above, not a choice
       // (a drawn share since 28.11 after 1.39: that 0.8 see-through reads 0.2 here, the solid 0 it stood for 1)

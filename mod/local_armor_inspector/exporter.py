@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.70'
+VERSION = '1.71'
 # A resource the page's map build asks for by name (request_map_raw 'need'), and the most of them in one asking.
 MAP_RESOURCE = re.compile(r'^[0-9a-z_][0-9a-z_ .()&+\'/-]{1,250}\Z')
 MAP_NEED_MOST = 2000
@@ -130,7 +130,7 @@ CRIT_ICON_FILES = tuple('web/icons/crits/%s.png' % name for name in (
 ASSETS = ('Viewer.html', 'web/style.css', 'web/icon.svg', 'web/viewer.js', 'web/replay-mode.js', 'web/shot-route.js', 'web/topline.js', 'web/topline.css', 'web/menu-icon.png', 'web/replays-icon.png',
           'web/local-data.js', 'web/frame.js', 'web/host.js', 'web/app.js', 'web/modifiers.js', 'web/equipment.js', 'web/vehicle-modes.js', 'web/battle-modes.js', 'web/ballistics.js', 'web/shot-telemetry.js', 'web/shot-context.js', 'web/crits.js', 'web/ttx.js', 'web/settings-store.js', 'web/slider-wheel.js', 'web/tooltips.js', 'web/aim-sound.js', 'web/aim-sound-samples.js', 'web/screen-armor.js', 'web/vendor/three.min.js',
           'web/playback.html', 'web/playback/playback.js', 'web/playback/mapbuild.js', 'web/playback/mapbuild9.js',
-          'web/playback/mapbuild-page.js', 'web/playback/sky.js', 'web/playback/far-relief.js', 'web/playback/decoder.js', 'web/playback/battle.js', 'web/playback/battle-page.js',
+          'web/playback/mapbuild-page.js', 'web/playback/sky.js', 'web/playback/fog-editor.js', 'web/playback/fog-editor.css', 'web/playback/far-relief.js', 'web/playback/decoder.js', 'web/playback/battle.js', 'web/playback/battle-page.js',
           # the vehicle tile and hit row both pages share, and the viewer's shots panel (19.11, BACKLOG 109)
           'web/hit-rows.js', 'web/rows.css', 'web/playback/shots-panel.js', 'web/playback/shots-panel.css',
           # the shot of a hit at its range and the 3D viewer's marks both pages share, and the viewer's shot view (19.11,

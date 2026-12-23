@@ -2,6 +2,13 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.71 (2026-12-22)
+
+- Replays: a click on the ground no longer moves the camera: it stays where it stands and turns until that point is in the middle of the view; the point is then what the camera turns around.
+- Replays: Settings > Load > far forest is a slider now, 0 to 100 % of the density the game gives the forest round the map (default 100 %).
+- Replays: Settings > Load > object detail is off by default.
+- Replays: a fog editor. The curve button beside Settings > Surroundings > fog look opens the curves of the fog over the bottom of the scene, which follows every change at once; your own looks are kept as slots of that list, the same in the game and in the program.
+
 ## 1.70 (2026-12-22)
 
 - Replays: a new block Load in Settings holds everything that costs the graphics card something - shadows, crowns, object detail, ground decals, how far beyond the border, far relief and far forest - with the cost readout that shows the frame time.
