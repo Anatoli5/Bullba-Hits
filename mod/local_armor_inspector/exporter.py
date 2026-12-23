@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.71'
+VERSION = '1.72'
 # A resource the page's map build asks for by name (request_map_raw 'need'), and the most of them in one asking.
 MAP_RESOURCE = re.compile(r'^[0-9a-z_][0-9a-z_ .()&+\'/-]{1,250}\Z')
 MAP_NEED_MOST = 2000
@@ -151,6 +151,8 @@ ASSETS = ('Viewer.html', 'web/style.css', 'web/icon.svg', 'web/viewer.js', 'web/
           'web/playback/vehicle-files.js',
           # the Maps list (21.12.2026): the game's maps and their modes (tools/build_arena_list.py) and the list's rows
           'web/playback/arenas.js', 'web/playback/map-list.js', 'web/playback/folder-browser.js',
+          # the cost run of Settings > Load > Measure (23.12.2026)
+          'web/playback/cost-run.js',
           'Replays.html',
           # the web app manifest and its icons (18.12.2026: both pages installable as one app from a web address; the
           # game's browser ignores them)
@@ -6084,7 +6086,7 @@ class Exporter(object):
         (OPENING_STAGES). `mapStored`: the page read the map back whole from the shared store and
         keeps no copy of its own (mapbuild-page.js DROP_OWN_COPY) - its raw set goes too (21.12, backlog 221; before: once
         a map built in an earlier session was read from IndexedDB). -> 'removed', 'kept' or 'none'."""
-        from . import map_raw
+        from . import cost_run, map_raw
         from .playback import raw_root
         payload = payload or {}
 
@@ -6108,6 +6110,14 @@ class Exporter(object):
                      'p95 %.1f ms; %s%s', str(payload.get('battleId') or '?')[:100], seconds('inputP50'), seconds('inputP95'),
                      count('inputs'), seconds('frameP50'), seconds('frameP95'),
                      'full screen' if payload.get('full') is True else 'window', feed)
+            return 'none'
+        if payload.get('kind') == 'cost':
+            # 23.12 (BACKLOG 244): one phase of the page's cost run with the game's own frames (cost_run.FrameRun); the last
+            # one brings every phase's game figures for the page's table (data/cost-run.js)
+            LOG.info('%s', cost_run.line(payload))
+            if isinstance(payload.get('games'), list):
+                write_data(os.path.join(self.folder, 'data', cost_run.DATA_NAME), cost_run.DATA_KEY,
+                           {'run': payload.get('run'), 'games': payload['games']})
             return 'none'
         arena = str(payload.get('map') or '')
         raw = 'none'

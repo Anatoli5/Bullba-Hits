@@ -207,6 +207,34 @@ begin
     end;
 end;
 
+// [Files] Check of the hangar panel's packages: no version of the package (file name beginning) in the folder or below it.
+// A modpack puts them into subfolders of its own (net.openwg\), where onlyifdoesntexist does not look.
+function NoPackageIn(const Folder, Prefix: String): Boolean;
+var Found: TFindRec;
+begin
+  Result := True;
+  if FindFirst(AddBackslash(Folder) + '*', Found) then
+    try
+      repeat
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          if (Found.Name <> '.') and (Found.Name <> '..') then
+            Result := NoPackageIn(AddBackslash(Folder) + Found.Name, Prefix);
+        end
+        else if (CompareText(Copy(Found.Name, 1, Length(Prefix)), Prefix) = 0) and
+                (CompareText(ExtractFileExt(Found.Name), '.wotmod') = 0) then
+          Result := False;
+      until not Result or not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+function NoPackage(const Relative, Prefix: String): Boolean;
+begin
+  Result := NoPackageIn(ExpandConstant('{app}\') + Relative, Prefix);
+end;
+
 // Empty, or why the desktop's shortcut of this name cannot be replaced: it is not ours
 function ShortcutProblem(const Folder, LinkName, Page: String): String;
 var Shell, Shortcut: Variant;

@@ -22,6 +22,8 @@
     if(key==='modelsSweep')return 'data/models-sweep.js';
     // The mod's replay folder (BACKLOG 107, 18.11.2026): its limit and which battles still have their replay.
     if(key==='replays')return 'data/replays.js';
+    // What the mod asked the page outside the game to show (23.12.2026, outside.py ask).
+    if(key==='open')return 'data/open.js';
     // A battle's replay files the mod wrote for Replays (data/playback/<id>.js): Hits builds a battle the mod did not publish
     // from them in the game (web/battle/build-page.js, 17.12.2026).
     if(/^playback:[-a-zA-Z0-9_]{1,100}$/.test(key))return 'data/playback/'+key.slice(9)+'.js';
@@ -543,5 +545,5 @@
   // expandBattle is published so the offline tools that read a battle file straight from disk
   // (tools/check_shot_selection.cjs, tests/test_ballistics.cjs) use this one
   // reader instead of a second copy of the rules.
-  window.ArmorInspectorData={receive:receive,index:readIndex,battle:readBattle,playback:function(id){return read('playback:'+id);},buildProgress:function(fn){buildProgress=fn||null;},vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,partBody:partBody,modelIdentity:modelIdentity,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,AIM_KEY:AIM_KEY,AIM_ON:AIM_ON,aimedHit:aimedHit,aimedOn:aimedOn,setBase:function(prefix){BASE=String(prefix||'');}};
+  window.ArmorInspectorData={receive:receive,index:readIndex,battle:readBattle,playback:function(id){return read('playback:'+id);},buildProgress:function(fn){buildProgress=fn||null;},vehicles:function(){return read('vehicles');},vehicle:function(id,once){return read('vehicle:'+id,once?RETRIES:0);},ttx:function(id){return read('ttx:'+id);},ttxSweep:function(){return read('ttxSweep');},modelsSweep:function(){return read('modelsSweep');},replays:function(){return read('replays');},asked:function(){return read('open',RETRIES);},scene:scene,sceneFor:sceneFor,sceneHit:sceneHit,scenesOf:scenesOf,NO_SCENE:NO_SCENE,wheelModel:wheelModel,partBody:partBody,modelIdentity:modelIdentity,prefabPose:prefabPose,settlePrefabs:settlePrefabs,PREFAB_FIT_MAX:PREFAB_FIT_MAX,expandBattle:expandBattle,sharedTables:sharedTables,rosterAt:rosterAt,rosterLife:rosterLife,hitAt:hitAt,HIT_AT:HIT_AT,AIM_KEY:AIM_KEY,AIM_ON:AIM_ON,aimedHit:aimedHit,aimedOn:aimedOn,setBase:function(prefix){BASE=String(prefix||'');}};
 }());

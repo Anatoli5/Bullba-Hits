@@ -2,6 +2,14 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.72 (2026-12-23)
+
+- When the game's own browser refuses to open Bullba Hits or Bullba Replays (a game without a modpack), the window no longer stays on "loading content": the mod offers to open the page in the Bullba Hits program, or in your web browser when the program is not installed.
+- When the game's browser has no 3D, both pages say so and offer the same.
+- Bullba Hits opened outside the game this way shows the vehicle you asked for, also when its window is already open.
+- The hangar buttons of Bullba Hits and Bullba Replays no longer need a modpack: the installer adds the two open-source mods they stand on (ModsList 1.8.0, OpenWG Gameface 1.2.2) when the game has none.
+- Replays: Settings > Load > Measure plays one moment of the battle over and over for about half a minute, each time with one part left out (shadows, vehicles, trees, the map, half the picture's size, no new picture at all), and shows in a table what each part costs, with the game's own frame rate; the same figures go to game.log.
+
 ## 1.71 (2026-12-22)
 
 - Replays: a click on the ground no longer moves the camera: it stays where it stands and turns until that point is in the middle of the view; the point is then what the camera turns around.

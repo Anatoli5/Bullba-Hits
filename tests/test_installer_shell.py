@@ -242,6 +242,40 @@ $r | ConvertTo-Json -Depth 4
             log = sorted((cfg / 'installer').glob('script-install-*.log'))[-1].read_text(encoding='utf-8-sig')
             self.assertIn('Chosen: program True, shortcut Bullba Hits False, shortcut Bullba Replays False', log)
 
+    def test_the_hangar_panel_is_added_only_when_the_game_has_none(self):
+        """The user, 23.12.2026: without a modpack there was no Bullba Hits button in the hangar - the panel's two packages
+        had been left out since 1.02. They come with the installer again; a modpack's own copy, whatever its version and
+        subfolder, is left alone and not doubled."""
+        if subprocess.run(['tasklist', '/FI', 'IMAGENAME eq WorldOfTanks.exe'], capture_output=True, text=True).stdout.count('WorldOfTanks.exe'):
+            self.skipTest('the game runs: install.ps1 refuses by design')
+        import hashlib
+        import third_party
+        sha = lambda b: hashlib.sha256(b).hexdigest().upper()
+        names = [name for name, _, _ in third_party.PACKAGES]
+        self.assertEqual([p.name for p in third_party.collect()], names, 'the build carries both')
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg, files = Path(tmp) / 'pkg', {'local.armor_inspector_9.99.wotmod': b'PK mod', names[0]: b'PK list', names[1]: b'PK gameface'}
+            for name, data in files.items():
+                (pkg / 'payload' / 'mods' / '{MODS}').mkdir(parents=True, exist_ok=True)
+                (pkg / 'payload' / 'mods' / '{MODS}' / name).write_bytes(data)
+            shutil.copyfile(SCRIPT, pkg / 'install.ps1')
+            for modpack in (False, True):
+                game = Path(tmp) / ('game%d' % modpack); mods = game / 'mods' / '{MODS}'
+                (game / 'res' / 'packages').mkdir(parents=True)
+                (game / 'version.xml').write_text('<version.xml><version>v.9.9.9.9 #1</version><meta><realm>NA</realm></meta></version.xml>')
+                want = set(files)
+                if modpack:
+                    (mods / 'net.openwg').mkdir(parents=True)
+                    (mods / 'net.openwg' / 'net.openwg.gameface_1.3.0.wotmod').write_bytes(b'theirs')
+                    want = (want - {names[1]}) | {'net.openwg.gameface_1.3.0.wotmod'}
+                (pkg / 'manifest.json').write_text(json.dumps({
+                    'version': '9.99', 'client': 'v.9.9.9.9', 'realm': 'NA', 'mod': 'local.armor_inspector_9.99.wotmod', 'defaultGameFolder': str(game),
+                    'files': [{'path': 'mods\\{MODS}\\' + n, 'sha256': sha(d), 'retainOnUninstall': True, 'onlyIfAbsent': n in names, 'task': ''}
+                              for n, d in files.items()]}), encoding='utf-8')
+                done = run_ps(pkg / 'install.ps1', str(game), '-Program', 'no')
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                self.assertEqual({p.name for p in mods.rglob('*.wotmod')}, want)
+
     def test_the_program_file_held_by_an_open_window(self):
         """The user's case, 21.12.2026 (BACKLOG 215): the Bullba Hits window was open while 1.66 - the first build in a
         while with a changed program file - was installed; Windows does not let a running program's file be replaced,

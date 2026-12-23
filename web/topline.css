@@ -117,3 +117,7 @@
 .bb-tl-panel button{min-height:0;padding:2px 8px;font-size:12px}
 .bb-tl-panel .settings-actions{display:flex;justify-content:flex-end;margin-top:8px}
 .bb-tl-panel .settings-actions button{min-height:28px;padding:4px 11px}
+/* no WebGL (web/host.js no3d): the words and the way outside, over the empty scene of either page */
+.no-3d{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);z-index:6;text-align:center;color:#e5edf5;font-size:16px}
+.no-3d p{margin:0 0 12px}
+.no-3d button{min-height:34px;padding:6px 16px;font-size:14px}

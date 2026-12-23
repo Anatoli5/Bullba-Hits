@@ -10,6 +10,7 @@ import os
 import re
 import time
 from urllib import pathname2url
+from . import outside
 
 LOG = logging.getLogger('local.armor_inspector')
 _limits = {}
@@ -24,6 +25,8 @@ WINDOW_TITLES = {HITS: 'Bullba Hits', REPLAYS: 'Bullba Replays'}
 _viewer = {'browser_id': None, 'trace': None}
 # The page file each window last opened (open_in_game): the full-screen view opens the same page (BACKLOG 171: either page)
 _paths = {}
+# The fragment each window last opened with: what the page shows when it is opened outside the game instead (outside_state).
+_fragments = {}
 
 
 def window_title(window):
@@ -46,7 +49,7 @@ def command_page(command):
 ACTIONS = ('busy', 'sweepStart', 'sweepStop', 'open', 'windowSize', 'follow', 'prepareBattle', 'playback', 'mapRaw',
            'playbackReport', 'replayKeep', 'replayLimit', 'replayRetire', 'prioritise', 'exportTtx', 'exportVehicle',
            'openReplays', 'openHits', 'replayFiles', 'replayBrowse', 'playbackVehicles', 'fullscreen', 'viewState',
-           'upload', 'uploadStatus', 'uploadReport', 'uploadListen')
+           'upload', 'uploadStatus', 'uploadReport', 'uploadListen', 'openOutside')
 _window_request = None
 # Page -> mod uploads (BACKLOG 131, stage 0; page_upload.py): put(kind, payload) and status(upload id) of the upload thread.
 _upload_put = None
@@ -447,6 +450,7 @@ def _handle_web_command(command, ctx):
     'includeKept'; 18.12, mode_retirement);
     'mapRaw' asks for a map's raw files ('arena', 'held', 'resv', 'need', 'whole') and 'playbackReport' brings the player's
     report of an opening ('report') - both the 3D replay player's (19.11), answered through notify_page.
+    'openOutside' (23.12): a page the game's browser gives no WebGL asks to be opened outside the game ('page').
     None of them may cost the game thread more than a flag (a resize goes out on the next tick).
     """
     received, started = time.time(), _CLOCK()
@@ -454,6 +458,9 @@ def _handle_web_command(command, ctx):
         action = getattr(command, 'action', None)
         if action in ('upload', 'uploadStatus', 'uploadReport', 'uploadListen'):
             _upload_command(action, command, ctx, received, started)
+            return
+        if action == 'openOutside':
+            open_outside(command_page(command))
             return
         if action == 'busy':
             if _busy_request is None:
@@ -961,6 +968,8 @@ class WindowTrace(object):
         self.at = at
         self.ticket = ticket    # the open that made this trace: its 20 s check is the one that may take the class hook back
         self.closed = False
+        self.failed = False     # the page's last load ended in a failure
+        self.page = HITS        # whose window this is (follow_window)
         self.was_ready = False
         self.redraws = 0        # asked for this page, against TRACE_REDRAWS
         self.total = 0          # asked for the window, for its closing line
@@ -1239,6 +1248,8 @@ class WindowTrace(object):
 
     def on_load_end(self, url=None, loaded=True, status=None, *args):
         page_loading(False)
+        self.failed = not loaded
+        if self.failed: page_failed(self.page, status, lambda: self.failed and not self.closed)
         asked = self.ask_redraw()
         self.say('load end %s%s', 'ok' if loaded else 'FAILED (code %s)' % (status,), '; redraw asked' if asked else '')
         self.redraw_soon()
@@ -1319,6 +1330,7 @@ def follow_window(controller, browser_id, at, ticket=None, step=WINDOW_STEP_DEFA
             return
         trace = WindowTrace(controller, browser_id, web, at, ticket, step)
         trace.name = WINDOW_TITLES.get(window, 'Bullba Hits')
+        trace.page = window
         _set_trace(window, trace)
         trace.follow()
     except Exception:
@@ -1371,6 +1383,10 @@ def open_in_game(path, fragment='host=game', window=HITS):
         import GUI
         if not os.path.isfile(path):
             raise IOError('Local viewer is not ready')
+        _fragments[window] = fragment
+        if outside.refused():      # known since an earlier open: no window that would only stand on its loading screen
+            outside.offer(path, window, outside_state(window))
+            return
         # WebBrowser/CEF owns this window. Never silently minimize the game.
         url = page_url(path, fragment)
         if window == REPLAYS: _viewer['path'] = path   # the full-screen view opens the same page (R5)
@@ -1537,7 +1553,7 @@ def navigate_full(window, path, state):
     browser = _full['view'].getBrowser()
     if browser is None: raise RuntimeError('the full-screen browser is not ready')
     _full['state'], _full['window'] = state, window
-    _paths[window] = path
+    _paths[window], _fragments[window] = path, full_fragment(state, True)
     browser.navigate(page_url(path, full_fragment(state, True)))
     close_other(window)
 
@@ -1573,6 +1589,64 @@ def fullscreen_loaded():
         LOG.exception('Bullba Replays full screen: the mouse switches could not be set')
 
 
+# ---- a page the game's browser does not show (23.12.2026; outside.py) ----------------------------------------------------
+# Seconds a failed load is given before it counts: a load cut short by a newer address ends in a failure too, and the
+# newer one's own end comes after it.
+FAILED_WAIT = 1.0
+
+
+def outside_state(window):
+    """The window's last fragment without the words that are only the game's: what the page is to show outside it."""
+    return '&'.join(part for part in _fragments.get(window, '').split('&')
+                    if part and part.split('=')[0] not in ('host', 'view', 'probe', 'follow'))
+
+
+def page_failed(window, status, still):
+    """A load of `window`'s page ended in a failure (`still()`: no good load since, the page still open): its window or
+    full-screen view goes and the player is offered the page outside the game."""
+    def run():
+        if not still(): return
+        outside.refused(status)
+        LOG.warning('%s: the game\'s browser did not open the page (code %s)', WINDOW_TITLES[window], status)
+        close_page(window)
+        path = _paths.get(window)
+        if path: outside.offer(path, window, outside_state(window))
+    import BigWorld
+    BigWorld.callback(FAILED_WAIT, run)
+
+
+def close_page(window):
+    """The page closed wherever it stands: the full-screen view that shows it, else its window."""
+    if fullscreen_page() == window: leave_fullscreen(None, close=True)
+    elif window_open(window): close_window(window)
+
+
+def open_outside(window):
+    """The page's own button (no WebGL in the game's browser): the page outside; its place in the game goes once it opened."""
+    def run():      # on the next tick: the page's browser is not destroyed from inside its own command
+        path = _paths.get(window)
+        if path and outside.start(path, window, outside_state(window)): close_page(window)
+    import BigWorld
+    BigWorld.callback(0, run)
+
+
+def follow_full_load(view):
+    """The full-screen view's browser: its failed load handled as the window's is. Once per browser."""
+    try:
+        web = view.getBrowser()
+        if web is None or _full.get('web') is web: return
+        _full['web'], state = web, {'failed': False}
+        def ended(url=None, loaded=True, status=None, *args):
+            try:
+                state['failed'] = not loaded
+                if not loaded: page_failed(_full['window'], status, lambda: state['failed'] and _full['view'] is view)
+            except Exception:
+                LOG.exception('Full screen: the failed load could not be handled')
+        web.onLoadEnd += ended
+    except Exception:
+        LOG.exception('Full screen: the page\'s load could not be followed')
+
+
 def fullscreen_class():
     """Our WebView subclass, made once (the client's class is imported only in the game)."""
     if _full['class'] is not None: return _full['class']
@@ -1589,6 +1663,11 @@ def fullscreen_class():
         def _populate(self):
             super(BullbaFullScreenView, self)._populate()
             fullscreen_stood(self)
+
+        def viewSize(self, width, height):
+            # the client's WebView makes its browser here; its load end is followed as the window's is (WindowTrace)
+            super(BullbaFullScreenView, self).viewSize(width, height)
+            follow_full_load(self)
 
         def onEscapePress(self):
             # the view's own Esc: back to the window with the page's last state (not the base's plain destroy)
@@ -1655,6 +1734,10 @@ def enter_fullscreen(state, fallback=False, window=REPLAYS):
         # BACKLOG 171: either page goes full screen (the same view, one page at a time)
         path = _paths.get(window) or (_viewer.get('path') if window == REPLAYS else None)
         if not path: raise RuntimeError('the page is not known yet')
+        _fragments[window] = full_fragment(state, True)
+        if outside.refused():
+            outside.offer(path, window, outside_state(window))
+            return
         step = 'register'
         register_fullscreen()
         step = 'lobby app'

@@ -273,6 +273,19 @@ try {
             Note ('kept   ' + $entry.path)
             continue
         }
+        # the hangar panel's packages: any version of one, in any subfolder (a modpack's), is enough
+        if ($entry.onlyIfAbsent -and ($entry.path -like '*.wotmod')) {
+            $name = Split-Path -Path $entry.path -Leaf
+            $any = $name.Substring(0, $name.LastIndexOf('_') + 1) + '*.wotmod'
+            $modsDir = Split-Path -Path $dest -Parent
+            $there = @()
+            if (Test-Path -LiteralPath $modsDir -PathType Container) { $there = @(Get-ChildItem -LiteralPath $modsDir -Recurse -File | Where-Object { $_.Name -like $any }) }
+            if ($there.Count -gt 0) {
+                $kept = $kept + 1
+                Note ('kept   ' + $there[0].FullName + ' (instead of ' + $name + ')')
+                continue
+            }
+        }
         # the same bytes are not written again (19.12.2026: a running BullbaHits.exe window holds its file)
         if ((Test-Path -LiteralPath $dest -PathType Leaf) -and ((Get-Sha256 $dest) -eq $entry.sha256)) {
             $same = $same + 1

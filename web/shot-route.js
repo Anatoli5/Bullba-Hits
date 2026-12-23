@@ -81,7 +81,16 @@
     });
     return last || first;
   }
-  var api = {parse:parse,encode:encode,match:match,opening:opening,waitsIndex:waitsIndex,ownShot:ownShot,newestAfterFolder:newestAfterFolder};
+  // WHAT THE MOD ASKED THE PAGE OUTSIDE THE GAME TO SHOW (23.12.2026: the game's browser does not open the page, the player
+  // chose the program; data/open.js, outside.py ask): its address words, or null. Taken once (`taken` - the time of the one
+  // taken last) and only within ASKED_FRESH ms of the asking: a page opened later by its shortcut opens as always.
+  var ASKED_FRESH = 60000;
+  function asked(value, now, taken) {
+    var at = value && value.at, state = value && value.state;
+    if (!Number.isFinite(at) || at <= taken || Math.abs(now - at) > ASKED_FRESH) return null;
+    return typeof state === 'string' && /^(vehicle|battle)=[-\w=&.,:%+]{1,400}$/.test(state) ? state : null;
+  }
+  var api = {asked:asked,parse:parse,encode:encode,match:match,opening:opening,waitsIndex:waitsIndex,ownShot:ownShot,newestAfterFolder:newestAfterFolder};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else window.BullbaShotRoute = api;
 }());

@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.71'
+VERSION = '1.72'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -1025,6 +1025,7 @@ class Recorder(object):
         self.frames_wanted = False
         self.frame_loop = False
         self.frame_event = threading.Event()
+        self.cost_frames = None     # the replay player's cost run, made at its first word (cost_word)
         self.version = 'unknown'
         try:
             with open('version.xml', 'rb') as stream:
@@ -1132,6 +1133,7 @@ class Recorder(object):
         now = time.time()
         self.page_loading_until = (now + PAGE_LOAD_FALLBACK if state is True else now + PAGE_LOAD_SETTLE if state is False
                                    else 0.0)
+        if state is None and self.cost_frames is not None: self.cost_frames.stop('the window closed')
 
     def note_page_open(self, seconds=PAGE_OPEN_SECONDS):
         """The page is open in the game right now: one float, read by the export thread's TTX sweep. Game thread."""
@@ -1167,6 +1169,22 @@ class Recorder(object):
             except Exception:
                 pass
         self.frame_loop = False
+
+    def cost_word(self, report):
+        """The replay player's cost run (cost_run.FrameRun): its own frame chain, apart from the sweep's. Game thread."""
+        if self.cost_frames is None:
+            import BigWorld
+            from local_armor_inspector.cost_run import FrameRun
+            self.cost_frames = FrameRun(lambda fn: BigWorld.callback(0, fn),
+                                        lambda row: self.writer.put_export('playbackReport', row),
+                                        lambda: bool(getattr(self, 'in_battle', False)))
+        if report.get('step') == 'begin' and report.get('phase') == 0:
+            import BigWorld
+            def state(name):
+                try: return 'on' if getattr(BigWorld, name)() else 'off'
+                except Exception: return '?'
+            LOG.info('Playback cost run begins: vertical sync %s, triple buffering %s', state('isVideoVSync'), state('isTripleBuffered'))
+        self.cost_frames.word(report)
 
     def wait_frame(self, timeout=0.1):
         """Export thread: until the next frame of the game (or `timeout` s, when the frame callback is not running)."""
@@ -2136,6 +2154,9 @@ def page_player(kind, payload):
     """The 3D replay player's 'mapRaw' / 'playbackReport' (19.11). Game thread: the request only, through the export
     queue (the map's copy and the log line with what it decides belong to that thread)."""
     if _recorder is None or not payload: return
+    if kind == 'playbackReport' and payload.get('kind') == 'cost':
+        _recorder.cost_word(payload)    # stamped here, on the game thread; its rows go on through the export queue
+        return
     _recorder.writer.put_export(kind, dict(payload))
     if kind == 'mapraw': _recorder.start_stall_tick()
 
@@ -2368,7 +2389,7 @@ def init():
                 description='3D replays of your battles and any replay file. Local files, no server.', enabled=True,
                 icon='gui/maps/bullba_hits/replaysListApi.png', login=False, lobby=True, callback=open_replays)
         except Exception:
-            # The panel ships with the installer; without it the hangar vehicle context menu still opens the viewer.
+            # The installer adds the panel when the game has none (tools/third_party.py); without it the hangar vehicle context menu still opens the viewer.
             LOG.exception('ModsList panel unavailable; the vehicle context menu opens ' + VIEWER_PATH)
         LOG.info('Armor Inspector %s ready', VERSION)
     except Exception:

@@ -24,7 +24,7 @@ class ShotLinks(unittest.TestCase):
         tree = ast.parse(source)
         tree.body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
         urls, closed = [], []
-        ns = dict(re=re, os=os, pathname2url=pathname2url, _page_entry=0, _paths={},
+        ns = dict(re=re, os=os, pathname2url=pathname2url, _page_entry=0, _paths={}, _fragments={},
                   _viewer={}, _full={'window':'replays','view':SimpleNamespace(getBrowser=lambda:SimpleNamespace(navigate=urls.append))},
                   fullscreen_open=lambda:True, close_other=closed.append, REPLAYS='replays')
         exec(compile(tree, 'presentation-routing', 'exec'), ns)

@@ -53,6 +53,16 @@
       catch(e){reject(e);}
     });
   };
+  // 23.12: the browser gives no WebGL, so `page` ('hits'/'replays') has no 3D: said over its scene `box`, and in the game
+  // with a button that opens the page outside it (the mod's outside.py: the program, else the system's browser).
+  host.no3d=function(box,page){
+    var e=document.createElement('div'),t=document.createElement('p');e.className='no-3d';e.setAttribute('role','alert');
+    t.textContent=(game?'The game\u2019s browser':'This browser')+' has no 3D: WebGL is off.';e.appendChild(t);
+    if(host.canSend()){var b=document.createElement('button');b.type='button';b.textContent='Open outside the game';
+      b.onclick=function(){host.send('bullba_hits',{action:'openOutside',page:page}).catch(function(err){console.warn('Bullba Hits openOutside failed: '+err.message);});};
+      e.appendChild(b);}
+    box.appendChild(e);return e;
+  };
   // ---- page -> mod uploads (BACKLOG 131, stage 0; the mod's side: mod/local_armor_inspector/page_upload.py) ----------
   // A payload goes as base64 chunks of the 'upload' action (id, purpose, index, count, size, digest 'crc32:<hex>', data,
   // sent = Date.now()); the mod's own thread appends them, checks size and CRC32 and hands the file to the purpose. Each

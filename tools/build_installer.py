@@ -59,6 +59,9 @@ def files_line(source,relative,flags,sha256):
     extra=''
     if relative.startswith(APP.replace('/','\\')):
         extra='; Check: NotSame(\''+relative+'\', \''+sha256+'\'); Tasks: '+PROGRAM_TASK
+    elif 'onlyifdoesntexist' in flags and relative.endswith('.wotmod'):
+        folder,_,name=relative.rpartition('\\')
+        extra='; Check: NoPackage(\''+folder+'\', \''+third_party.package_prefix(name)+'\')'
     return 'Source: "'+str(source)+'"; DestDir: "{app}\\'+relative.rpartition('\\')[0]+'"; DestName: "'+relative.rpartition('\\')[2]+'"; Flags: '+flags+extra
 
 
@@ -116,7 +119,8 @@ def build(test=False,sign_command=None,require_signature=False,only=None):
     if digest(mod)!=report['sha256']: raise ValueError('Mod differs from validated build')
     mods='mods/'+client_version.VERSION+'/'
     files=[(mod,mods+mod.name,False,False)]
-    # The hangar panel (ModsList + OpenWG Gameface): copied only when absent, kept on uninstall, never hash-checked
+    # The hangar panel (ModsList + OpenWG Gameface): copied only when no version of it is in the game's mods folder
+    # (NoPackage in the .iss, onlyIfAbsent in install.ps1), kept on uninstall, never hash-checked
     # afterwards - a modpack may bring its own build of the same package.
     files.extend((path,mods+path.name,True,True) for path in third_party.collect())
     with zipfile.ZipFile(mod) as z:

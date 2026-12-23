@@ -704,12 +704,14 @@
     if(!initial&&key===lastFragment)return;
     if(!initial&&follow&&!browsingVehicles()){lastFragment=key;if(window.console)console.info('Bullba Hits page: the hangar’s '+id+' is not shown - a battle is on screen');return;}
     lastFragment=key;var list=loadCatalogue();setMode('vehicles');   // the shooter picked stays (inherit sweep, 26.09)
-    // In the game the mod exports it if it has to (page_waits puts it first); outside it nobody will: no wait.
+    // In the game the mod exports it if it has to (page_waits puts it first), and so when the mod sent this page here
+    // (takeAsked); else nobody will: no wait.
+    var made=host.game||sentVehicle===id;
     function open(){
-      pickVehicle(id,'model',host.game?{deadline:Date.now()+EXPORT_WAIT,waiting:EXPORTING}:{})
+      pickVehicle(id,'model',made?{deadline:Date.now()+EXPORT_WAIT,waiting:EXPORTING}:{})
         .catch(function(e){if(!(e&&e.superseded))message('The model of this vehicle was not exported. See game.log.');});
     }
-    if(!host.game)return void open();
+    if(!made)return void open();
     // In the game the list comes first (27.09): a file the mod found out of date is asked for again, as a click on its
     // row asks, and the wait never takes the old file for the new one. A pick made meanwhile wins.
     var generation=vehicleGeneration;
@@ -717,7 +719,7 @@
     list.then(function(){
       if(generation!==vehicleGeneration||lastFragment!==key)return;
       var row=catalogueRow(id);
-      if(row&&row.outdated)askExport(row);
+      if(host.game&&row&&row.outdated)askExport(row);
       open();
     });
   }
@@ -8114,7 +8116,7 @@
     if(drawn&&hit.damageEvent)viewer.setLook(eventLook(hit));
     // A part on its way is not a missing model: the spinner outranks both the empty
     // message and the “geometry unavailable” one, which belongs to a broken record.
-    if(pend.target)message(EXTRACTING,true);else message(drawn?'':data.geometryError||'Geometry unavailable. The original event is kept.');
+    if(pend.target)message(EXTRACTING,true);else message(drawn||!viewer?'':data.geometryError||'Geometry unavailable. The original event is kept.');
     // Nothing drawn (a vehicle without its model, a broken record): the viewer notified no pose - the finisher paints the
     // pose tile from the viewer as it stands (paintPose), as it does for every scene.
     pivotButtons();warnings(pendingWarnings(data.warnings||[],hit));$('details').replaceChildren();
@@ -8790,7 +8792,7 @@
     if(text&&(!activeHit||folderJump)&&!vehiclePick){buildWords=true;message(text,true);}
     else if(!text&&buildWords){buildWords=false;if(!activeHit||folderJump)message('');folderJump=false;}
   });
-  try{viewer=new ArmorViewer($('viewport'));}catch(e){message('WebGL unavailable: '+e.message);}
+  try{viewer=new ArmorViewer($('viewport'));}catch(e){console.warn('WebGL unavailable: '+e.message);message('');if(host.no3d)host.no3d($('viewport').parentNode,'hits');}
   if(viewer)viewer.setAutoFrame($('auto-frame').checked); // OFF by default (user, 22.09; it was on since 18.09)
   if(viewer)viewer.zoomLock=$('zoom-lock').checked;
   if(viewer)viewer.setLighting($('soft-lighting').checked); // on by default (user, 19.09); the checkbox is the switch
@@ -10886,7 +10888,21 @@
   // vehicle being the newest battle's own opens that battle's hits (the Hits list, as a page opened on no vehicle),
   // any other opens the Vehicles list on it as before (BullbaShotRoute.opening owns the rule). Every other fragment
   // goes as it always went. The same index read refresh() makes is shared (local-data.js read: one per key at a time).
-  function openPage(){
+  // Outside the game: what the mod asked for when the game's browser would not open the page (outside.py; the rule is
+  // shot-route.js asked) becomes the page's fragment. Read at the start, with the poll and when the window is entered.
+  var askedTaken=0,sentVehicle=null;
+  try{askedTaken=Number(window.localStorage.getItem('bullba-asked-taken'))||0;}catch(e){}
+  function takeAsked(){
+    return ArmorInspectorData.asked().then(function(value){
+      var state=BullbaShotRoute.asked(value,Date.now(),askedTaken);if(!state)return false;
+      askedTaken=value.at;try{window.localStorage.setItem('bullba-asked-taken',String(askedTaken));}catch(e){}
+      window.history.replaceState(null,'','#'+state);sentVehicle=fragment().vehicle||null;return true;
+    }).catch(function(){return false;});
+  }
+  function pollAsked(){if(!host.game)takeAsked().then(function(sent){if(sent){lastFragment=lastShot=null;applyFragment(false);}});}
+  window.addEventListener('focus',pollAsked);
+  function openPage(){if(host.game)openFragment();else takeAsked().then(openFragment);}
+  function openFragment(){
     var params=fragment();
     if(!BullbaShotRoute.waitsIndex(params)){refresh();applyFragment(true);return;}
     ArmorInspectorData.index().then(function(index){return index&&index.battles;},function(){return null;}).then(function(battles){
@@ -10905,7 +10921,7 @@
     pollTimer=null;
     if(viewer){if(viewer.kick)viewer.kick();frameBadge();}
     refresh();if(sidebarMode==='vehicles')loadCatalogue();
-    sweepTick();
+    pollAsked();sweepTick();
     schedulePoll();
   }
   // THE SWEEPS OF EVERY VEHICLE: the characteristics (24.09) and the collision models (25.09), the user's decisions of

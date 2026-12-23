@@ -197,6 +197,17 @@
   #cost table { border-collapse:collapse; width:100%; }
   #cost td { padding:0 6px 0 0; }
   #cost td.v { text-align:right; color:#fff; }
+  /* 23.12: the cost run's table (playback.js costShow), wider than the column: it grows to the left */
+  #cost-run { align-self:flex-end; width:max-content; min-width:100%; max-width:calc(100vw - 16px); box-sizing:border-box; overflow:auto; font-variant-numeric:tabular-nums; }
+  #cost-run .cr-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  #cost-run .cr-head button { flex:none; padding:0 6px; }
+  #cost-run table { border-collapse:collapse; margin-top:4px; }
+  #cost-run th { font-weight:400; color:var(--dim); text-align:right; vertical-align:bottom; max-width:90px; }
+  #cost-run th, #cost-run td { padding:0 0 0 12px; }
+  #cost-run td { text-align:right; color:#fff; white-space:nowrap; }
+  #cost-run th:first-child, #cost-run td:first-child { text-align:left; padding-left:0; color:inherit; }
+  #cost-run p { margin:6px 0 0; max-width:560px; white-space:normal; }
+  #cost-dot { position:fixed; left:0; top:0; width:32px; height:32px; z-index:50; pointer-events:none; }
   #msg { position:absolute; left:50%; top:45%; transform:translate(-50%,-50%); font-size:13px; }
   /* 23.11: Replays' rows carry the format column (viewer.css .battle-option-formats) - five columns, Hits keeps four;
      with no battle open, the battles as rich tiles in the middle of the window (playback.js noBattle, battleRow) */
@@ -313,7 +324,7 @@
     <!-- 22.12 (the user: what costs is switchable in one place, what costs next to nothing is simply on): every control
          with a load of its own, the readout that shows it first -->
     <section class="set-block" id="set-load"><h3 class="set-title">Load</h3>
-      <div class="srow"><label title="Cost readout&#10;Shows what drawing the current view costs, in a panel at the bottom right.&#10;• fps and frame interval: how often frames come (capped by the display or the game)&#10;• page CPU: the page's own time to step and draw one frame&#10;• GPU: the graphics card's time for one frame, where the browser has the timer; otherwise it says not available&#10;• triangles, draw calls, shadow maps, ground textures: what the view sends to the graphics card and the memory it holds"><input type="checkbox" id="sw-cost"> cost readout</label></div>
+      <div class="srow"><label title="Cost readout&#10;Shows what drawing the current view costs, in a panel at the bottom right.&#10;• page fps and frame interval: how often the page makes a frame; what reaches the screen is the game's own frame rate, which can be lower (Measure shows it)&#10;• page CPU: the page's own time to step and draw one frame&#10;• GPU: the graphics card's time for one frame, where the browser has the timer; otherwise it says not available&#10;• triangles, draw calls, shadow maps, ground textures: what the view sends to the graphics card and the memory it holds"><input type="checkbox" id="sw-cost"> cost readout</label> <button type="button" id="cost-measure" title="Measure&#10;Plays the same moment of the battle over and over for about half a minute, each time with one part left out, and shows in a table what each part costs.&#10;• in the game it counts the game's own frames too; the figures also go to game.log&#10;• leave the mouse and the settings alone meanwhile: a changed setting stops it&#10;• a second click or Esc stops it; everything returns to how it was">Measure</button></div>
       <div class="srow"><label title="Shadows&#10;The sun's shadows of the ground, objects, trees and vehicles."><input type="checkbox" id="sw-shadows" checked> shadows</label> <select id="sel-shadowq" title="Shadow look&#10;How detailed the shadows are; soft and sharp cover all the ground in view.&#10;• soft: blurred edges, the same near the camera at any view; plants cast a rough outline, the ground casts none; three maps, fine near and coarse far&#10;• sharp (default): the same three maps at twice the detail, plants cast their 3D shape near the camera; crisp close up at any tilt&#10;• all redraw the shadows only when the view, the time or something casting changed"><option value="soft">soft</option><option value="sharp" selected>sharp</option></select></div>
       <div class="srow sub"><label title="Sharp shadow detail&#10;The size of sharp's near shadow map; the cost readout shows the memory it takes.&#10;• 4096: as fine close up as the old one-map sharp&#10;• 2048 (default), 1024: coarser, less memory&#10;• soft is not affected">sharp detail <select id="sel-shadowd"><option value="4096">4096</option><option value="2048" selected>2048</option><option value="1024">1024</option></select></label></div>
       <div class="srow"><label title="Crowns&#10;Sets how the tree crowns and the bushes are built; plants are about two thirds of what a map draws, so this saves the most.&#10;• game LOD everywhere (default): the plant's lowest 3D level of detail from its .srt at any distance&#10;• game LOD, flat far: the same within 160 m, beyond it a flat picture of the same plant (lighter)&#10;• simple: a low hull of the same geometry (cheaper)">crowns <select id="sel-crowns"><option value="lod">game LOD, flat far</option><option value="lodall" selected>game LOD everywhere</option><option value="hull">simple</option></select></label></div>
@@ -380,9 +391,10 @@
 <div id="list-own" class="tlist own"></div>
 <div id="list-enemy" class="tlist enemy"></div>
 <div id="br-stack">
+<div id="cost-run" class="panel" hidden></div>
 <div id="cost" class="panel" hidden>
     <table>
-      <tr><td>fps (last 3 s)</td><td class="v" id="m-fps">-</td></tr>
+      <tr title="Page fps&#10;How many frames a second the page itself makes, not what reaches the screen.&#10;• the game shows the page in its own frames, which can be fewer: Settings &gt; Load &gt; Measure counts them"><td>page fps (last 3 s)</td><td class="v" id="m-fps">-</td></tr>
       <tr><td>frame interval median / 95th (1 s)</td><td class="v" id="c-int">-</td></tr>
       <tr><td>page CPU per frame median / 95th (1 s)</td><td class="v" id="c-cpu">-</td></tr>
       <tr><td>GPU per frame median / 95th (1 s)</td><td class="v" id="c-gpu">-</td></tr>
@@ -441,6 +453,7 @@
 <script src="playback/shot-view.js"></script>
 <script src="playback/arenas.js"></script><script src="playback/map-list.js"></script>
 <script src="playback/folder-browser.js"></script>
+<script src="playback/cost-run.js"></script>
 <script src="playback/playback.js"></script>
 <script src="tooltips.js"></script>
 </body>

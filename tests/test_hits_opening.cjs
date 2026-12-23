@@ -51,4 +51,30 @@ assert.match(app, /restoreSidebar\(\);\s*openPage\(\);/);
 assert.match(app, /if\(!BullbaShotRoute\.waitsIndex\(params\)\)\{refresh\(\);applyFragment\(true\);return;\}/);
 assert.match(app, /BullbaShotRoute\.opening\(params,battles,typeId\)==='battles'/);
 
+// 23.12: what the mod asked the page outside the game to show (data/open.js) - fresh, once, only a vehicle or a battle.
+const ask = (state, at) => ({at, state});
+assert.equal(route.asked(ask('vehicle=' + IS7, 1000), 5000, 0), 'vehicle=' + IS7);
+assert.equal(route.asked(ask('vehicle=' + IS7 + '&hangar=1', 1000), 5000, 999), 'vehicle=' + IS7 + '&hangar=1');
+assert.equal(route.asked(ask('battle=b1&at=10.5&attacker=1', 1000), 5000, 0), 'battle=b1&at=10.5&attacker=1');
+[[ask('vehicle=x', 1000), 5000, 1000], [ask('vehicle=x', 1000), 70000, 0], [ask('host=game', 1000), 5000, 0],
+  [ask('vehicle=<b>', 1000), 5000, 0], [ask(null, 1000), 5000, 0], [null, 5000, 0]]
+  .forEach(a => assert.equal(route.asked(...a), null, JSON.stringify(a)));
+// The page itself: the block of app.js run outside the game, at its start and again while it is open.
+(async () => {
+  const from = app.indexOf('  var askedTaken=0'), to = app.indexOf('  // One console line per fragment', from);
+  assert.ok(from > 0 && to > from);
+  const seen = [], file = {}, w = {location: {hash: ''}, addEventListener: (n, f) => { w[n] = f; }, localStorage: {getItem: () => null, setItem() {}},
+    history: {replaceState: (a, b, url) => { w.location.hash = url; }}};
+  const fragment = () => Object.fromEntries(new URLSearchParams(w.location.hash.slice(1)));
+  const D = {asked: () => file.value ? Promise.resolve(file.value) : Promise.reject(new Error('missing')), index: () => Promise.resolve({battles})};
+  const page = new Function('window', 'host', 'ArmorInspectorData', 'BullbaShotRoute', 'fragment', 'refresh', 'applyFragment', 'typeId',
+    'var lastFragment="old",lastShot="old";' + app.slice(from, to) + ';return {openPage:openPage,sent:function(){return [sentVehicle,lastFragment];}};')(
+    w, {game: false}, D, route, fragment, () => {}, initial => seen.push([initial, fragment().vehicle]), typeId);
+  const settle = () => new Promise(r => setTimeout(r, 5));
+  page.openPage(); await settle();
+  file.value = ask('vehicle=' + IS7, Date.now()); w.focus(); await settle(); w.focus(); await settle();
+  assert.deepEqual(seen, [[true, undefined], [false, IS7]], 'opened as always, then once on the asked vehicle');
+  assert.deepEqual(page.sent(), [IS7, null]);
+})().catch(e => { console.error(e); process.exit(1); });
+
 console.log('hits opening: ' + cases + ' opening cases pass');
