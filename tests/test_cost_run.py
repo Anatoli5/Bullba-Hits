@@ -150,8 +150,41 @@ class Live(unittest.TestCase):
             self.assertIn('distance - m', logs.records[1].getMessage())
             self.assertIn('window; camera', logs.records[1].getMessage())
             self.assertTrue(logs.records[1].getMessage().endswith('pointer not dragged'))
-            self.assertEqual(exporter.read_data_file(str(Path(folder) / 'data' / 'cost-live.js')), {'run': 'v1', 'n': 4, 'game': None})
+            self.assertEqual(exporter.read_data_file(str(Path(folder) / 'data' / 'cost-live.js')), {'run': 'v1', 'n': 4, 'game': None, 'front': None})
             self.assertFalse((Path(folder) / 'data' / 'cost-run.js').exists())
+
+
+    def test_the_automatic_rates_spans_are_quiet_and_each_change_is_a_line(self):
+        game = Game()
+        with self.assertNoLogs('local.armor_inspector', level=logging.INFO):
+            game.word('live', n=0, quiet=True)
+            for _ in range(75): game.frame(.02)
+            game.word('live', n=1, quiet=True)
+            game.word('stop', why='the readout rests')
+            game.frame(.02)
+        self.assertEqual((len(game.rows), game.rows[0]['game']['fps'], game.next), (1, 50.0, []))
+        game.word('rate', **{'from': 40, 'to': 60, 'why': 'the game has room', 'fps': 91.26, 'w': 2560, 'h': 1440, 'full': True})
+        with tempfile.TemporaryDirectory() as folder:
+            stand = type('Stand', (), {'folder': folder})()
+            with self.assertLogs('local.armor_inspector', level=logging.INFO) as logs:
+                for row in game.rows: exporter.Exporter.playback_report(stand, row)
+            self.assertEqual([r.getMessage() for r in logs.records],
+                             ['Playback picture rate (auto): 40 -> 60 a second: the game has room; game 91.3 frames/s; 2560x1440, full screen'])
+            self.assertEqual(exporter.read_data_file(str(Path(folder) / 'data' / 'cost-live.js'))['game']['fps'], 50.0, 'the page gets its answer')
+        self.assertIn(', 40 pictures/s by auto, full screen, the game not in front; camera', cost_run.live_line({'rate': 40, 'auto': True, 'full': True, 'front': False}))
+
+    def test_whether_the_game_was_in_front(self):
+        game, front = Game(), [True]
+        game.run.front = lambda: front[0]
+        def span(n, *seen):
+            for value in seen:
+                front[0] = value
+                game.frame(.02)
+            game.word('live', n=n)
+            return game.rows[-1]['front'] if game.rows else None
+        span(0)
+        self.assertEqual([span(1, True, True), span(2, True, False, True), span(3, True, True), span(4, None, None)], [True, False, True, None],
+                         'a span with a moment behind another window is one behind')
 
 
 class Report(unittest.TestCase):

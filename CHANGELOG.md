@@ -2,6 +2,11 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.74 (2026-12-23)
+
+- Replays, in the game: Settings > Load > pictures a second has a new choice, auto, and it is the default now. It starts at 40 and goes by the game's own frames a second: down to 30, 20 or 15 when the game shows fewer frames than that, up to 60 when the game has clear room; a rate that did not work is tried again only after a long wait. A 40 or 30 you chose before stays; a stored 60 was the old default and becomes auto once. The cost readout shows the rate in use.
+- Replays, in the game: Settings > Load > hangar behind full screen: "not drawn" makes the game leave out its hangar while the full screen covers it. A trial, drawn by default; how much it gives is not known yet.
+
 ## 1.73 (2026-12-23)
 
 - Replays, in the game: Settings > Load > picture size (100, 90 or 75 %) draws the page with fewer pixels and lets the game stretch it to the same place; 100 % is the default.

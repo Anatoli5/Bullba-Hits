@@ -44,7 +44,7 @@ function page(over) {
   const b = P.b = { Math, Float64Array, Date, performance: { now: () => P.now }, document: { hasFocus: () => P.focus }, host: { game: !!P.game, canSend: () => !!P.game },
     $: (id) => el[id] || (el[id] = { textContent: '' }), CSM: { redraws: [0, 0, 0], overlays: [0, 0, 0] },
     camera: { fov: 55, aspect: 1, updateMatrixWorld: noop, matrixWorld: { elements: new Array(16).fill(0) } },
-    BullbaCostRun: { picks: () => true }, costLive: { frame: noop, drew: () => { P.pictures = (P.pictures || 0) + 1; } }, timerExt: { TIME_ELAPSED_EXT: 1 },
+    BullbaCostRun: { picks: () => true }, autoRate: null, AUTO_REST: 3000, costLive: { frame: noop, drew: () => { P.pictures = (P.pictures || 0) + 1; } }, timerExt: { TIME_ELAPSED_EXT: 1 },
     gl: { createQuery: () => { P.queries++; return {}; }, beginQuery: noop, endQuery: noop, deleteQuery: () => { P.queries--; } },
     renderer: { info: { render: { calls: 1, triangles: 1 } } }, drawView: () => { P.drawn++; }, step: () => { P.stepped++; return P.fx; }, fmt: String, window3s: () => [], quant: () => 0,
     playing: false, speed: 1, t: 10, tEnd: 1000, costRun: null, benchBusy: false, sheetOn: null, shotView: null, battle: {}, costOn: false, costQ: [], costCpu: [], cpuTimes: [], intervals: [],
@@ -119,4 +119,67 @@ function page(over) {
   ok(S() && S({ alt: { on: true, fine: false } }) && S({ alt: { on: true, fine: true, job: {} } }) && !S({ alt: { on: true, fine: true } }) && !S({ alt: { on: false, fine: false } }), 'the aim circle: until its fine figure stands');
   b.ptr.fresh = true; ok(S({ alt: { on: true, fine: true } }), 'and with the pointer');
 }
-process.stdout.write('test_render_on_demand: ok (' + checks + ' checks)\n');
+// 23.12.2026: pictures a second by itself ("auto"), the page's whole frame at the browser's 60 with the real counter and rule;
+// the game and the mod are stand-ins: so many game frames a second at so many pictures (his 2560x1440, README A5 / A6)
+async function auto() {
+  const CR = require('../web/playback/cost-run.js');
+  const HIS = (pics) => (pics > 50 ? 19 : pics > 35 ? 45 : pics > 5 ? 47 : 110);
+  function game(o) {
+    const P = page({ game: true }), b = P.b, sent = [], timers = [], sel = { value: 'auto' };
+    let file = null, ids = 0;
+    P.sent = sent; P.game = Object.assign({ fps: HIS, front: true, silent: false }, o);
+    Object.assign(b, { BullbaCostRun: CR, costOn: false, fullOn: () => true, costSend: (m) => sent.push(Object.assign({ at: P.now }, m)) });
+    Object.assign(b.renderer, { domElement: { width: 2560, height: 1440 } });
+    b.costLive = new CR.Live({ id: () => 'v' + (++ids), later: (fn, ms) => timers.push({ fn, at: P.now + ms }), facts: () => ({}), read: () => Promise.resolve(file),
+      send: (m) => { sent.push(m); m.at = P.now; if (m.step === 'live' && m.n && !P.game.silent) { const f = P.game.fps(m.pics); file = { run: m.run, n: m.n, front: P.game.front, game: { fps: f, p50: 1000 / f, p95: 1600 / f } }; } },
+      show: (g, span, front) => { if (span) b.rateHear(g, span, front); } });
+    const drew = b.costLive.drew.bind(b.costLive); b.costLive.drew = () => { P.pictures = (P.pictures || 0) + 1; drew(); };
+    const own = b.$; b.$ = (id) => (id === 'sel-rate' ? sel : own(id));
+    const from = SRC.indexOf("  $('sel-rate').onchange"), to = SRC.indexOf("  $('sw-cost').onchange");
+    assert.ok(from > 0 && to > from);
+    vm.runInContext(SRC.slice(from, to), b);
+    P.choose = (v) => { sel.value = v; sel.onchange.call(sel); };
+    // seconds of frames at 60; the pictures drawn in them
+    P.go = async (seconds) => {
+      const was = P.pictures || 0;
+      for (let i = 0; i < Math.round(seconds * 60); i++) {
+        P.now += 1000 / 60; b.frameBody(P.now);
+        while (timers.length && timers[0].at <= P.now) { timers.shift().fn(); await new Promise((r) => setImmediate(r)); }
+      }
+      return (P.pictures || 0) - was;
+    };
+    P.moves = () => sent.filter((m) => m.step === 'rate').map((m) => m.to).join();
+    P.choose('auto');
+    return P;
+  }
+  let P = game(), b = P.b;
+  ok(b.picRate === 40 && await P.go(60) <= 60 && P.sent.filter((m) => m.n).length <= 2, 'a still scene: at most one picture a second, and the counter rests', P.sent.length);
+  const t0 = b.t; b.playing = true;
+  const drawn = await P.go(60);
+  ok(Math.abs(drawn - 2400) <= 2 && P.moves() === '', 'playing at 40, the game at 45: it stays', [drawn, P.moves()]);
+  ok(Math.abs(b.t - t0 - 60) < 0.1, 'the battle clock keeps its speed', b.t - t0);
+  ok(P.sent.filter((m) => m.n).every((m) => m.quiet), 'the readout off: no span wants a line of the log');
+  P.game.fps = () => 110; await P.go(12);
+  ok(P.moves() === '60' && await P.go(10) === 600, 'clear room: every picture', P.moves());
+  { const i = P.sent.findIndex((m) => m.step === 'rate'), next = P.sent[i + 1]; ok(next.step === 'live' && next.at - P.sent[i].at < 40, 'the span that saw the change is closed at once', next); }
+  P.game.fps = HIS; await P.go(4);
+  ok(P.moves() === '60,40' && b.picRate === 40, 'the game behind: back within seconds', P.moves());
+  b.renderer.domElement.width = 1920; await P.go(0.1);
+  ok(b.autoRate.fresh && !Object.keys(b.autoRate.fails).length && b.picRate === 40, 'another picture size: judged from the start');
+  // Measure: nothing of the counter runs beside it, and the rate waits
+  b.costRun = { frame: () => 'draw', part() {} }; let n = P.sent.length; P.game.fps = () => 14;
+  ok(await P.go(30) === 1800 && P.sent.slice(n).map((m) => m.step).join() === 'stop' && b.picRate === 40, 'Measure: every picture, the counter silent', P.sent.slice(n));
+  b.costRun = null; await P.go(12);
+  ok(b.picRate === 15, 'after it the rule goes on, down to the last step', P.moves());
+  // the mod stops answering: from the last step back to 40, whatever its old file says
+  P.game.silent = true; await P.go(12);
+  ok(b.picRate === 40, 'old answers only: 40 again', P.moves());
+  // the page hidden: no frames; the counter told, the old span's answer is nobody's, and it goes on when the page is back
+  P = game(); b = P.b; b.playing = true; P.game.fps = () => 14; await P.go(2.2); b.costLive.stop('the page was hidden'); P.now += 600000; n = P.sent.length;
+  ok(await P.go(1) > 0 && P.moves() === '' && P.sent[n].step === 'live' && P.sent[n].n === 0, 'back from hidden: a new count, nothing learnt of the time between', P.sent.slice(n));
+  // the game not in front, a rate chosen by hand, outside the game
+  P = game({ fps: () => 9, front: false }); P.b.playing = true; await P.go(60); ok(P.b.picRate === 40 && P.moves() === '', 'the game not in front: nothing learnt');
+  P = game({ fps: () => 14 }); P.b.playing = true; P.choose('30'); ok(await P.go(10) === 300 && !P.sent.length, 'a rate chosen by hand stays, no counter');
+  P.b.host.canSend = () => false; P.choose('auto'); ok(await P.go(10) === 600 && !P.sent.length && !P.b.autoRate, 'outside the game: every picture');
+}
+auto().then(() => process.stdout.write('test_render_on_demand: ok (' + checks + ' checks)\n'), (e) => { console.error(e); process.exit(1); });

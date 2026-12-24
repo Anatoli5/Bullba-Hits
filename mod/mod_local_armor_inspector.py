@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.73'
+VERSION = '1.74'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -720,6 +720,16 @@ class Writer(object):
             if self.export_thread.is_alive(): LOG.warning('HTML exporter still draining at shutdown')
 
 
+def game_in_front():
+    """Whether the game is the window in front, None: not known. The client's own Windowing.isWindowAccessible (2.4.2.2: the
+    battle's highlights log a client without focus by it); that it goes with the frames the game saves in the background
+    is a guess, not seen in the game."""
+    try:
+        import Windowing
+        return bool(Windowing.isWindowAccessible())
+    except Exception: return None
+
+
 def hangar_fitted(vehicle):
     """The directive and the consumables mounted on the garage's vehicle (BACKLOG 102): the page's Current of the player's
     own vehicle counts them. The descriptor packs the equipment but neither of these. The gui Vehicle (2.4.1.1 bytecode,
@@ -1177,7 +1187,7 @@ class Recorder(object):
             from local_armor_inspector.cost_run import FrameRun
             self.cost_frames = FrameRun(lambda fn: BigWorld.callback(0, fn),
                                         lambda row: self.writer.put_export('playbackReport', row),
-                                        lambda: bool(getattr(self, 'in_battle', False)))
+                                        lambda: bool(getattr(self, 'in_battle', False)), front=game_in_front)
         if report.get('step') == 'begin' and report.get('phase') == 0:
             import BigWorld
             def state(name):
@@ -2420,6 +2430,10 @@ def fini():
         # The open window's trace (blue window, 03.10): its listeners and wrappers leave the client's objects.
         presentation.close_window_trace()
     except Exception: LOG.exception('Page export command cleanup failed')
+    try:
+        from local_armor_inspector import presentation
+        presentation.close_hangar()
+    except Exception: LOG.exception('Hangar behind the full screen: cleanup failed')
     if _uploads is not None:
         try: _uploads.stop()
         except Exception: LOG.exception('Page upload thread stop failed')

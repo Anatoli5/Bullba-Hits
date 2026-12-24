@@ -65,6 +65,9 @@ ok(!('sw-far' in read({ v: 10, fogLook: null, values: { 'sw-far': false } })) &&
 // version 12 (22.12): object detail off by default - 1.70's stored one goes, a later one stays; the far forest's switch became its density
 { const a = read({ v: 11, fogLook: null, values: { 'rng-detail': '100', 'sw-far-flora': false } }), b = read({ v: 11, fogLook: null, values: { 'sw-far-flora': true } }), c = read({ v: 12, fogLook: null, values: { 'rng-detail': '100', 'rng-far-flora': '40' } });
   ok(!('rng-detail' in a) && a['rng-far-flora'] === '0' && !('sw-far-flora' in a) && !('rng-far-flora' in b) && c['rng-detail'] === '100' && c['rng-far-flora'] === '40', 'version 12: object detail, the far forest'); }
+// version 13 (23.12): 1.73 wrote its default 60 pictures a second with every save - not a choice, dropped once; 40 and 30 were chosen
+{ const rate = (v, x) => read({ v, fogLook: null, values: { 'sel-rate': x } })['sel-rate'];
+  ok(rate(12, '60') === undefined && rate(12, '40') === '40' && rate(12, '30') === '30' && rate(13, '60') === '60' && rate(13, 'auto') === 'auto', 'version 13: a stored 60 of 1.73 is not a choice'); }
 ok(read(null) === null && read({ v: 5 }) === null, 'no box, no values');
 const stored = { v: 5, values: { 'sw-smooth-cam': false } }; read(stored);
 ok(stored.values['sw-smooth-cam'] === false, 'the parsed box itself is not changed');
@@ -426,7 +429,9 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     const taken = !!tag && (NAMED.indexOf(id) >= 0 || (inside.indexOf(tag) >= 0 && !/data-mod-setting|data-shared-setting/.test(tag)));
     ok(n === 1 && taken, id + ': on the page once, one of the store\'s controls', { n, tag });
   }
-  ok(/version: 12,/.test(pb), 'the store\'s version 12 (22.12: object detail off by default, the far forest\'s density)');
+  ok(/version: 13,/.test(pb), 'the store\'s version 13 (23.12: pictures a second by itself)');
+  ok(/<select id="sel-rate"><option value="auto" selected>/.test(html) && ['60', '40', '30'].every((v) => html.includes('<option value="' + v + '">' + v + '</option>')), 'pictures a second: auto by default, 60, 40, 30');
+  ok(/data-in-game hidden><label title="Hangar behind full screen&#10;/.test(html) && /<select id="sel-hangar"><option value="on" selected>drawn<\/option><option value="off">not drawn<\/option>/.test(html), 'the hangar behind the full screen: in the game only, drawn by default');
   ok(/data-mod-setting/.test(tagOf('replay-limit-on')) && /data-mod-setting/.test(tagOf('replay-limit')) && /data-shared-setting/.test(tagOf('impact-color')) &&
     inside.indexOf(tagOf('impact-color')) > 0 && inside.indexOf(tagOf('replay-limit')) > 0, 'the mod\'s replay limit and the shared impact colour: still in Settings, still outside the store');
   // the blocks, in this order, each with its heading and its controls
@@ -434,7 +439,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     ['set-camera', 'Camera and shot view', ['mouse-smoothing', 'sv-shell-clock', 'impact-color', 'rng-sv-gear-bright', 'rng-sv-gear-alpha', 'rng-sv-gear-fill']],
     ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-mini', 'sw-last', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
     ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-grain', 'rng-grain', 'rng-water', 'sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside']],
-    ['set-load', 'Load', ['sw-cost', 'sel-picture', 'sel-full-by', 'sel-rate', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sel-crowns', 'rng-detail', 'sw-decals', 'sel-extent', 'sw-far', 'rng-far-flora']],
+    ['set-load', 'Load', ['sw-cost', 'sel-picture', 'sel-full-by', 'sel-hangar', 'sel-rate', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sel-crowns', 'rng-detail', 'sw-decals', 'sel-extent', 'sw-far', 'rng-far-flora']],
     ['set-surroundings', 'Surroundings', ['sel-fog-look', 'sel-sky', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
     ['set-panels', 'Panels', ['rng-panel-a', 'rng-tile-k', 'rng-flag-a', 'rng-flag-s', 'flag-side', 'ui-style']],
     ['set-replays', 'Replays', ['replay-limit-on', 'replay-limit']]];

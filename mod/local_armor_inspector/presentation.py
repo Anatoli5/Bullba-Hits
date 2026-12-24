@@ -10,7 +10,7 @@ import os
 import re
 import time
 from urllib import pathname2url
-from . import outside, picture_size
+from . import hangar_draw, outside, picture_size
 
 LOG = logging.getLogger('local.armor_inspector')
 _limits = {}
@@ -49,7 +49,8 @@ def command_page(command):
 ACTIONS = ('busy', 'sweepStart', 'sweepStop', 'open', 'windowSize', 'follow', 'prepareBattle', 'playback', 'mapRaw',
            'playbackReport', 'replayKeep', 'replayLimit', 'replayRetire', 'prioritise', 'exportTtx', 'exportVehicle',
            'openReplays', 'openHits', 'replayFiles', 'replayBrowse', 'playbackVehicles', 'fullscreen', 'viewState',
-           'upload', 'uploadStatus', 'uploadReport', 'uploadListen', 'openOutside', 'pictureSize', 'fullScreenBy')
+           'upload', 'uploadStatus', 'uploadReport', 'uploadListen', 'openOutside', 'pictureSize', 'fullScreenBy',
+           'hangarDrawn')
 _window_request = None
 # Page -> mod uploads (BACKLOG 131, stage 0; page_upload.py): put(kind, payload) and status(upload id) of the upload thread.
 _upload_put = None
@@ -453,6 +454,7 @@ def _handle_web_command(command, ctx):
     'openOutside' (23.12): a page the game's browser gives no WebGL asks to be opened outside the game ('page').
     'pictureSize' (23.12): the replay player's picture in percent of each side ('percent', picture_size.SHARES).
     'fullScreenBy' (23.12, a trial): which of the game's two views shows the player's full screen ('by', FULL_SCREENS).
+    'hangarDrawn' (23.12): whether the game draws its hangar behind the full-screen view ('on', hangar_draw.py).
     None of them may cost the game thread more than a flag (a resize goes out on the next tick).
     """
     received, started = time.time(), _CLOCK()
@@ -509,6 +511,14 @@ def _handle_web_command(command, ctx):
                 return
             if by != view_screen(): _full['new_failed'] = False     # chosen anew: tried anew
             remember_view(screen=str(by))
+            return
+        if action == 'hangarDrawn':
+            drawn = command_value(command, 'on')
+            if not isinstance(drawn, bool):
+                _warn_once('hangar-drawn', 'Bullba Hits page command: hangar drawn or not in %r', drawn)
+                return
+            remember_view(hangar='drawn' if drawn else 'off')
+            _hangar.choose()
             return
         if action == 'follow':
             set_page_follows(getattr(command, 'on', None) is True)
@@ -735,7 +745,7 @@ def web_handlers():
             # player opened (BACKLOG 104).
             battleId = Field(type=basestring)
             # 'windowSize': the step of the window's size (0 full screen .. WINDOW_STEPS - 1); 'follow': whether the page
-            # browses vehicles, so the hangar's choice may point it at another (BACKLOG 94).
+            # browses vehicles, so the hangar's choice may point it at another (BACKLOG 94); 'hangarDrawn' (23.12) takes it too.
             step = Field(type=int)
             on = Field(type=bool)
             # 'pictureSize' (23.12): the replay player's picture, percent of each side
@@ -1521,16 +1531,18 @@ VIEW_MODES = ('window', 'full')
 # 'screen' (23.12): which of the client's views the player's full screen opens in - 'old', the frameless view above, or 'new',
 # the trial's (new_view_opens below)
 FULL_SCREENS = ('old', 'new')
+# 'hangar' (23.12): whether the game draws its hangar behind a full-screen view (hangar_draw.py)
+HANGAR = ('drawn', 'off')
 # None: not read yet. 'picture' (23.12): the player's picture size in percent (picture_size.py), told by the page's Settings and
 # kept here too, so the first picture of the next open has it already
 _view = None
 
 
 def view_kept():
-    """{'mode', 'picture', 'screen'} as remembered, 'window', 100 and 'old' when none or unreadable."""
+    """{'mode', 'picture', 'screen', 'hangar'} as remembered, 'window', 100, 'old' and 'drawn' when none or unreadable."""
     global _view
     if _view is None:
-        _view = {'mode': 'window', 'picture': 100, 'screen': 'old'}
+        _view = {'mode': 'window', 'picture': 100, 'screen': 'old', 'hangar': 'drawn'}
         try:
             if os.path.isfile(VIEW_MODE_FILE):
                 with open(VIEW_MODE_FILE, 'rb') as handle: stored = json.loads(handle.read(4096).decode('utf-8'))
@@ -1538,6 +1550,7 @@ def view_kept():
                     if stored.get('mode') in VIEW_MODES: _view['mode'] = stored['mode']
                     if stored.get('picture') in picture_size.SHARES: _view['picture'] = stored['picture']
                     if stored.get('screen') in FULL_SCREENS: _view['screen'] = str(stored['screen'])
+                    if stored.get('hangar') in HANGAR: _view['hangar'] = str(stored['hangar'])
         except Exception as error:
             LOG.warning('Bullba Replays: %s unreadable (%s: %s); the window mode is used', VIEW_MODE_FILE, type(error).__name__, error)
     return _view
@@ -1552,12 +1565,20 @@ def view_picture(): return view_kept()['picture']
 def view_screen(): return view_kept()['screen']
 
 
+_hangar = hangar_draw.HangarDraw(lambda: view_kept()['hangar'] == 'off')
+
+
+def close_hangar():
+    """The mod goes: the hangar is the game's again."""
+    _hangar.close()
+
+
 def remember_view_mode(mode):
     if mode in VIEW_MODES: remember_view(mode=mode)
 
 
 def remember_view(**changed):
-    """The viewer's 'mode', 'picture' or 'screen' as it is from now on, written when it changed."""
+    """The viewer's 'mode', 'picture', 'screen' or 'hangar' as it is from now on, written when it changed."""
     kept = view_kept()
     if all(kept[key] == value for key, value in changed.items()): return
     kept.update(changed)
@@ -1883,9 +1904,11 @@ def fullscreen_stood(view):
     close_window(window)
     close_other(window)         # the other page's window too (BACKLOG 118)
     LOG.info('%s full screen: the %s view stands, the window closed', WINDOW_TITLES[window], 'game\'s new' if is_new_view(view) else 'frameless')
+    _hangar.stands(view)
 
 
 def fullscreen_gone(view):
+    _hangar.gone(view)      # first: whatever fails below, the hangar is the game's again
     new_view_over(view)
     if _full['view'] is not view: return
     _full['view'] = None

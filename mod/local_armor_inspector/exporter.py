@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.73'
+VERSION = '1.74'
 # A resource the page's map build asks for by name (request_map_raw 'need'), and the most of them in one asking.
 MAP_RESOURCE = re.compile(r'^[0-9a-z_][0-9a-z_ .()&+\'/-]{1,250}\Z')
 MAP_NEED_MOST = 2000
@@ -6114,10 +6114,13 @@ class Exporter(object):
         if payload.get('kind') == 'cost':
             # 23.12 (BACKLOG 244): one phase of the page's cost run with the game's own frames (cost_run.FrameRun); the last
             # one brings every phase's game figures for the page's table (data/cost-run.js); or a span of the cost readout
+            if payload.get('step') == 'rate':
+                LOG.info('%s', cost_run.rate_line(payload))
+                return 'none'
             if payload.get('step') == 'live':
-                LOG.info('%s', cost_run.live_line(payload))
+                if payload.get('quiet') is not True: LOG.info('%s', cost_run.live_line(payload))
                 write_data(os.path.join(self.folder, 'data', cost_run.LIVE_NAME), cost_run.LIVE_KEY,
-                           {'run': payload.get('run'), 'n': payload.get('n'), 'game': payload.get('game')})
+                           {'run': payload.get('run'), 'n': payload.get('n'), 'game': payload.get('game'), 'front': payload.get('front')})
                 return 'none'
             LOG.info('%s', cost_run.line(payload))
             if isinstance(payload.get('games'), list):

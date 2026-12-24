@@ -4615,7 +4615,9 @@
   // 23.12 (BACKLOG 244): in the game every new picture of the page costs the game time by its pixels - fewer pixels (the mod
   // resizes the browser's picture: presentation.fit_pictures; the page sees it as its pixel ratio, followRatio) and fewer
   // pictures (frameBody). Only there: outside the game the rows are not shown and neither does anything
-  var picRate = 60, picFrame = 0;
+  // 'auto' (23.12, the default in the game): the rate goes by the game's own frames a second (cost-run.js AutoRate), heard
+  // over the readout's counter (costLive), which then runs with the readout off too - only while something moves
+  var picRate = 60, picFrame = 0, autoRate = null, AUTO_REST = 3000;
   $('sel-picture').onchange = function () {
     if (host.canSend()) host.send('bullba_hits', { action: 'pictureSize', percent: +this.value }).catch(function (e) { console.warn('Bullba Hits pictureSize failed: ' + e.message); });
   };
@@ -4623,7 +4625,28 @@
   $('sel-full-by').onchange = function () {
     if (host.canSend()) host.send('bullba_hits', { action: 'fullScreenBy', by: this.value }).catch(function (e) { console.warn('Bullba Hits fullScreenBy failed: ' + e.message); });
   };
-  $('sel-rate').onchange = function () { picRate = host.canSend() ? +this.value : 60; };
+  // what stands behind the full screen (presentation.py, hangar_draw.py): the game's hangar drawn as always, or not
+  $('sel-hangar').onchange = function () {
+    if (host.canSend()) host.send('bullba_hits', { action: 'hangarDrawn', on: this.value !== 'off' }).catch(function (e) { console.warn('Bullba Hits hangarDrawn failed: ' + e.message); });
+  };
+  $('sel-rate').onchange = function () {
+    autoRate = host.canSend() && this.value === 'auto' ? new BullbaCostRun.AutoRate() : null;
+    picRate = !host.canSend() ? 60 : autoRate ? autoRate.rate : +this.value;
+    costLive.cut();
+  };
+  // the automatic rate judges one view: another picture size or full screen is judged from the start
+  function rateView() {
+    var c = renderer.domElement;
+    if (autoRate.see(c.width + 'x' + c.height + (fullOn() ? ' full' : ''))) { picRate = autoRate.rate; costLive.cut(); }
+  }
+  // an answer of the mod's counter; a changed rate is one line of game.log
+  function rateHear(game, span, front) {
+    var move = autoRate && autoRate.hear(performance.now(), game, span, front);
+    if (!move) return;
+    picRate = move.to; costLive.cut();
+    var c = renderer.domElement;
+    costSend({ step: 'rate', from: move.from, to: move.to, why: move.why, fps: game ? game.fps : null, w: c.width, h: c.height });
+  }
   $('sw-cost').onchange = function () { costOn = this.checked; $('cost').hidden = !costOn; gpuHist.length = costCpu.length = 0; brStack(); };
   function brStack() {
     var h = $('br-stack').offsetHeight;
@@ -5448,7 +5471,9 @@
     dragFrame(now);
     keyMove(dt);
     if (playing) sendBusy();
-    costLive.frame(now, gap, costOn && !costRun && !benchBusy && !!battle && host.canSend());
+    if (autoRate) rateView();
+    costLive.frame(now, gap, (costOn || !!autoRate && now - lastChangeAt < AUTO_REST) && !costRun && !benchBusy && !!battle && host.canSend(),
+      !autoRate ? BullbaCostRun.BEAT : autoRate.trial ? BullbaCostRun.TRIAL_BEAT : BullbaCostRun.AUTO_BEAT, !costOn);
     var way = costRun ? costRun.frame(now, gap) : 'draw';   // the cost run: what this frame does
     if (way !== 'draw') { costStand(way); return; }   // the scene, the clock and the lists all held
     // fewer pictures a second (Settings > Load): the clock, the camera's motion and the input above went on, the picture waits
@@ -5647,6 +5672,7 @@
     var gp = gpuHist.map(function (x) { return x[1]; }), gc = groundCost(), mb = function (b) { return (b / 1048576).toFixed(2) + ' MB'; };
     $('c-int').textContent = quant(iv, 0.5).toFixed(1) + ' / ' + quant(iv, 0.95).toFixed(1) + ' ms';
     $('c-scene').textContent = now - lastChangeAt > 500 ? 'still, not drawn' : cp.length + ' pictures / s';
+    $('c-rate').textContent = picRate + (autoRate ? ' (auto)' : '');
     $('c-cpu').textContent = cp.length ? quant(cp, 0.5).toFixed(2) + ' / ' + quant(cp, 0.95).toFixed(2) + ' ms' : '-';
     $('c-input').textContent = inputDelays.length ? quant(inputDelays, 0.5).toFixed(1) + ' / ' + quant(inputDelays, 0.95).toFixed(1) + ' ms (' + inputDelays.length + ')' : 'no input yet';
     $('c-gpu').textContent = !timerExt ? 'not available here' : (gp.length ? quant(gp, 0.5).toFixed(2) + ' / ' + quant(gp, 0.95).toFixed(2) + ' ms' : 'waiting');
@@ -5658,8 +5684,9 @@
   }
 
   // THE READOUT'S RUNNING FIGURES (23.12, the user: all the time, not one fixed moment): while it is on in the game, a line of
-  // game.log every 3 s with the game's own frames and what the view was (cost-run.js Live, the mod's cost_run.py), and the
-  // game's frames a second in the readout, read back from the mod's file. Not during the cost run; the mod ends it in a battle
+  // game.log every 3 s (1.5 s with the automatic rate) with the game's own frames and what the view was (cost-run.js Live, the
+  // mod's cost_run.py), and the game's frames a second in the readout, read back from the mod's file. The automatic rate
+  // hears the same answers, without the lines while the readout is off. Not during the cost run; the mod ends it in a battle
   function vehiclesInSight() { return vehicles.filter(function (v) { return v.visible; }).length; }
   function costSend(msg) {
     if (host.canSend()) host.send('bullba_hits', { action: 'playbackReport', report: Object.assign({ kind: 'cost', map: battle && battle.meta.map, full: fullOn(), by: FULL_NEW ? 'new' : 'old' }, msg) }).catch(function () {});
@@ -5668,7 +5695,7 @@
   // degrees: from north to the east, up), what was drawn. No distance where no orbit holds the camera
   function costView() {
     var c = renderer.domElement, r = renderer.info.render, p = camera.position, d = camera.getWorldDirection(new T.Vector3()), n1 = function (v) { return +v.toFixed(1); };
-    return { w: c.width, h: c.height, pageW: window.innerWidth, pageH: window.innerHeight, picture: FULL_NEW ? 100 : +$('sel-picture').value, rate: picRate,
+    return { w: c.width, h: c.height, pageW: window.innerWidth, pageH: window.innerHeight, picture: FULL_NEW ? 100 : +$('sel-picture').value, rate: picRate, auto: !!autoRate,
       x: n1(p.x), y: n1(p.y), z: n1(-p.z), dist: fp || camHeld ? null : n1(cam.dist), yaw: n1(Math.atan2(d.x, -d.z) * 180 / Math.PI), pitch: n1(Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI),
       tris: r.triangles, calls: r.calls, vehicles: vehiclesInSight() };
   }
@@ -5676,7 +5703,7 @@
     read: function () {
       return loadData('data/cost-live.js', 'costLive').then(function (v) { [].forEach.call(document.head.querySelectorAll('script[src*="cost-live.js"]'), function (s) { s.remove(); }); return v; });
     },
-    show: function (g) { $('c-game').textContent = g ? g.fps.toFixed(1) : '-'; } });
+    show: function (g, span, front) { $('c-game').textContent = g ? g.fps.toFixed(1) : '-'; if (span) rateHear(g, span, front); } });
   window.addEventListener('pagehide', function () { costLive.stop('the page closed'); });
   document.addEventListener('visibilitychange', function () { if (document.hidden) costLive.stop('the page was hidden'); });
 
@@ -7246,11 +7273,14 @@
     // client delay switch (the delay is always on; a stored "off" must not turn it off) are dropped from what was stored, so no stored value of theirs
     // is ever read (the store restores only the page's controls anyway; this makes it hold for any later control too);
     // 29.11 after 1.44 the horizon haze slider too
+    // 23.12, version 13: pictures a second goes by itself in the game ("auto"); 1.73 stored its default 60 with every save,
+    // which cannot be told from a choice - dropped once; a 40 or 30 was chosen and stays
+    if (v && !(box.v >= 13) && v['sel-rate'] === '60') { v = Object.assign({}, v); delete v['sel-rate']; }
     if (v) { v = Object.assign({}, v); Object.keys(v).forEach(function (k) { if (/^ly-/.test(k) || k === 'rng-marker-a' || k === 'sw-destr' || k === 'sw-delay' || k === 'rng-sky-haze') delete v[k]; }); }
     return v;
   }
   // end settingsRead
-  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 12,
+  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 13,
     read: settingsRead,
     extra: function () { var o = surroundSets ? { sets: surroundSets } : {}; o.fogLook = fogLooks.wanted(); return o; },
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here

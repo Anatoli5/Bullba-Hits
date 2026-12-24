@@ -15,9 +15,10 @@
    (nothing at all); inside a drawn frame
    run.part('shadows'), run.part('view'), run.part(null) at its end; run.stop(why).
    Two more, for the page in the game (23.12): picks - which page frames draw the scene when fewer pictures a second are
-   chosen (Settings > Load), and Live - the running figures of the cost readout, a span every BEAT ms:
+   chosen (Settings > Load), and Live - the running figures for the cost readout and the automatic rate, a span every BEAT ms:
    BullbaCostRun.Live(o) -> live; o: id() a new run's word, send(msg) to the mod (its step 'live', cost_run.py), later(fn, ms),
-   facts() the view's figures at the span's end, read() -> Promise of the mod's answer { run, n, game }, show(game or null).
+   facts() the view's figures at the span's end, read() -> Promise of the mod's answer { run, n, game, front }, show(game or
+   null, the span it belongs to or null, front). AutoRate - the pictures a second by the game's own frames ("auto").
    Every page frame live.frame(now, gap, on); live.drew() a picture drawn; live.moved(ms) an interval of the pointer's
    samples in a drag; live.stop(why). */
 (function (root) {
@@ -61,37 +62,118 @@
   function viewWords(full, fresh) { return !full ? 'window' : fresh ? 'full screen new view' : 'full screen'; }
 
   // whether page frame `n` (counted one by one) draws the scene at `rate` pictures a second of the browser's 60: evenly, 40 =
-  // two of three, 30 = every second one. A page frame that itself took as long as a picture may (gap, ms) always does
+  // two of three, 30 = every second one, 20 a third, 15 a fourth. A page frame that itself took as long as a picture may (gap, ms) always does
   function picks(n, rate, gap) {
     return !(rate < 60) || gap >= 1000 / rate - 1 || Math.floor((n + 1) * rate / 60) > Math.floor(n * rate / 60);
   }
 
-  // BEAT: ms a span; READ: the mod's file looked at so long after a span was sent
-  var BEAT = 3000, READ = 1000;
-  function Live(o) { this.o = o; this.run = null; }
-  Live.prototype.frame = function (now, gap, on) {
+  // THE AUTOMATIC RATE (23.12): which of RATES the page draws at, judged by spans of Live in which the scene moved all the
+  // time. No word of why the game is slow: only that it shows fewer frames than the page sends it pictures.
+  //  * down one step: the game under BEHIND of the pictures sent in two spans running, or under FAR in one
+  //  * up one step, a trial: two spans running with clear room - the game's frames at ROOM_UP (above START) or ROOM_BACK (up
+  //    to START) times the next rate, or even frames (a game held at a limit of its own, 60 say, never shows more). TRIED
+  //    spans must hold the new rate; the first that does not leads back at once
+  //  * a rate that failed is tried again after WAIT_BACK / WAIT_UP ms, twice as long after each failure, WAIT_MAX at most
+  //  * the game not in front: nothing is learnt; where the mod cannot tell, frames as few as ASLEEP are taken for that
+  //  * no figures: MISSED times running (a trial above START: once) and START holds again
+  //  * another picture size or full screen (see): everything from the start
+  // Measured (outputs/igb-delivery-2026-12-23, A5, A6): 2560x1440 42-50 game frames/s at 40 pictures, 18-22 at 60; 2355x1101
+  // 64-73 at 40, 38-57 at 60; about 9 when the game is not in front. The numbers below are ours, set to stand apart from those
+  var RATES = [60, 40, 30, 20, 15], START = 40, BEHIND = 0.9, FAR = 0.6, HOLDS = 0.95, ROOM_UP = 1.25, ROOM_BACK = 1.1, EVEN = 1.25,
+    MOVED = 0.8, TRIED = 2, MISSED = 3, ASLEEP = 12, WAIT_UP = 60000, WAIT_BACK = 20000, WAIT_MAX = 900000, PROVEN = 300000;
+  function AutoRate() { this.key = null; this.begin(); }
+  AutoRate.prototype.begin = function () {
+    this.rate = START; this.trial = null; this.low = this.room = this.missed = 0; this.fails = {}; this.after = {}; this.since = null; this.fresh = true;
+  };
+  // the view drawn now, a word for its size and full screen: true when it is another one
+  AutoRate.prototype.see = function (key) {
+    if (key === this.key) return false;
+    this.key = key; this.begin(); return true;
+  };
+  AutoRate.prototype.go = function (to, now, why) {
+    var from = this.rate;
+    this.rate = to; this.since = now; this.low = this.room = 0;
+    return { from: from, to: to, why: why };
+  };
+  AutoRate.prototype.failed = function (rate, now) {
+    var n = this.fails[rate] = (this.fails[rate] || 0) + 1;
+    this.after[rate] = now + Math.min(WAIT_MAX, (rate > START ? WAIT_UP : WAIT_BACK) * Math.pow(2, n - 1));
+  };
+  // one answer of the mod (game: its figures or null) to a span ({ pageFps, pics }): { from, to, why } when the rate changes
+  AutoRate.prototype.hear = function (now, game, span, front) {
+    if (front === false) { this.low = this.room = 0; return null; }
+    if (!game || !(game.fps > 0)) {
+      if (++this.missed < (this.trial && this.rate > START ? 1 : MISSED)) return null;
+      this.trial = null; this.missed = 0;
+      return this.rate === START ? null : this.go(START, now, 'no figures of the game');
+    }
+    this.missed = 0;
+    if (front !== true && game.fps < ASLEEP) return null;
+    var sent = Math.min(this.rate, span.pageFps), at = RATES.indexOf(this.rate), next = RATES[at - 1], trial = this.trial;
+    if (!(span.pics >= MOVED * sent)) return null;       // the scene stood for a part of it: says nothing of this rate
+    if (this.fresh) { this.fresh = false; return null; }   // a view's first seconds: still settling
+    if (trial) {
+      if (game.fps >= HOLDS * sent) { if (++trial.ok >= TRIED) this.trial = null; return null; }
+      this.trial = null; this.failed(this.rate, now);
+      return this.go(trial.from, now, 'the game did not keep up');
+    }
+    if (game.fps < BEHIND * sent) {
+      this.room = 0;
+      var to = RATES.filter(function (r) { return r < sent - 1; })[0];
+      if (to === undefined || ++this.low < 2 && game.fps >= FAR * sent) return null;
+      if (this.since !== null && now - this.since >= PROVEN) this.fails[this.rate] = 0;   // it had held for long: judged anew
+      this.failed(this.rate, now);
+      return this.go(to, now, 'the game falls behind');
+    }
+    this.low = 0;
+    if (next === undefined) return null;
+    var room = game.fps >= next * (next > START ? ROOM_UP : ROOM_BACK) || game.fps >= HOLDS * next && game.p95 <= EVEN * game.p50;
+    this.room = room && span.pageFps >= BEHIND * next ? this.room + 1 : 0;
+    if (this.room < 2 || now < (this.after[next] || 0)) return null;
+    this.trial = { from: this.rate, ok: 0 };
+    return this.go(next, now, 'the game has room');
+  };
+
+  // BEAT: ms a span; AUTO_BEAT, TRIAL_BEAT: with the automatic rate, and while it tries a higher one; READ: the mod's file
+  // looked at so long after a span was sent
+  var BEAT = 3000, AUTO_BEAT = 1500, TRIAL_BEAT = 1000, READ = 500;
+  function Live(o) { this.o = o; this.run = null; this.era = 0; }
+  // what the page draws by has changed: the span open now ends at the next frame and is nobody's, as are the answers still out
+  Live.prototype.cut = function () { this.era++; };
+  // quiet: no log line of the span is wanted (the automatic rate alone)
+  Live.prototype.frame = function (now, gap, on, beat, quiet) {
     if (!on) { this.stop('the readout rests'); return; }
-    if (this.run === null) { this.run = this.o.id(); this.n = 0; this.o.send({ step: 'live', run: this.run, n: 0 }); this.open(now); return; }
+    var whole = this.of === this.era;
+    if (this.run === null) { this.run = this.o.id(); this.n = 0; this.spans = {}; this.o.send({ step: 'live', run: this.run, n: 0, quiet: !!quiet }); this.open(now); return; }
     this.gaps.push(gap);
-    if (now - this.since < BEAT) return;
+    if (whole && now - this.since < (beat || BEAT)) return;
     var self = this, run = this.run, sum = this.gaps.reduce(function (a, b) { return a + b; }, 0);
     this.n++;
-    this.o.send(Object.assign({ step: 'live', run: run, n: this.n, pageFps: r2(1000 * this.gaps.length / sum), pics: r2(1000 * this.drawn / sum),
-      moves: this.moves.length, moveP50: r2(quant(this.moves, 0.5)), moveP95: r2(quant(this.moves, 0.95)), moveMax: r2(quant(this.moves, 1)) }, this.o.facts()));
+    var span = Object.assign({ step: 'live', run: run, n: this.n, quiet: !!quiet || !whole, pageFps: r2(1000 * this.gaps.length / sum), pics: r2(1000 * this.drawn / sum),
+      moves: this.moves.length, moveP50: r2(quant(this.moves, 0.5)), moveP95: r2(quant(this.moves, 0.95)), moveMax: r2(quant(this.moves, 1)) }, this.o.facts());
+    this.o.send(span);
+    delete this.spans[this.n - 2];
+    this.spans[this.n] = { span: span, era: this.of };
     this.open(now);
+    if (!whole) return;
     this.o.later(function () {
       if (self.run !== run) return;
-      // an answer to one of the last two spans; an older one: the mod is behind or silent
-      function told(v) { if (self.run === run) self.o.show(v && v.run === run && self.n - v.n < 2 ? v.game : null); }
+      // an answer to one of the last two spans; an older one: the mod is behind or silent. Its span is handed on once
+      function told(v) {
+        if (self.run !== run) return;
+        if (!(v && v.run === run && self.n - v.n < 2)) { self.o.show(null, {}); return; }
+        var of = self.spans[v.n]; delete self.spans[v.n];
+        self.o.show(v.game, of && of.era === self.era ? of.span : null, v.front);
+      }
       self.o.read().then(told, function () { told(null); });
     }, READ);
   };
-  Live.prototype.open = function (now) { this.since = now; this.gaps = []; this.moves = []; this.drawn = 0; };
+  Live.prototype.open = function (now) { this.since = now; this.of = this.era; this.gaps = []; this.moves = []; this.drawn = 0; };
   Live.prototype.drew = function () { if (this.run !== null) this.drawn++; };
   Live.prototype.moved = function (ms) { if (this.run !== null) this.moves.push(ms); };
   Live.prototype.stop = function (why) {
     if (this.run === null) return;
-    this.o.send({ step: 'stop', run: this.run, why: why }); this.run = null; this.o.show(null);
+    this.o.send({ step: 'stop', run: this.run, why: why }); this.run = null; this.o.show(null, null);
   };
 
   function Run(o) {
@@ -254,7 +336,7 @@
     }) };
   }
 
-  var api = { PHASES: PHASES, SETTLE: SETTLE, MEASURE: MEASURE, STALL: STALL, SETTLE_MAX: SETTLE_MAX, DRAIN: DRAIN, SPAN: SPAN, BEAT: BEAT, READ: READ, picks: picks, areas: areas, viewWords: viewWords, Live: Live, Run: Run, quant: quant, figures: figures, conclusion: conclusion, table: table };
+  var api = { PHASES: PHASES, SETTLE: SETTLE, MEASURE: MEASURE, STALL: STALL, SETTLE_MAX: SETTLE_MAX, DRAIN: DRAIN, SPAN: SPAN, BEAT: BEAT, AUTO_BEAT: AUTO_BEAT, TRIAL_BEAT: TRIAL_BEAT, READ: READ, RATES: RATES, START: START, AutoRate: AutoRate, picks: picks, areas: areas, viewWords: viewWords, Live: Live, Run: Run, quant: quant, figures: figures, conclusion: conclusion, table: table };
   root.BullbaCostRun = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

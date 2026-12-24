@@ -95,6 +95,65 @@ function stand(over) {
   ok(count(drawn(40, 0, 6000)) === 4000, 'still two of three after minutes');
   ok(count(drawn(40, 33.4)) === 60 && count(drawn(30, 33.4)) === 60, 'a page slower than the pictures wanted leaves none out');
 }
+// the automatic rate: a game by its measured frames a second at each rate (outputs/igb-delivery-2026-12-23, A5, A6), a span
+// every 1.5 s of motion
+{
+  const play = (A, o) => { // o.fps(rate, s): the game's frames at this rate; o.p95: of its median interval
+    const moves = [];
+    for (let i = 0; i < (o.s || 60) / 1.5; i++) {
+      A.t = (A.t || 0) + 1500;
+      const pageFps = o.page || 60, f = o.fps(A.rate, (i + 1) * 1.5), g = f ? { fps: f, p50: 1000 / f, p95: (o.p95 || 1.6) * 1000 / f } : null;
+      const m = A.hear(A.t, g, { pageFps, pics: o.pics !== undefined ? o.pics : Math.min(A.rate, pageFps) }, 'front' in o ? o.front : true);
+      if (m) moves.push(Object.assign({ at: A.t / 1000 }, m));
+    }
+    return moves;
+  };
+  const auto = () => { const A = new CR.AutoRate(); A.see('2560x1440 full'); return A; };
+  const path_ = (m) => m.map((x) => x.to).join();
+  ok(CR.RATES.join() === '60,40,30,20,15' && new CR.AutoRate().rate === 40, 'the steps; it starts at 40');
+  const big = { 60: 19, 40: 45, 30: 47, 20: 60, 15: 75 };
+  let A = auto(), m = play(A, { fps: (r) => big[r], s: 3600 });
+  ok(!m.length && A.rate === 40, 'his full screen, 45 game frames at 40 pictures: an hour with no change', m);
+  A = auto(); m = play(A, { fps: (r, s) => (r === 40 ? [42.1, 49.5, 45.2, 47.7][(s / 1.5) % 4] : big[r]), s: 600 });
+  ok(!m.length, 'nor with its spans between 42 and 50', m);
+  A = auto(); A.rate = 30; m = play(A, { fps: (r) => big[r], s: 30 });
+  ok(path_(m) === '40' && !A.trial, 'and from 30 it comes back to 40', m);
+  A = auto(); m = play(A, { fps: (r, s) => ({ 60: 49, 40: [63.8, 73.4, 65.7, 67.9][(s / 1.5) % 4], 30: 80 })[r], s: 3600 });
+  ok(!m.length, 'his 2355x1101, 64-73 at 40: no clear room, no try', m);
+  // room at 40, none at 60: straight back, each next try later than the one before
+  A = auto(); m = play(A, { fps: (r) => (r === 60 ? 49 : 90), s: 7200 });
+  const ups = m.filter((x) => x.to === 60).map((x) => x.at), downs = m.filter((x) => x.to === 40).map((x) => x.at), waits = ups.slice(1).map((x, i) => x - downs[i]);
+  ok(ups.length === downs.length && downs.every((d, i) => d - ups[i] === 1.5), 'a rate that does not hold: back at the first span', m.slice(0, 4));
+  ok(waits[0] >= 60 && waits[1] >= 120 && waits[2] >= 240 && waits[3] >= 480 && waits.slice(4).every((w) => w >= 900 && w < 905) && ups.length <= 12, 'tried again after 1, 2, 4, 8, then 15 minutes', waits);
+  ok(A.rate === 40 && A.see('2355x1101') && A.rate === 40 && !Object.keys(A.after).length && !A.see('2355x1101'), 'another picture size: judged from the start, once');
+  // fast games: one with clear room, one held at 60 of its own (its frames even), one held at 30
+  A = auto(); m = play(A, { fps: () => 110, s: 600 });
+  ok(path_(m) === '60' && m[0].at <= 6 && A.rate === 60, 'a fast game: 60 within seconds, and it stays', m);
+  A = auto(); ok(path_(play(A, { fps: () => 59.9, p95: 1.05, s: 600 })) === '60', 'a game held at 60 with even frames too');
+  A = auto(); ok(!play(A, { fps: () => 59.9, p95: 1.6, s: 600 }).length, 'the same 60 unevenly: no clear room');
+  A = auto(); m = play(A, { fps: () => 30, p95: 1.05, s: 3600 });
+  ok(path_(m) === '30', 'a game held at 30: 30, once', m);
+  // slow games
+  A = auto(); m = play(A, { fps: () => 14, s: 3600 });
+  ok(path_(m) === '30,20,15' && m[2].at <= 9, 'a game at 14 whatever the page does: down to the last step in seconds, and no flipping', m);
+  A = auto(); m = play(A, { fps: (r) => ({ 60: 10, 40: 33, 30: 37, 20: 45, 15: 50 })[r], s: 3600 });
+  ok(path_(m) === '30', 'a little behind at 40, steady at 30', m);
+  A = auto(); m = play(A, { fps: (r, s) => (Math.round(s / 1.5) % 10 === 0 ? 30 : 45), s: 600 });
+  ok(!m.length, 'one weak span now and then changes nothing', m);
+  // recovers
+  A = auto(); m = play(A, { fps: (r, s) => (s < 20 ? 12.5 : 110), s: 300 });
+  ok(A.rate === 60 && m.filter((x) => x.to < x.from).length === 3 && m[m.length - 1].at < 120, 'a game that recovers: up again step by step', m);
+  // the game not in front: nothing learnt, whether the mod says so or only its frames do
+  A = auto(); ok(!play(A, { fps: () => 9, front: false, s: 600 }).length && !play(A, { fps: () => 9, front: null, s: 600 }).length && !play(A, { fps: () => 20, front: false, s: 600 }).length && A.rate === 40, 'the game not in front');
+  // figures missing: START again, never stuck low or high
+  A = auto(); play(A, { fps: () => 14, s: 30 }); m = play(A, { fps: () => 0, s: 30 });
+  ok(path_(m) === '40' && m[0].why === 'no figures of the game', 'no figures any more: from 15 back to 40', m);
+  A = auto(); while (A.rate !== 60) play(A, { fps: () => 110, s: 1.5 });
+  ok(path_(play(A, { fps: () => 0, s: 1.5 })) === '40', 'a try at 60 with no answer: back at once');
+  // the scene still for a part of a span: nothing said of the rate; the page itself slower than the rate: judged by what it sent
+  A = auto(); ok(!play(A, { fps: () => 20, pics: 10, s: 600 }).length, 'half a span of motion is not judged');
+  A = auto(); ok(!play(A, { fps: () => 25, page: 25, s: 600 }).length && path_(play(A, { fps: () => 14, page: 25, s: 6 })).startsWith('20'), 'a slow page');
+}
 // the cost readout's running figures: a span every 3 s, the mod's answer shown, silent while the readout rests
 async function live() {
   const sent = [], shown = [], timers = []; let ids = 0, answer = null;
@@ -122,6 +181,21 @@ async function live() {
   const n = shown.length; answer = { run: 'v1', n: 6, game: { fps: 1 } }; await told(); frames(5, false);
   ok(shown.length === n && sent[sent.length - 1].step === 'stop' && sent.filter((x) => x.step === 'stop').length === 1, 'and nothing after it');
   frames(1, true); ok(sent[sent.length - 1].run === 'v2', 'on again: a new run');
+  // the automatic rate's use of it: shorter spans, quiet ones; a cut ends the span at the next frame and drops the answers still out
+  const heard = []; L.o.show = (g, span, front) => heard.push([g, span, front]);
+  const quick = (k) => { for (let i = 0; i < k; i++) { now += 16; L.frame(now, 16, true, 1000, true); L.drew(); } };
+  quick(63); let s = sent[sent.length - 1];
+  ok(s.n === 1 && s.quiet === true, 'a span of the length asked for, quiet', s);
+  answer = { run: 'v2', n: 1, game: { fps: 50 }, front: true }; await told();
+  ok(heard.length === 1 && heard[0][1] === s && heard[0][2] === true, 'the answer with the span it belongs to', heard);
+  quick(63); await told();
+  ok(heard.length === 2 && heard[1][0].fps === 50 && heard[1][1] === null, 'the same answer again: its span is handed on once only');
+  quick(63); answer = { run: 'v2', n: 3, game: { fps: 9 }, front: true }; L.cut(); await told();
+  ok(heard[2][1] === null, 'an answer from before the cut belongs to nobody', heard[2]);
+  const cutAt = sent.length; quick(1); s = sent[sent.length - 1];
+  ok(sent.length === cutAt + 1 && s.quiet && !timers.length, 'the open span ended at the next frame, unread', s);
+  quick(63); answer = { run: 'v2', n: s.n + 1, game: { fps: 44 }, front: true }; await told();
+  ok(heard[3][1] && heard[3][1].n === s.n + 1, 'the next one counts', heard[3]);
 }
 // the page's part: no control the store remembers is written, and one owner of the GPU timer
 {
@@ -145,7 +219,7 @@ async function glue() {
     battle: { meta: { map: '34_redshire' } }, benchBusy: false, sheetOn: null, shotView: { active: () => box.shot }, shot: false, t: 299.5, tEnd: 300, playing: false, speed: 4, follow: null,
     cam: { yaw: 1, dist: 35.04 }, camGoal: { yaw: 1 }, shadowsOn: true, castShadows(v) { box.shadowsOn = v; cast.push(v); }, vehicles: [{ visible: true }, { visible: false }], timerExt: null,
     layers: { terrain: { visible: true }, visual: { visible: true }, objects: { visible: false }, trees: { visible: true }, bushes: { visible: true }, vehicles: { visible: true } },
-    gl: { fenceSync: () => null }, costPicture: 0, picRate: 40, fp: null, camHeld: false,
+    gl: { fenceSync: () => null }, costPicture: 0, picRate: 40, autoRate: null, fp: null, camHeld: false,
     camera: { position: { x: 10.04, y: 20, z: -30 }, getWorldDirection: () => ({ x: 1, y: 0, z: 0 }) },
     renderer: { ratio: 2, domElement: { width: 200, height: 100 }, info: { render: { triangles: 5, calls: 1 } }, getPixelRatio() { return this.ratio; }, setPixelRatio(v) { this.ratio = v; ratios.push(v); },
       getClearAlpha: () => 1, getClearColor() {}, setRenderTarget() {}, setClearColor() {}, clear() { box.costPicture++; } },

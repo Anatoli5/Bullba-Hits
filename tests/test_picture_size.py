@@ -262,7 +262,7 @@ class InTheMod(Base):
         self.say(75)
         self.tick()
         self.assertEqual(self.web.engine[-1], ('resize', 1920, 1080, .75))
-        with open(self.file) as stream: self.assertEqual(json.load(stream), {'mode': 'full', 'picture': 75, 'screen': 'old'})
+        with open(self.file) as stream: self.assertEqual(json.load(stream), {'mode': 'full', 'picture': 75, 'screen': 'old', 'hangar': 'drawn'})
         presentation._view = None           # the next session
         self.assertEqual((presentation.view_mode(), presentation.view_picture()), ('full', 75))
         presentation.remember_view_mode('window')

@@ -9,7 +9,10 @@ last one, data/cost-run.js for the page's table - the mod cannot call into a pag
 
 The same counter runs while the page's cost readout is on (23.12, step 'live'): the page's word every few seconds ends one
 span and begins the next; each span is one log line (live_line) and data/cost-live.js, from which the readout takes the
-game's frames a second. Never beside a measured run: its first phase takes the counter over, a live word meanwhile is not heard."""
+game's frames a second. Never beside a measured run: its first phase takes the counter over, a live word meanwhile is not heard.
+The page's automatic picture rate (Settings > Load > pictures a second: auto) hears the same spans with the readout off: its
+words are 'quiet' - the file is written, no line - and each change of the rate is one line of its own ('rate', rate_line).
+A span also says whether the game was in front ('front': None where the client does not tell)."""
 from __future__ import absolute_import
 import logging
 import re
@@ -49,9 +52,11 @@ def frames(stamps):
 
 class FrameRun(object):
     """One run at a time, all of it on the game thread. `callback(fn)`: fn on the game's next frame; `put(report)`: a row for
-    the export thread; `in_battle()`."""
-    def __init__(self, callback, put, in_battle=lambda: False, clock=CLOCK):
-        self.callback, self.put, self.in_battle, self.clock = callback, put, in_battle, clock
+    the export thread; `in_battle()`; `front()`: whether the game is the window in front, None: not known."""
+    def __init__(self, callback, put, in_battle=lambda: False, clock=CLOCK, front=lambda: None):
+        self.callback, self.put, self.in_battle, self.clock, self.front = callback, put, in_battle, clock, front
+        self.quiet = False      # the live run is the automatic rate's alone: no lines
+        self.behind = False     # the game was not in front for a part of the open span
         self.run = None         # the page's word for its run, None: none is on
         self.live = False       # that run is the cost readout's own, not a measured one
         self.looping = False    # a callback is out: never two chains
@@ -66,10 +71,13 @@ class FrameRun(object):
         if step == 'live':
             if run: self.beat(run, report, now)
             return
+        if step == 'rate':
+            self.put(report)
+            return
         if not run or isinstance(phase, bool) or not isinstance(phase, int) or not 0 <= phase < PHASES_MAX: return
         if step == 'begin':
             if self.in_battle(): return
-            if run != self.run: self.run, self.games, self.live = run, {}, False
+            if run != self.run: self.run, self.games, self.live, self.quiet = run, {}, False, False
             self.open, self.stamps = phase, []
         if run != self.run: return      # a row or an end of a run that was ended here
         self.heard = now
@@ -92,13 +100,15 @@ class FrameRun(object):
     def beat(self, run, report, now):
         """The cost readout's word: the frames since its last one go on with the page's figures; its first word only begins."""
         if self.in_battle() or self.run is not None and not self.live: return
-        self.heard = now
+        self.heard, self.quiet = now, report.get('quiet') is True
+        front = self.front()
         if run != self.run:
-            self.run, self.live, self.open, self.stamps = run, True, 'live', []
+            self.run, self.live, self.open, self.stamps, self.behind = run, True, 'live', [], front is False
             self.begin()
             return
         game, self.stamps = frames(self.stamps), self.stamps[-1:]
-        self.put(dict(report, run=run, game=game))
+        self.put(dict(report, run=run, game=game, front=False if self.behind else front))
+        self.behind = front is False
 
     def tick(self):
         """A frame of the game."""
@@ -109,6 +119,7 @@ class FrameRun(object):
             self.looping = False
             return
         if self.open is not None: self.stamps.append(now)
+        if self.live and not self.behind: self.behind = self.front() is False
         try: self.callback(self.tick)
         except Exception:
             self.looping = False
@@ -118,7 +129,8 @@ class FrameRun(object):
     def stop(self, why):
         """The run is over before its last row (the page's stop, its window closed, a battle, silence)."""
         if self.run is None: return
-        if self.live: LOG.info('Playback cost live ended: %s', why)
+        if self.live:
+            if not self.quiet: LOG.info('Playback cost live ended: %s', why)
         else: LOG.info('Playback cost run %s ended early: %s', self.run, why)
         self.run = None
 
@@ -172,9 +184,17 @@ def live_line(report):
     game's axes (x east, y up, z north), its look turned from north to the east and up (degrees)."""
     ms, whole = readers(report)
     moved = whole('moves')
-    return ('Playback cost live on %s: %s, page %s frames/s, pictures %s/s; %dx%d of %dx%d, picture size %d %%, %d pictures/s chosen, '
-            '%s; camera %s, distance %s m, yaw/pitch %s; %d triangles, %d draw calls, %d vehicles in sight; pointer %s' % (
+    return ('Playback cost live on %s: %s, page %s frames/s, pictures %s/s; %dx%d of %dx%d, picture size %d %%, %d pictures/s %s, '
+            '%s%s; camera %s, distance %s m, yaw/pitch %s; %d triangles, %d draw calls, %d vehicles in sight; pointer %s' % (
                 text(report.get('map')) or '?', game_words(report.get('game')), ms('pageFps'), ms('pics'), whole('w'), whole('h'),
-                whole('pageW'), whole('pageH'), whole('picture'), whole('rate'), view_words(report), ms('x', 'y', 'z'), ms('dist'),
+                whole('pageW'), whole('pageH'), whole('picture'), whole('rate'), 'by auto' if report.get('auto') is True else 'chosen',
+                view_words(report), ', the game not in front' if report.get('front') is False else '', ms('x', 'y', 'z'), ms('dist'),
                 ms('yaw', 'pitch'), whole('tris'), whole('calls'), whole('vehicles'),
                 '%d intervals in drags (p50/p95/longest %s ms)' % (moved, ms('moveP50', 'moveP95', 'moveMax')) if moved else 'not dragged'))
+
+
+def rate_line(report):
+    """The log line of one change of the automatic picture rate."""
+    ms, whole = readers(report)
+    return 'Playback picture rate (auto): %d -> %d a second: %s; game %s frames/s; %dx%d, %s' % (
+        whole('from'), whole('to'), text(report.get('why')) or '?', ms('fps'), whole('w'), whole('h'), view_words(report))
