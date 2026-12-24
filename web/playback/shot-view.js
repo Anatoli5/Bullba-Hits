@@ -826,7 +826,9 @@
       if (cam.view && cam.view.enabled) c.setViewOffset(cam.view.fullWidth, cam.view.fullHeight, cam.view.offsetX, cam.view.offsetY, cam.view.width, cam.view.height); else c.clearViewOffset();
       c.updateProjectionMatrix(); c.updateMatrixWorld(true);
     }
-    var host = { renderer: o.renderer, camera: hostCamera, paintTarget: paintTarget, want: function () {},
+    // 23.12: the page draws a still view only when asked (playback.js needsRender): something here changed by itself
+    function redraw() { if (o.redraw) o.redraw(); }
+    var host = { renderer: o.renderer, camera: hostCamera, paintTarget: paintTarget, want: redraw,
       aimOrigin: function () { return S.alt && S.line && S.haveA ? (S.line.server || S.line.a).clone().applyMatrix4(AInv) : null; } };
     function viewer() {
       if (S.viewer) return S.viewer;
@@ -1388,7 +1390,7 @@
         if (!from || from.v.own) return;
         S.series = sizeSeries(from.track, inputs[from.config.compDescr], from.shots, row.t);
         if (!S.estimate || S.estimate.why) S.estimate = gunEstimate();
-        reconShow();
+        reconShow(); redraw();
       }).catch(function () {});
       // 22.11: another SPG shooter's aim - Bullba Hits' estimate (the mod's replay_aim_other.py, kept on the tracer in Hits'
       // battle file) read from the battle file at once, not after the hit's scene (its models): the artillery view and the
@@ -1401,7 +1403,7 @@
           var hit = Data.hitAt(battle, meta0.serverStart + h.t, h.attacker, h.target, row.shot && row.shot.shotId);
           if (!hit) return;
           var e = estimateOf(root.BullbaShotShell.recorded(hit, battle).context);
-          if (e && !e.why && !e.sizeOnly) { S.estimate = e; var av = artyView(row); if (av) { S.view = av; S.glide = null; } }
+          if (e && !e.why && !e.sizeOnly) { S.estimate = e; var av = artyView(row); if (av) { S.view = av; S.glide = null; } redraw(); }
         }).catch(function () {});
       }
       var sight = o.sight ? o.sight().catch(function () { return null; }) : Promise.resolve(null);
@@ -2004,8 +2006,19 @@
       return t1;
     }
     // ---- this page's frame: paint before its render, overlay after it --------------------------------------------------
+    // whether paint() has something to finish with the clock and the eye standing: a figure's job (one slice a frame), the
+    // aim circle to begin, to end, to follow the pointer or to get its fine figure, a pose Hits' engine is yet to take over
+    // (viewer.js hostPose: once it stood POSE_SETTLE ms) and the figures of the new engine. Only paint() does any of it, and
+    // not while the target is not drawn (S.painted) - then nothing is to come. All else in the view follows the battle's clock
+    function working() {
+      var v = S.viewer, X = S.alt;
+      if (!S.row || S.mode !== 'hits' || !v || !S.painted) return false;
+      return !!(S.lineJob || S.lineEngine !== v.engine || (S.posed && v.poseStale) || altOk() !== !!X ||
+        (X && (X.job || (X.on && (!X.fine || (ptr.fresh && isFinite(ptr.clientX)))))));
+    }
     var cutBox = new T.Box3(), cutSphere = new T.Sphere();
     function paint(time, now) {
+      S.painted = false;
       if (!S.row) return;
       var sh = o.vehicle(S.row.shooter), inside = !!(sh && sh.visible && eyeInside(sh));
       if (sh && (inside || S.veiled)) o.veil(sh, inside);
@@ -2035,6 +2048,7 @@
       if (S.lineEngine !== v.engine) hitLine();
       alt((now != null ? now : wallNow()) / 1000);
       stepJobs();
+      S.painted = true;
     }
     // Hits' marks over this page's picture: on the target (stencil 1) through the model, as Hits draws them; elsewhere behind
     // whatever of the map stands in front. The renderer's state is put back.
@@ -2082,6 +2096,8 @@
       p.array[0] = flightPos[k]; p.array[1] = flightPos[k + 1]; p.array[2] = flightPos[k + 2]; p.needsUpdate = true;
       dotGeo.getAttribute('fxs').array[0] = DOT_K * (cal > 0 ? cal : 75) / 1000; dotGeo.getAttribute('fxs').needsUpdate = true;
       dot.material.uniforms.uScale.value = o.glowScale ? o.glowScale(o.camera) : 500;
+      var small = Math.min(1, o.renderer.getPixelRatio());   // a picture stretched by the game (Settings > Load > picture size): as big on the screen
+      dot.material.uniforms.uMin.value = DOT_MIN * small; dot.material.uniforms.uMax.value = DOT_MAX * small;
       dot.visible = !L.stub && gr.reach < 1 && o.camera.position.distanceTo(V3.set(p.array[0], p.array[1], p.array[2])) > DOT_NEAR;
     }
     // whether the view draws the shot's flight now: its line, from the shot's clock on
@@ -2240,7 +2256,7 @@
     // contact dot the page keeps while the view holds the shot (BACKLOG 121: playback.js fxStep)
     function heldHits() { return S.row ? S.row.hits.map(function (h) { return h.index; }) : null; }
     return { open: open, close: function () { close(false); }, active: function () { return !!S.row; }, row: function () { return S.row; }, heldHits: heldHits,
-      free: function () { return !!S.row; }, heldPose: heldPose, targetPose: targetPose, drawsShot: drawsShot, camera: camera, panned: panned, followed: followed, owns: owns, paint: paint, overlay: overlay, clamp: clamp, state: state, viewer: function () { return S.viewer; },
+      free: function () { return !!S.row; }, heldPose: heldPose, targetPose: targetPose, drawsShot: drawsShot, camera: camera, working: working, panned: panned, followed: followed, owns: owns, paint: paint, overlay: overlay, clamp: clamp, state: state, viewer: function () { return S.viewer; },
       paintMaterial: paintMat, bar: bar,
       // 28.11: Settings > Shot view target moved - its look on the open shot's model at once (ownLook)
       relook: function () { if (S.row && S.viewer && S.mode === 'hits') ownLook(S.viewer, o.ownLook ? o.ownLook() : null, S.look); } };

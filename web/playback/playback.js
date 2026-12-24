@@ -78,7 +78,10 @@
   var renderer;
   try { renderer = new T.WebGLRenderer({ antialias: true, alpha: false, stencil: true }); }
   catch (e) { if (window.BullbaHost && BullbaHost.no3d) BullbaHost.no3d($('view'), 'replays'); throw e; }   // no 3D: said, nothing else runs
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  // the browser's pixels for one of the page's: under 1 in the game with a smaller picture (Settings > Load > picture size)
+  function pixelRatio() { return Math.min(window.devicePixelRatio || 1, 2); }
+  var ratioSet = pixelRatio();
+  renderer.setPixelRatio(ratioSet);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFShadowMap;
   $('view').appendChild(renderer.domElement);
@@ -644,6 +647,12 @@
     $('m-size').textContent = w + 'x' + h + ' @' + renderer.getPixelRatio();
   }
   window.addEventListener('resize', resize);
+  // the pixel ratio can change with the page open and its size the same (picture size): looked at each frame
+  function followRatio() {
+    var r = pixelRatio(); if (r === ratioSet) return;
+    ratioSet = r; costStop('the picture changed its size');
+    renderer.setPixelRatio(r); resize(); requestRender();
+  }
 
   var shadowHalf = 0;
   function placeSun() {
@@ -2817,7 +2826,7 @@
         });
       });
       if (!changed) return;
-      setVehicleColor(); computeMuzzles(); renderList(true);
+      setVehicleColor(); computeMuzzles(); renderList(true); requestRender();
     };
     function buildPart(rec, life) {
       var modelKey = life.key || life.type, md = models[modelKey] || { model: false }, role = rec.role;
@@ -3235,7 +3244,7 @@
         ' float a = vC.a * (1.0 - r) * (1.0 - r); gl_FragColor = vec4(mix(vC.rgb, vec3(1.0), smoothstep(0.25, 0.0, r) * 0.7), a); }' });
   }
   function glowScale(cam) { return renderer.domElement.height / (2 * Math.tan(cam.fov * Math.PI / 360)); }
-  var fxMat = glowMaterial(1.5, 256), fxU = fxMat.uniforms;   // at least 1.5 px so far sparks still show
+  var FX_MIN = 1.5, fxMat = glowMaterial(FX_MIN, 256), fxU = fxMat.uniforms;   // at least 1.5 px so far sparks still show
   var fxPoints = new T.Points(fxGeo, fxMat);
   fxPoints.frustumCulled = false; fxPoints.renderOrder = 20; scene.add(fxPoints);  // world coordinates (the root's mirror applied here)
   var fxV = new T.Vector3(), fxN = new T.Vector3(), fxF = new T.Vector3(), fxR = new T.Vector3();
@@ -3378,8 +3387,8 @@
     return false;
   }
   function fxStep(t, count) {
-    var n = 0;
-    fxU.uScale.value = glowScale(camera);
+    var n = 0, fading = 0;   // fading: the flashes alive on the wall clock; the pieces stand still with the battle's
+    fxU.uScale.value = glowScale(camera); fxU.uMin.value = FX_MIN * Math.min(1, ratioSet);   // as small on the screen in a stretched picture
     if (!count) { if (t < fxWallT - 1e-6) fxWall = {}; fxWallT = t; }
     if (hitsOn || count) {
       for (var i = fxFirst(fxMuzzles, t - MUZ_LIFE); i < fxMuzzles.length && fxMuzzles[i][0] <= t; i++) {
@@ -3388,6 +3397,7 @@
         if (why) continue;
         var ma = fxAge('m' + i, m[0], t, count);
         if (ma > MUZ_LIFE) continue;
+        fading++;
         var k = 1 - ma / MUZ_LIFE;
         r.gun.updateWorldMatrix(true, false);
         fxV.set(0, 0, r.md.gunLength).applyMatrix4(r.gun.matrixWorld);
@@ -3407,6 +3417,7 @@
         fxN.set(h[11], h[12], h[13]).transformDirection(part.matrixWorld);
         var s = 0.6 + Math.min(1.5, (h[23] || 100) / 100);  // calibre in mm -> flash size
         var fa = fxAge('h' + j, h[0], t, count);  // the flash's age, the wall clock's too (BACKLOG 121)
+        if (fa < (c === 0 ? 0.3 : c === 1 ? 0.18 : 0.12)) fading++;
         if (c === 0) {  // penetration: a hot orange flash, a little off the plate
           if (fa < 0.3) n = fxPut(n, fxV.x + fxN.x * 0.15, fxV.y + fxN.y * 0.15, fxV.z + fxN.z * 0.15, 1, 0.55, 0.15, 1 - fa / 0.3, 2.4 * s);
         } else {  // not pierced: a short white flash and sparks off the plate (local); ricochet: a small flash and sparks
@@ -3437,7 +3448,7 @@
     if (n) { fxGeo.attributes.position.needsUpdate = true; fxGeo.attributes.fxc.needsUpdate = true; fxGeo.attributes.fxs.needsUpdate = true; }
     markU.uTime.value = t;
     for (var mm = 0; mm < fxMarkMeshes.length; mm++) fxMarkMeshes[mm].visible = hitsOn && t >= fxMarkMeshes[mm].userData.first;
-    return n;
+    return fading;
   }
 
   // lasting marks: decals on the part's own faces, coloured by the outcome in the shader;
@@ -3920,7 +3931,7 @@
   // lines inside it: a mask of the whole vehicle (OUTLINE_BIT of the stencil, whatever stands before it) is drawn first and
   // the rim only outside it. With a shot view open the mask is left out (its overlay reads the stencil as whole numbers).
   var OUTLINE_BIT = 4, OUTLINE_ORDER = 8, outlineMask = null, hoverPlain = false, fpCentre = null;   // the orders: after the ghosts (7), before the markers (10)
-  var OUTLINE_PX = 2, HOVER_MS = 200, hoverAt = null, hoverTile = null, hovered = null, hoverSeen = 0, outlineMats = {}, outlineView = { value: new T.Vector2(1, 1) };
+  var OUTLINE_PX = 2, HOVER_MS = 200, hoverAt = null, hoverTile = null, hovered = null, hoverSeen = 0, outlineMats = {}, outlinePx = { value: OUTLINE_PX }, outlineView = { value: new T.Vector2(1, 1) };
   // the outline's colour of a vehicle's role ('own' | 'ally' | 'enemy'), from the lists' colours css {mint, red} (pure)
   function outlineColor(role, css) { return role === 'enemy' ? css.red : css.mint; }
   // the vertex normals averaged over every face that meets at a place (a flat-faced model's split vertices made one), so the
@@ -3962,7 +3973,7 @@
   function outlineMaterial(colour) {
     if (outlineMats[colour]) return outlineMats[colour];
     return (outlineMats[colour] = new T.ShaderMaterial({
-      uniforms: { uColor: { value: new T.Color(colour) }, uPx: { value: OUTLINE_PX }, uView: outlineView },
+      uniforms: { uColor: { value: new T.Color(colour) }, uPx: outlinePx, uView: outlineView },
       vertexShader: 'attribute vec3 oNormal; uniform float uPx; uniform vec2 uView;\nvoid main() {\n  vec4 c = projectionMatrix * modelViewMatrix * vec4(position, 1.0);\n' +
         '  vec2 d = (projectionMatrix * vec4(normalize(normalMatrix * oNormal), 0.0)).xy; float l = length(d);\n  if (l > 1e-6) c.xy += d / l * uPx * 2.0 / uView * c.w;\n  gl_Position = c;\n}',
       fragmentShader: 'uniform vec3 uColor;\nvoid main() {\n  gl_FragColor = vec4(uColor, 1.0);\n  #include <colorspace_fragment>\n}',
@@ -4013,7 +4024,7 @@
     else if (hoverAt && !drag && (hoverAt.moved || now - hoverSeen > HOVER_MS)) { hoverAt.moved = false; hoverSeen = now; r = pickVehicle(hoverAt.x, hoverAt.y); }
     else if (hoverAt && !drag) r = hovered && !hovered.isGhost ? hovered : null;
     if (r && !r.isGhost && (r.veiled || !r.visible)) r = null;
-    if (r) renderer.getDrawingBufferSize(outlineView.value);   // the pixel width follows a resize
+    if (r) { renderer.getDrawingBufferSize(outlineView.value); outlinePx.value = OUTLINE_PX * Math.min(1, ratioSet); }   // the pixel width follows a resize; a stretched picture's rim is no wider
     if (r === hovered && plain === hoverPlain) return;
     if (hovered) outline(hovered, null);
     hovered = r; hoverPlain = plain;
@@ -4592,7 +4603,7 @@
     if (!mapData || (this.value === 'chunks' ? 'chunks' : 'border') === (mapData.extent || 'border')) return;
     // the one value written at once (a saveNow inside Reset to defaults would write the controls not reset yet)
     try { settingStore.remember(this, this.value); } catch (e) {}
-    location.hash = (host.game ? 'host=game&' : '') + (FULL_VIEW ? 'view=full&' : '') + viewState();
+    location.hash = (host.game ? 'host=game&' : '') + FULL_WORDS + viewState();
     if (typeof flushOpening === 'function') flushOpening(); location.reload();
   };
   $('sw-light').onchange = function () { setLight(this.checked); };
@@ -4601,7 +4612,19 @@
   $('rng-detail').oninput = setDetail;
   // Z11 (23.11): the cost readout is a panel of the bottom-right column (playback.html #br-stack), shown by its Settings
   // switch; the enemy side gives up the column's height (--br-h, kept by brStack). 29.11: the destruction list is gone
-  $('sw-cost').onchange = function () { costOn = this.checked; $('cost').hidden = !costOn; gpuHist.length = 0; brStack(); };
+  // 23.12 (BACKLOG 244): in the game every new picture of the page costs the game time by its pixels - fewer pixels (the mod
+  // resizes the browser's picture: presentation.fit_pictures; the page sees it as its pixel ratio, followRatio) and fewer
+  // pictures (frameBody). Only there: outside the game the rows are not shown and neither does anything
+  var picRate = 60, picFrame = 0;
+  $('sel-picture').onchange = function () {
+    if (host.canSend()) host.send('bullba_hits', { action: 'pictureSize', percent: +this.value }).catch(function (e) { console.warn('Bullba Hits pictureSize failed: ' + e.message); });
+  };
+  // which of the game's two views shows the full screen: taken when it next opens (presentation.enter_fullscreen)
+  $('sel-full-by').onchange = function () {
+    if (host.canSend()) host.send('bullba_hits', { action: 'fullScreenBy', by: this.value }).catch(function (e) { console.warn('Bullba Hits fullScreenBy failed: ' + e.message); });
+  };
+  $('sel-rate').onchange = function () { picRate = host.canSend() ? +this.value : 60; };
+  $('sw-cost').onchange = function () { costOn = this.checked; $('cost').hidden = !costOn; gpuHist.length = costCpu.length = 0; brStack(); };
   function brStack() {
     var h = $('br-stack').offsetHeight;
     document.documentElement.style.setProperty('--br-h', (h ? h + 6 : 0) + 'px');
@@ -4795,6 +4818,7 @@
       seek: function (x) { t = Math.min(tEnd, Math.max(0, x)); $('slider').value = t; },
       play: function (on) { if (!!on !== playing) togglePlay(); },
       speed: setEpisodeSpeed, orbit: orbitFrom, veil: veil, look: shotLook,
+      redraw: requestRender,   // 23.12: something of the view changed by itself (its scene arrived, Hits' viewer asks for a frame)
       take: function () { setFollow(null); },   // 29.11: the view takes its camera back from a follow (Look back, Replay episode)
       recordedOk: shotRecordedOk, recorded: shotRecordedCamera, gunAt: shotGunAt, aimToggle: $('sv-aim-circle'),
       ground: function (x, z) { return heightAt ? heightAt(x, -z) : null; },   // scene x, z -> the ground's scene y
@@ -5333,14 +5357,26 @@
   // still too): the frame loop and its DOM updates run on; the scene is drawn only when something in it changed - the
   // battle's clock, the camera (its drawn matrix, field of view, aspect), a shadow map redrawn, an input or a setting
   // (requestRender: the canvas's pointer and wheel, keys, resize, any control of the page), or while something lives on
-  // the wall clock (the shot view, the plant sheet, a flash fading, a plant falling, the cost readout). Anything else - a
+  // the wall clock (the shot view's own work, the plant sheet, a flash fading, the cost run). Anything else - a
   // texture or a model arriving - is shown by the redraw at most 1 s after the last one (needsRender).
+  // 23.12 (the user: a picture in which nothing moves must not be drawn): three things kept a still scene drawn on every
+  // frame of the screen - the cost readout, the shot view (even a closed one: its object lives as long as the page) and a
+  // pause amid a falling plant or a ricochet's piece, which stand still with the battle's clock. The readout keeps its last
+  // figures now, the shot view says when it has something to finish (working) or to show (redraw), and only what fades on
+  // the wall clock counts as alive. Outside the game a page nobody works in (no focus) gives up the once-a-second redraw
+  // too, LATE_REDRAW after the last change (time for what still arrives); in the game it stays: whether the game's browser
+  // tells focus truly is not known. A battle that plays is drawn in every case.
   var renderAsked = true, lastRenderAt = -Infinity, lastRenderT = NaN, camSeen = new Float64Array(18);
+  var lastChangeAt = -Infinity, changedLast = false, fadedLast = 0, LATE_REDRAW = 30000;
   function requestRender() { renderAsked = true; }
-  // whether this frame draws the scene (pure: tests/test_render_on_demand.cjs)
+  // whether this frame draws the scene (pure: tests/test_render_on_demand.cjs); rest: the redraw of a still scene is left out
   function needsRender(s) {
-    return !!(s.asked || s.playing || s.live || s.camMoved || s.timeMoved || s.shadows || !(s.idleMs < 1000));
+    return !!(s.asked || s.playing || s.live || s.camMoved || s.timeMoved || s.shadows || (!(s.idleMs < 1000) && !s.rest));
   }
+  function restsUnseen(now) { return !host.game && now - lastChangeAt > LATE_REDRAW && !document.hasFocus(); }
+  window.addEventListener('focus', requestRender);
+  document.addEventListener('visibilitychange', requestRender);
+  T.DefaultLoadingManager.onLoad = requestRender;   // three.js: the pictures asked for have come
   function camChanged() {
     camera.updateMatrixWorld();
     var e = camera.matrixWorld.elements, ch = false;
@@ -5372,6 +5408,7 @@
     var d = feedGaps.prev === null ? -1 : t - feedGaps.prev; feedGaps.prev = t;
     if (!(d > 0 && d < 100)) return;
     feedGaps.n++; if (d >= 25) feedGaps.over25++; if (d >= 33) feedGaps.over33++; if (d > feedGaps.longest) feedGaps.longest = d;
+    costLive.moved(d);   // the same intervals for the cost readout's running figures
   }
   renderer.domElement.addEventListener('pointerdown', function () { feedGaps.prev = null; }, { passive: true });
   renderer.domElement.addEventListener('pointermove', function (e) {
@@ -5404,33 +5441,48 @@
   window.addEventListener('keydown', sendBusy);
   function frameBody(now) {
     var gap = lastFrame ? now - lastFrame : 0, dt = Math.min(0.25, gap / 1000);
+    followRatio();
     if (lastFrame) intervals.push([now, gap]);
     lastFrame = now;
     if (playing) { var t0 = t; t += dt * speed; if (shotView) t = shotView.clamp(t0, t); if (t >= tEnd) { t = tEnd; togglePlay(); } }
     dragFrame(now);
     keyMove(dt);
     if (playing) sendBusy();
+    costLive.frame(now, gap, costOn && !costRun && !benchBusy && !!battle && host.canSend());
     var way = costRun ? costRun.frame(now, gap) : 'draw';   // the cost run: what this frame does
     if (way !== 'draw') { costStand(way); return; }   // the scene, the clock and the lists all held
+    // fewer pictures a second (Settings > Load): the clock, the camera's motion and the input above went on, the picture waits
+    // for its frame. The cost run measures with every frame drawn
+    if (!costRun && !benchBusy && !BullbaCostRun.picks(picFrame++, picRate, gap)) return;
     var c0 = performance.now(), cq = null;
-    if (costOn && timerExt && !benchBusy && !costRun && costQ.length < 6) { cq = gl.createQuery(); gl.beginQuery(timerExt.TIME_ELAPSED_EXT, cq); }
+    // what is alive but for the flashes (step tells those). The readout times only frames that draw a change: known before
+    // the shadow maps are drawn in step() but for a motion's first frame, which goes untimed
+    var live = !!(sheetOn || costRun || benchBusy || (shotView && shotView.working()));
+    var due = changedLast || needsRender({ asked: renderAsked, playing: playing, timeMoved: t !== lastRenderT, live: live, idleMs: 0 });
+    if (costOn && timerExt && !benchBusy && !costRun && due && costQ.length < 6) { cq = gl.createQuery(); gl.beginQuery(timerExt.TIME_ELAPSED_EXT, cq); }
     var sh0 = CSM.redraws[0] + CSM.redraws[1] + CSM.redraws[2] + CSM.overlays[0] + CSM.overlays[1] + CSM.overlays[2];
     if (costRun) costRun.part('shadows');
     var fxLive = step(t);  // inside the timers: the cascades' shadow maps are drawn here
     if (costRun) costRun.part('view');
     hoverStep(now);   // the vehicle under the pointer outlined (21.12): the pick at most once a frame
     var sh1 = CSM.redraws[0] + CSM.redraws[1] + CSM.redraws[2] + CSM.overlays[0] + CSM.overlays[1] + CSM.overlays[2];
-    if (needsRender({ asked: renderAsked, playing: playing, camMoved: camChanged(), timeMoved: t !== lastRenderT, shadows: sh1 !== sh0,
-      live: !!(shotView || sheetOn || fxLive || falling.length || costOn || costRun || benchBusy), idleMs: now - lastRenderAt })) {
-      renderAsked = false; lastRenderAt = now; lastRenderT = t;
+    // a flash gone out since the last frame is drawn once more, without it
+    var scene = { asked: renderAsked, playing: playing, camMoved: camChanged(), timeMoved: t !== lastRenderT, shadows: sh1 !== sh0,
+      live: live || !!(fxLive || fadedLast), idleMs: 0 }, changed = needsRender(scene);
+    fadedLast = fxLive; changedLast = changed;
+    if (changed) lastChangeAt = now;
+    scene.idleMs = now - lastRenderAt; scene.rest = restsUnseen(now);
+    if (needsRender(scene)) {
+      renderAsked = false; lastRenderAt = now; lastRenderT = t; costLive.drew();
       // the shot view (shot-view.js): the target painted with Hits' map for this camera before the render, Hits' marks after it
       if (sheetOn) renderer.render(sheetOn.scene, sheetOn.cam); else { fitDepth(); if (shotView) shotView.paint(t, now); cutUpdate(); drawView(); if (shotView) shotView.overlay(); fpSight(); placePointMarks(); }
     }
     if (costRun) costRun.part(null);
     if (inputPending.length) inputApplied(performance.now());
-    if (cq) { gl.endQuery(timerExt.TIME_ELAPSED_EXT); costQ.push(cq); }
+    if (cq) { gl.endQuery(timerExt.TIME_ELAPSED_EXT); if (changed) costQ.push(cq); else gl.deleteQuery(cq); }
     var cms = performance.now() - c0;
     cpuTimes.push([now, cms]);
+    if (costOn && changed) costCpu.push([now, cms]);
     if (costOn && !costRun) costTick(now);
     if (now - lastList > 250) { lastList = now; renderList(false); $('slider').value = t; $('time').textContent = fmt(t); showCountdown(); }   // 28.11 after 1.39 (the user): one clock on the bar, from the replay's start
     if (now - lastMeter > 500) {
@@ -5566,8 +5618,9 @@
   }
   // ------------------------------------------------------------------ cost readout (round 5, off by default): what the
   // current view costs, apart from the frame cap. GPU time by EXT_disjoint_timer_query_webgl2 (queries read back a few
-  // frames later; a disjoint event drops them).
-  var costOn = false, costQ = [], gpuHist = [], benchBusy = false, lastCost = 0, shRedrawHist = [];
+  // frames later; a disjoint event drops them). 23.12: only frames that draw a change are timed, and the last second of
+  // them stays shown while the scene is still
+  var costOn = false, costQ = [], gpuHist = [], costCpu = [], benchBusy = false, lastCost = 0, shRedrawHist = [];
   function groundCost() {
     // bytes on the GPU of the current ground mode's own textures (estimate: compressed bytes as stored, RGBA x 4/3 with
     // generated mips) and the bytes of its data
@@ -5583,17 +5636,18 @@
   function costTick(now) {
     costQ = costQ.filter(function (q) {
       if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) return true;
-      if (!gl.getParameter(timerExt.GPU_DISJOINT_EXT)) gpuHist.push([now, gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6]);
+      if (!gl.getParameter(timerExt.GPU_DISJOINT_EXT)) gpuHist.push([lastChangeAt, gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6]);
       gl.deleteQuery(q); return false;
     });
-    while (gpuHist.length && now - gpuHist[0][0] > 1000) gpuHist.shift();
+    [gpuHist, costCpu].forEach(function (h) { while (h.length && lastChangeAt - h[0][0] > 1000) h.shift(); });
     if (now - lastCost < 250) return;
     lastCost = now;
     var iv = intervals.filter(function (x) { return now - x[0] <= 1000; }).map(function (x) { return x[1]; });
-    var cp = cpuTimes.filter(function (x) { return now - x[0] <= 1000; }).map(function (x) { return x[1]; });
+    var cp = costCpu.map(function (x) { return x[1]; });
     var gp = gpuHist.map(function (x) { return x[1]; }), gc = groundCost(), mb = function (b) { return (b / 1048576).toFixed(2) + ' MB'; };
     $('c-int').textContent = quant(iv, 0.5).toFixed(1) + ' / ' + quant(iv, 0.95).toFixed(1) + ' ms';
-    $('c-cpu').textContent = quant(cp, 0.5).toFixed(2) + ' / ' + quant(cp, 0.95).toFixed(2) + ' ms';
+    $('c-scene').textContent = now - lastChangeAt > 500 ? 'still, not drawn' : cp.length + ' pictures / s';
+    $('c-cpu').textContent = cp.length ? quant(cp, 0.5).toFixed(2) + ' / ' + quant(cp, 0.95).toFixed(2) + ' ms' : '-';
     $('c-input').textContent = inputDelays.length ? quant(inputDelays, 0.5).toFixed(1) + ' / ' + quant(inputDelays, 0.95).toFixed(1) + ' ms (' + inputDelays.length + ')' : 'no input yet';
     $('c-gpu').textContent = !timerExt ? 'not available here' : (gp.length ? quant(gp, 0.5).toFixed(2) + ' / ' + quant(gp, 0.95).toFixed(2) + ' ms' : 'waiting');
     $('c-tris').textContent = renderer.info.render.triangles.toLocaleString('en') + ' / ' + renderer.info.render.calls;
@@ -5603,17 +5657,40 @@
     $('c-shadow').textContent = shadowsOn ? mb(shadowBytes()) + ' (on' + (SH_Q[SHQ].csm ? ', 3 maps' : '') + '), ' + (rdN - shRedrawHist[0][1]) + ' full redraws / s' : 'off';
   }
 
+  // THE READOUT'S RUNNING FIGURES (23.12, the user: all the time, not one fixed moment): while it is on in the game, a line of
+  // game.log every 3 s with the game's own frames and what the view was (cost-run.js Live, the mod's cost_run.py), and the
+  // game's frames a second in the readout, read back from the mod's file. Not during the cost run; the mod ends it in a battle
+  function vehiclesInSight() { return vehicles.filter(function (v) { return v.visible; }).length; }
+  function costSend(msg) {
+    if (host.canSend()) host.send('bullba_hits', { action: 'playbackReport', report: Object.assign({ kind: 'cost', map: battle && battle.meta.map, full: fullOn(), by: FULL_NEW ? 'new' : 'old' }, msg) }).catch(function () {});
+  }
+  // the view as it is: the picture's pixels and the page's own, what was chosen, the camera in the game's axes (its look in
+  // degrees: from north to the east, up), what was drawn. No distance where no orbit holds the camera
+  function costView() {
+    var c = renderer.domElement, r = renderer.info.render, p = camera.position, d = camera.getWorldDirection(new T.Vector3()), n1 = function (v) { return +v.toFixed(1); };
+    return { w: c.width, h: c.height, pageW: window.innerWidth, pageH: window.innerHeight, picture: FULL_NEW ? 100 : +$('sel-picture').value, rate: picRate,
+      x: n1(p.x), y: n1(p.y), z: n1(-p.z), dist: fp || camHeld ? null : n1(cam.dist), yaw: n1(Math.atan2(d.x, -d.z) * 180 / Math.PI), pitch: n1(Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI),
+      tris: r.triangles, calls: r.calls, vehicles: vehiclesInSight() };
+  }
+  var costLive = new BullbaCostRun.Live({ id: function () { return Date.now().toString(36); }, send: costSend, later: function (fn, ms) { setTimeout(fn, ms); }, facts: costView,
+    read: function () {
+      return loadData('data/cost-live.js', 'costLive').then(function (v) { [].forEach.call(document.head.querySelectorAll('script[src*="cost-live.js"]'), function (s) { s.remove(); }); return v; });
+    },
+    show: function (g) { $('c-game').textContent = g ? g.fps.toFixed(1) : '-'; } });
+  window.addEventListener('pagehide', function () { costLive.stop('the page closed'); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) costLive.stop('the page was hidden'); });
+
   // ------------------------------------------------------------------ the cost run (23.12, BACKLOG 244, the user: what does
   // each part really cost, in the game): Settings > Load > Measure. The phases, timers, figures and table are
   // web/playback/cost-run.js; here the scene is set for a phase and put back. Nothing goes through a control: the store
   // writes every control's value at any change event, so a run's "no shadows" must never stand in the checkbox - and a
   // control the player moves ends the run before its own handler runs
-  var costRun = null, costDot = null, costShade = 0, costInk = new T.Color();
+  var costRun = null, costMarks = [], costShade = 0, costInk = new T.Color();
   function costStand(way) {
     if (way === 'none') return;
     costShade = (costShade + 1) % 40;   // one step of a dark grey a frame: a new picture, no flicker
     var g = 40 + costShade;
-    if (way === 'dot') { costDot.style.background = 'rgb(' + g + ',' + g + ',' + g + ')'; return; }
+    if (way !== 'clear') { costMarks.forEach(function (m) { m.style.background = 'rgb(' + g + ',' + g + ',' + g + ')'; }); return; }
     costRun.part('view');
     var a = renderer.getClearAlpha(); renderer.getClearColor(costInk);
     renderer.setRenderTarget(null); renderer.setClearColor(g * 0x10101, 1); renderer.clear(); renderer.setClearColor(costInk, a);
@@ -5649,18 +5726,22 @@
       Object.keys(was.layers).forEach(function (k) { layers[k].visible = was.layers[k] && !(p.hide && p.hide.indexOf(k) >= 0); });
       var ratio = was.ratio * (p.scale || 1); if (renderer.getPixelRatio() !== ratio) renderer.setPixelRatio(ratio);
       shadowDirty(); requestRender();
-      if (p.way === 'dot' && !costDot) { costDot = document.createElement('div'); costDot.id = 'cost-dot'; document.body.appendChild(costDot); }
-      if (p.way !== 'dot' && costDot) { costDot.remove(); costDot = null; }
+      // what changes while the scene stands: plain elements over the canvas, never a part of the canvas itself - the browser
+      // is thought to take any drawing into a canvas as the whole of it changed. The half lies under the panels, as the scene
+      costMarks.forEach(function (m) { m.remove(); });
+      costMarks = CR.areas(p.way, window.innerWidth, window.innerHeight).map(function (a) {
+        var m = document.createElement('div'); m.className = 'cost-mark';
+        ['left', 'top', 'width', 'height'].forEach(function (k, i) { m.style[k] = a[i] + 'px'; });
+        (p.way === 'half' ? $('view') : document.body).appendChild(m);
+        return m;
+      });
     }
     function moment(time, rate, play) {
       t = time; speed = rate; if (playing !== play) togglePlay();
       if (follow !== was.follow) setFollow(was.follow);
       Object.assign(cam, was.cam); Object.assign(camGoal, was.goal);
     }
-    function send(msg) {
-      if (!host.canSend()) return;
-      host.send('bullba_hits', { action: 'playbackReport', report: Object.assign({ kind: 'cost', run: id, map: battle.meta.map, full: fullOn() }, msg) }).catch(function () {});
-    }
+    function send(msg) { costSend(Object.assign({ run: id }, msg)); }
     // the game's own frames: the mod's file of this run (cost_run.py); it cannot call into the page (notify_page)
     function games() {
       if (!host.canSend()) return Promise.resolve(null);
@@ -5670,13 +5751,13 @@
     }
     var size = renderer.domElement.width + 'x' + renderer.domElement.height, run = costRun = new CR.Run({ gl: gl, ext: timerExt, clock: function () { return performance.now(); }, later: function (fn, ms) { setTimeout(fn, ms); },
       apply: scene, rewind: function () { moment(at, 1, tEnd > 0); }, restore: function () { scene(null); moment(was.t, was.speed, was.playing); }, send: send,
-      facts: function () { var c = renderer.domElement, r = renderer.info.render; return { w: c.width, h: c.height, tris: r.triangles, calls: r.calls, vehicles: vehicles.filter(function (v) { return v.visible; }).length }; },
+      facts: function () { var c = renderer.domElement, r = renderer.info.render; return { w: c.width, h: c.height, tris: r.triangles, calls: r.calls, vehicles: vehiclesInSight() }; },
       show: function (i, p) { costShow('Measuring ' + (i + 1) + ' of ' + names.length + ': ' + p.name); },
       done: function (rows, why) {
         costRun = null; $('cost-measure').textContent = 'Measure';
         if (!rows) { $('cost-run').hidden = true; brStack(); if (/^error/.test(why)) costShow('The measurement stopped: ' + why); return; }
         costShow('Reading the game\u2019s own frames...');
-        games().then(function (g) { if (!costRun) costShow('Measured at ' + size + (host.canSend() && !g ? ' \u00b7 the game\u2019s own frames did not come' : ''), CR.table(rows, g)); });
+        games().then(function (g) { if (!costRun) costShow('Measured at ' + size + ', ' + CR.viewWords(fullOn(), FULL_NEW) + (picRate < 60 ? ', every picture drawn (60 a second)' : '') + (host.canSend() && !g ? ' \u00b7 the game\u2019s own frames did not come' : ''), CR.table(rows, g)); });
       } });
     $('cost-measure').textContent = 'Stop';
     try { run.start(); } catch (e) { run.stop('error: ' + e.message); throw e; }
@@ -6706,7 +6787,7 @@
     ++choiceToken;finishMode(false);
     // the same map in another mode keeps the camera where it is
     var keep=MAPV&&MAPV.arena===v.arena&&battle?'&cam='+camWords():'';
-    location.hash=(host.game?'host=game&':'')+(FULL_VIEW?'view=full&':'')+BullbaMapList.address(v)+keep;
+    location.hash=(host.game?'host=game&':'')+FULL_WORDS+BullbaMapList.address(v)+keep;
     if(typeof flushOpening==='function')flushOpening();location.reload();
   }
   function camWords(){var n=function(v,d){return(+v||0).toFixed(d);};return[n(cam.tx,2),n(cam.ty,2),n(cam.tz,2),n(cam.yaw,4),n(cam.pitch,4),n(cam.dist,2)].join(',');}
@@ -6921,7 +7002,9 @@
   // there, so what it shows travels in the fragment the mod gives it: battle, time, camera, speed, play/pause, the followed
   // vehicle, the open shots panel (viewState; restoreView applies it once the battle is built). In that view (#view=full)
   // the page has its own close button; Esc leaves the full screen (the page's key, and the view's own Esc in the mod).
-  var FULL_VIEW = params.view === 'full';
+  // 23.12 (BACKLOG 244): #by=new beside it - the trial's view of the game (presentation.new_view_opens); both words are the
+  // mod's and stay in every address the page gives itself
+  var FULL_VIEW = params.view === 'full', FULL_NEW = FULL_VIEW && params.by === 'new', FULL_WORDS = FULL_VIEW ? 'view=full&' + (FULL_NEW ? 'by=new&' : '') : '';
   function viewState() {
     // 21.12 (the Maps list): an opened map - its arena and mode, and the camera
     if (MAPV) return BullbaMapList.address(MAPV) + (battle ? '&cam=' + camWords() : '');
@@ -7004,6 +7087,8 @@
     host.send('bullba_hits', { action: 'viewState', page: 'replays', state: s }).catch(function () {});
   }, 2000);
   fullLook();
+  // what only the game gives (Settings > Load: picture size, pictures a second; the readout's game fps) shown only there
+  [].forEach.call(document.querySelectorAll('[data-in-game]'), function (el) { el.hidden = !host.canSend(); });
   // the stored window step (one for both pages, web/topline.js) told to the mod once at the start, as Hits does
   if (host.canSend()) host.send('bullba_hits', { action: 'windowSize', step: BullbaTopLine.windowStep() }).catch(function () {});
   // Opened with no battle (the viewer's own button): round 14 (the user, 19.11) - one list only, the selector at the top;
@@ -7042,7 +7127,7 @@
     // 21.12 (BACKLOG 209): a replay of the other folder's list opens from there (from=other)
     if (!from) from = LIST === 'other' && fileRows().some(function (f) { return (f.battle || f.id) === id; }) ? 'other' : 'game';
     // R5: a battle chosen in the game's full-screen view stays in it (the mod's view=full kept)
-    location.hash = (host.game ? 'host=game&' : '') + (FULL_VIEW ? 'view=full&' : '') + 'battle=' + encodeURIComponent(id) + (from === 'other' ? '&from=other' : '') + (shot?'&shot='+encodeURIComponent(shot):'');
+    location.hash = (host.game ? 'host=game&' : '') + FULL_WORDS + 'battle=' + encodeURIComponent(id) + (from === 'other' ? '&from=other' : '') + (shot?'&shot='+encodeURIComponent(shot):'');
     if (typeof flushOpening === 'function') flushOpening(); location.reload();
   }
   // the replay files: data/replay-files.js as it is now, at once (a missing one is left unread). 23.11
@@ -7309,7 +7394,7 @@
       report(window.__ready);
     });
     });
-  }).catch(function (e) { if(e.cancelled){delete params.shot;history.replaceState(null,'','#'+(host.game?'host=game&':'')+(FULL_VIEW?'view=full':''));BID='';FILE=null;window.__list=true;battleSelect();noBattle();return;}$('msg').textContent = clientNote() + e.message; window.__error = String(e && e.stack || e); });
+  }).catch(function (e) { if(e.cancelled){delete params.shot;history.replaceState(null,'','#'+(host.game?'host=game&':'')+FULL_WORDS);BID='';FILE=null;window.__list=true;battleSelect();noBattle();return;}$('msg').textContent = clientNote() + e.message; window.__error = String(e && e.stack || e); });
 
   // a sheet of every plant kind of the map: its LOD geometry and textures from the side, each scaled to its cell,
   // with name, size and how many of each class the map has (for the report's check by eye)

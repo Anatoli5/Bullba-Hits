@@ -10,7 +10,7 @@ import os
 import re
 import time
 from urllib import pathname2url
-from . import outside
+from . import outside, picture_size
 
 LOG = logging.getLogger('local.armor_inspector')
 _limits = {}
@@ -49,7 +49,7 @@ def command_page(command):
 ACTIONS = ('busy', 'sweepStart', 'sweepStop', 'open', 'windowSize', 'follow', 'prepareBattle', 'playback', 'mapRaw',
            'playbackReport', 'replayKeep', 'replayLimit', 'replayRetire', 'prioritise', 'exportTtx', 'exportVehicle',
            'openReplays', 'openHits', 'replayFiles', 'replayBrowse', 'playbackVehicles', 'fullscreen', 'viewState',
-           'upload', 'uploadStatus', 'uploadReport', 'uploadListen', 'openOutside')
+           'upload', 'uploadStatus', 'uploadReport', 'uploadListen', 'openOutside', 'pictureSize', 'fullScreenBy')
 _window_request = None
 # Page -> mod uploads (BACKLOG 131, stage 0; page_upload.py): put(kind, payload) and status(upload id) of the upload thread.
 _upload_put = None
@@ -451,6 +451,8 @@ def _handle_web_command(command, ctx):
     'mapRaw' asks for a map's raw files ('arena', 'held', 'resv', 'need', 'whole') and 'playbackReport' brings the player's
     report of an opening ('report') - both the 3D replay player's (19.11), answered through notify_page.
     'openOutside' (23.12): a page the game's browser gives no WebGL asks to be opened outside the game ('page').
+    'pictureSize' (23.12): the replay player's picture in percent of each side ('percent', picture_size.SHARES).
+    'fullScreenBy' (23.12, a trial): which of the game's two views shows the player's full screen ('by', FULL_SCREENS).
     None of them may cost the game thread more than a flag (a resize goes out on the next tick).
     """
     received, started = time.time(), _CLOCK()
@@ -491,6 +493,22 @@ def _handle_web_command(command, ctx):
                 _warn_once('window-step', 'Bullba Hits page command: no window size step in %r', step)
                 return
             set_window_step(int(step))
+            return
+        if action == 'pictureSize':
+            share = getattr(command, 'percent', None)
+            if isinstance(share, bool) or share not in picture_size.SHARES:
+                _warn_once('picture-size', 'Bullba Hits page command: no picture size in %r', share)
+                return
+            remember_view(picture=int(share))
+            fit_pictures()
+            return
+        if action == 'fullScreenBy':
+            by = command_value(command, 'by')
+            if by not in FULL_SCREENS:
+                _warn_once('full-screen-by', 'Bullba Hits page command: no full-screen view in %r', by)
+                return
+            if by != view_screen(): _full['new_failed'] = False     # chosen anew: tried anew
+            remember_view(screen=str(by))
             return
         if action == 'follow':
             set_page_follows(getattr(command, 'on', None) is True)
@@ -720,6 +738,10 @@ def web_handlers():
             # browses vehicles, so the hangar's choice may point it at another (BACKLOG 94).
             step = Field(type=int)
             on = Field(type=bool)
+            # 'pictureSize' (23.12): the replay player's picture, percent of each side
+            percent = Field(type=int)
+            # 'fullScreenBy' (23.12): the game's view for the replay player's full screen, 'old' or 'new'
+            by = Field(type=basestring)
             # 'replayKeep': keep the battle's replay forever (True) or put it back under the limit; 'replayLimit': the
             # replay limit on or off ('on', above) and how many replays it keeps (BACKLOG 107).
             keep = Field(type=bool)
@@ -980,6 +1002,7 @@ class WindowTrace(object):
         self.hook = None        # telemetry.wrap record of the Browser view's class init, while it stands
         self.view = None
         self.deleted = None     # the listener of the controller's onBrowserDeleted
+        self.picture = None     # picture_size.PictureSize of the replay player's browser, while its picture is or was smaller
 
     def say(self, text, *args):
         LOG.info(self.name + ' window +%d ms: ' + text, int(round((time.time() - self.at) * 1000)), *args)
@@ -1063,6 +1086,13 @@ class WindowTrace(object):
         if self.closed or self.window is not None: return
         if getattr(window, '_BrowserWindow__browserID', None) != self.browser_id: return
         self.window = window
+
+    def fit_picture(self):
+        """The replay player's picture at the size its Settings hold (picture_size.py); the Hits page's is never touched."""
+        if self.closed or self.page != REPLAYS: return
+        before = self.picture.k if self.picture is not None else 1
+        self.picture = picture_size.fitted(self.picture, self.web, lambda: self.view, next_tick, view_picture())
+        if self.picture is not None and self.picture.k != before: self.redraws = 0      # another picture, as after a window step
 
     def resize(self, step):
         """The open window to the size of this step (the page asked, set_window_step), frame and page together, centred -
@@ -1288,6 +1318,8 @@ class WindowTrace(object):
         self.closed = True
         self.later += 1
         self.unhook()
+        if self.picture is not None: self.picture.close()       # first: it stands over this trace's own wrappers
+        self.picture = None
         for name, handler in self.handlers:
             try:
                 event = getattr(self.web, name)
@@ -1333,6 +1365,7 @@ def follow_window(controller, browser_id, at, ticket=None, step=WINDOW_STEP_DEFA
         trace.page = window
         _set_trace(window, trace)
         trace.follow()
+        trace.fit_picture()
     except Exception:
         _warn_once('trace', 'Bullba Hits window: its steps could not be followed')
         LOG.debug('Bullba Hits window trace', exc_info=True)
@@ -1485,35 +1518,86 @@ _full = {'class': None, 'registered': False, 'view': None, 'state': '', 'asked':
 # module's own, read on the first open and written on a change, only where the mod's folder is (the game's).
 VIEW_MODE_FILE = os.path.join('mods', 'configs', 'local.armor_inspector', 'replays-view.json')
 VIEW_MODES = ('window', 'full')
-_view_mode = None             # None: not read yet
+# 'screen' (23.12): which of the client's views the player's full screen opens in - 'old', the frameless view above, or 'new',
+# the trial's (new_view_opens below)
+FULL_SCREENS = ('old', 'new')
+# None: not read yet. 'picture' (23.12): the player's picture size in percent (picture_size.py), told by the page's Settings and
+# kept here too, so the first picture of the next open has it already
+_view = None
 
 
-def view_mode():
-    """The remembered mode, 'window' when none or unreadable."""
-    global _view_mode
-    if _view_mode is None:
-        _view_mode = 'window'
+def view_kept():
+    """{'mode', 'picture', 'screen'} as remembered, 'window', 100 and 'old' when none or unreadable."""
+    global _view
+    if _view is None:
+        _view = {'mode': 'window', 'picture': 100, 'screen': 'old'}
         try:
             if os.path.isfile(VIEW_MODE_FILE):
                 with open(VIEW_MODE_FILE, 'rb') as handle: stored = json.loads(handle.read(4096).decode('utf-8'))
-                if isinstance(stored, dict) and stored.get('mode') in VIEW_MODES: _view_mode = stored['mode']
+                if isinstance(stored, dict):
+                    if stored.get('mode') in VIEW_MODES: _view['mode'] = stored['mode']
+                    if stored.get('picture') in picture_size.SHARES: _view['picture'] = stored['picture']
+                    if stored.get('screen') in FULL_SCREENS: _view['screen'] = str(stored['screen'])
         except Exception as error:
             LOG.warning('Bullba Replays: %s unreadable (%s: %s); the window mode is used', VIEW_MODE_FILE, type(error).__name__, error)
-    return _view_mode
+    return _view
+
+
+def view_mode(): return view_kept()['mode']
+
+
+def view_picture(): return view_kept()['picture']
+
+
+def view_screen(): return view_kept()['screen']
 
 
 def remember_view_mode(mode):
-    global _view_mode
-    if mode not in VIEW_MODES or view_mode() == mode: return
-    _view_mode = mode
+    if mode in VIEW_MODES: remember_view(mode=mode)
+
+
+def remember_view(**changed):
+    """The viewer's 'mode', 'picture' or 'screen' as it is from now on, written when it changed."""
+    kept = view_kept()
+    if all(kept[key] == value for key, value in changed.items()): return
+    kept.update(changed)
+    words = ', '.join('%s %s' % item for item in sorted(changed.items()))
     folder = os.path.dirname(VIEW_MODE_FILE)
     if not os.path.isdir(folder): return
     try:
         from local_armor_inspector.exporter import atomic_write
-        atomic_write(VIEW_MODE_FILE, json.dumps({'mode': mode}).encode('ascii'))
-        LOG.info('Bullba Replays: opens in the %s mode from now on', mode)
+        atomic_write(VIEW_MODE_FILE, json.dumps(kept, sort_keys=True).encode('ascii'))
+        LOG.info('Bullba Replays: opens with %s from now on', words)
     except Exception as error:
-        LOG.warning('Bullba Replays: the %s mode could not be remembered (%s: %s)', mode, type(error).__name__, error)
+        LOG.warning('Bullba Replays: %s could not be remembered (%s: %s)', words, type(error).__name__, error)
+
+
+# ---- the player's picture drawn smaller (23.12.2026; picture_size.py) ----------------------------------------------------
+def next_tick(fn):
+    import BigWorld
+    BigWorld.callback(0, fn)
+
+
+def fit_full_picture(view):
+    """The full-screen view's browser at the size of the page it shows: the player's own, 100 % for the Hits page. Its Browser
+    view is the WebView's (_WebView__browserView, set when Flash registers it - after callbackOnLoad, so a first size not
+    sent yet goes through picture_size too)."""
+    if is_new_view(view): return        # the engine sizes that browser itself: neither call picture_size wraps is made there
+    web = view.getBrowser()
+    if web is None: return
+    _full['picture'] = picture_size.fitted(_full.get('picture'), web, lambda: getattr(view, '_WebView__browserView', None), next_tick,
+                                           view_picture() if _full['window'] == REPLAYS else 100)
+
+
+def fit_pictures():
+    """The page's word (Settings > Load > picture size) or a page switch in full screen: whichever browser shows the player."""
+    try:
+        trace = window_trace(REPLAYS)
+        if trace is not None: trace.fit_picture()
+        if _full['view'] is not None: fit_full_picture(_full['view'])
+    except Exception:
+        _warn_once('picture-size-fit', 'Bullba Replays picture size: the browser was not reached; it stays as it is')
+        LOG.debug('Bullba Replays picture size', exc_info=True)
 
 
 def open_viewer_view(path, state=''):
@@ -1537,13 +1621,13 @@ def command_value(command, name):
 
 def view_state(command):
     """The viewer's state as the page sends it ('battle=..&at=..&cam=..'), '' when none, None when it does not read: only
-    the page's own characters, and never 'host' or 'view' (the mod sets those)."""
+    the page's own characters, and never 'host', 'view' or 'by' (the mod sets those)."""
     value = command_value(command, 'state')
     if value is None: return ''
     value = str(value)
     if not VIEW_STATE.match(value): return None
     keys = [part.split('=')[0] for part in value.split('&') if part]
-    if 'host' in keys or 'view' in keys: return None
+    if 'host' in keys or 'view' in keys or 'by' in keys: return None
     return value
 
 
@@ -1553,8 +1637,10 @@ def navigate_full(window, path, state):
     browser = _full['view'].getBrowser()
     if browser is None: raise RuntimeError('the full-screen browser is not ready')
     _full['state'], _full['window'] = state, window
-    _paths[window], _fragments[window] = path, full_fragment(state, True)
-    browser.navigate(page_url(path, full_fragment(state, True)))
+    fragment = full_fragment(state, True, is_new_view(_full['view']))
+    _paths[window], _fragments[window] = path, fragment
+    browser.navigate(page_url(path, fragment))
+    fit_pictures()
     close_other(window)
 
 
@@ -1563,9 +1649,9 @@ def fullscreen_page():
     return _full['window'] if fullscreen_open() else None
 
 
-def full_fragment(state, full):
-    """The page's fragment in the full-screen view (full) or in the window."""
-    return 'host=game' + ('&view=full' if full else '') + ('&' + state if state else '')
+def full_fragment(state, full, new=False):
+    """The page's fragment in the full-screen view (full; `new`: the trial's) or in the window."""
+    return 'host=game' + ('&view=full' if full else '') + ('&by=new' if full and new else '') + ('&' + state if state else '')
 
 
 def fullscreen_open():
@@ -1587,6 +1673,7 @@ def fullscreen_loaded():
         LOG.info('Bullba Replays full screen: right and middle buttons and Ctrl/Shift clicks let through')
     except Exception:
         LOG.exception('Bullba Replays full screen: the mouse switches could not be set')
+    fit_pictures()
 
 
 # ---- a page the game's browser does not show (23.12.2026; outside.py) ----------------------------------------------------
@@ -1598,14 +1685,17 @@ FAILED_WAIT = 1.0
 def outside_state(window):
     """The window's last fragment without the words that are only the game's: what the page is to show outside it."""
     return '&'.join(part for part in _fragments.get(window, '').split('&')
-                    if part and part.split('=')[0] not in ('host', 'view', 'probe', 'follow'))
+                    if part and part.split('=')[0] not in ('host', 'view', 'by', 'probe', 'follow'))
 
 
-def page_failed(window, status, still):
+def page_failed(window, status, still, instead=None):
     """A load of `window`'s page ended in a failure (`still()`: no good load since, the page still open): its window or
-    full-screen view goes and the player is offered the page outside the game."""
+    full-screen view goes and the player is offered the page outside the game - or `instead` is done about it."""
     def run():
         if not still(): return
+        if instead is not None:
+            instead()
+            return
         outside.refused(status)
         LOG.warning('%s: the game\'s browser did not open the page (code %s)', WINDOW_TITLES[window], status)
         close_page(window)
@@ -1639,10 +1729,14 @@ def follow_full_load(view):
         def ended(url=None, loaded=True, status=None, *args):
             try:
                 state['failed'] = not loaded
-                if not loaded: page_failed(_full['window'], status, lambda: state['failed'] and _full['view'] is view)
+                if loaded: return
+                # the trial's view: the old one is tried with the page before anything is said of the page itself
+                instead = (lambda: new_view_failed(view, 'page load', 'code %s' % status)) if is_new_view(view) else None
+                page_failed(_full['window'], status, lambda: state['failed'] and (_full['view'] is view or new_view_opening() is view), instead)
             except Exception:
                 LOG.exception('Full screen: the failed load could not be handled')
         web.onLoadEnd += ended
+        fit_full_picture(view)
     except Exception:
         LOG.exception('Full screen: the page\'s load could not be followed')
 
@@ -1725,7 +1819,8 @@ def enter_fullscreen(state, fallback=False, window=REPLAYS):
     view stands (fullscreen_stood). The view is loaded by the lobby app's loadView - the call the client's own
     LobbyPackageBusinessHandler.loadViewByCtxEvent makes for BROWSER_OVERLAY; a LoadViewEvent on the event bus would reach
     no handler for our alias. Any failure: the window stays, one line naming the step. `fallback` (U5, an open with no
-    window, in the remembered full mode): a failure opens the window instead, the same one line."""
+    window, in the remembered full mode): a failure opens the window instead, the same one line. With the trial's view
+    chosen in Settings the player opens there (new_view_opens); that failing, here."""
     step = 'prepare'
     try:
         if fullscreen_open():
@@ -1738,6 +1833,7 @@ def enter_fullscreen(state, fallback=False, window=REPLAYS):
         if outside.refused():
             outside.offer(path, window, outside_state(window))
             return
+        if window == REPLAYS and view_screen() == 'new' and new_view_opens(path, state, fallback): return
         step = 'register'
         register_fullscreen()
         step = 'lobby app'
@@ -1786,11 +1882,15 @@ def fullscreen_stood(view):
     if window == REPLAYS: remember_view_mode('full')   # the viewer's remembered mode (U5); Hits opens in its window
     close_window(window)
     close_other(window)         # the other page's window too (BACKLOG 118)
-    LOG.info('%s full screen: the frameless view stands, the window closed', WINDOW_TITLES[window])
+    LOG.info('%s full screen: the %s view stands, the window closed', WINDOW_TITLES[window], 'game\'s new' if is_new_view(view) else 'frameless')
 
 
 def fullscreen_gone(view):
-    if _full['view'] is view: _full['view'] = None
+    new_view_over(view)
+    if _full['view'] is not view: return
+    _full['view'] = None
+    picture, _full['picture'] = _full.get('picture'), None
+    if picture is not None: picture.close()
 
 
 def close_viewer_window():
@@ -1826,7 +1926,7 @@ def close_other(window):
             if fullscreen_open() and _full['window'] == other:
                 view = _full['view']
                 fullscreen_gone(view)
-                view.destroy()
+                close_full_view(view)
                 LOG.info('%s full screen closed: %s opened', WINDOW_TITLES[other], WINDOW_TITLES[window])
             if window_open(other):
                 close_window(other)
@@ -1840,9 +1940,10 @@ def close_other(window):
         run()
 
 
-def leave_fullscreen(state, close=False):
+def leave_fullscreen(state, close=False, now=False):
     """The page's button or Esc in the view (state: the page's, None: the last it told) - the window opens again on that
-    state and the view goes; `close`: the page's close button - the view goes, no window."""
+    state and the view goes; `close`: the page's close button - the view goes, no window. `now`: the trial's view goes at
+    once (a battle begins), else on the next tick: its browser is not destroyed from inside its own command."""
     view = _full['view']
     if view is None:
         if not close: LOG.info('Bullba Replays full screen: not open; nothing to leave')
@@ -1858,7 +1959,216 @@ def leave_fullscreen(state, close=False):
     finally:
         fullscreen_gone(view)
         try:
-            view.destroy()
+            if is_new_view(view) and not now: next_tick(lambda: close_full_view(view))
+            else: close_full_view(view)
         except Exception as error:
             LOG.warning('Bullba Replays full screen, step close view: the view could not be closed (%s: %s)', type(error).__name__, error)
         LOG.info('Bullba Replays full screen: %s', 'closed' if close else 'back to the window')
+
+
+# ---- the same full screen in the client's other browser view (23.12.2026, BACKLOG 244): A TRIAL ---------------------------
+# While the page changes its whole area the game falls to a fraction of its frames, and why is not known
+# (outputs/igb-delivery-2026-12-23/README.md). The client shows web pages in a second way, by its Gameface interface instead
+# of Flash: gui.impl.lobby.common.browser_view.BrowserView. Settings > Load > "full screen by" opens the player's full screen
+# there, so that the page's own Measure can be run in both. Read in the bytecode of 2.4.2.2, never seen in the game:
+# - the client opens it as a hangar sub-view (PromoController) or inside another view (live_ops_web_events), never as a window of its own;
+#   its other full-screen Gameface views stand in a LobbyWindow with WINDOW | WINDOW_FULLSCREEN (MapBoxSurveyWindow and some
+#   twenty more), and that is what this does, on the layer of the old full screen. The two together are ours.
+# - makeSettings: isClosable False (its default) hides the close button; no soundSpaceID leaves the hangar's sound; it sets
+#   the lobby's background opaque and gives it back only with restoreBackground.
+# - its page (BrowserView.js) asks the engine for the browser's picture at its own size in pixels
+#   (viewEnv.getWebBrowserTexturePath(id, w, h, scale)): WebBrowser.updateSize is never called, so picture_size has no hold
+#   there. The mouse reaches the page through the element's data-browser-id, not through WebBrowser.browserMove (a guess: no
+#   Python of the client does it); buttons and keys go through WebBrowser.handleKeyEvent as before.
+# - Esc is not given to the page (WebBrowser.skipEscape stays True): the view's own script calls onClose -> onCloseView.
+# It shows the page only when its three states read 'loaded'; before that its loading screen, or its own error words. So each
+# is looked at until FULLSCREEN_WAIT; any failure writes one line with the step, and the old full screen opens.
+NEW_VIEW_STATES = (('browser', 'getBrowserState'), ('page', 'getPageState'), ('picture', 'getTexState'))
+NEW_VIEW_LOOK = 1.0             # s between two looks at them
+NEW_VIEW_BATTLE = ('onArenaCreated', 'onAccountBecomeNonPlayer')      # PlayerEvents: a battle is made; the hangar goes
+
+
+def is_new_view(view): return getattr(view, 'new_view', False) is True
+
+
+def new_view_opening():
+    """The trial's view asked for and not proven yet, None: none."""
+    trial = _full.get('trial')
+    return trial['view'] if trial else None
+
+
+def new_view_class():
+    """Our subclass of the client's Gameface browser view, made once."""
+    if _full.get('new_class') is not None: return _full['new_class']
+    from gui.impl.lobby.common.browser_view import BrowserView
+
+    class BullbaNewFullScreenView(BrowserView):
+        """The client's BrowserView whose leaving is the player's: back to the window, not away."""
+        new_view = True
+
+        def __init__(self, layoutID, settings):
+            super(BullbaNewFullScreenView, self).__init__(layoutID, settings)
+            self.onBrowserObtained += self.bullba_browser
+            if self.browser is not None: self.bullba_browser()
+
+        def getBrowser(self): return self.browser
+
+        def bullba_browser(self, *_):
+            try:
+                let_mouse_through(self.browser)
+                follow_full_load(self)
+            except Exception:
+                LOG.exception('Bullba Replays full screen (new view): its browser could not be set up')
+
+        def _onLoaded(self, *args, **kwargs):
+            super(BullbaNewFullScreenView, self)._onLoaded(*args, **kwargs)
+            if new_view_opening() is self: fullscreen_stood(self)
+
+        def onCloseView(self):
+            if _full['view'] is self: leave_fullscreen(None)
+            else: next_tick(lambda: close_full_view(self))
+
+        def _finalize(self):
+            try:
+                super(BullbaNewFullScreenView, self)._finalize()
+            finally:
+                fullscreen_gone(self)
+
+    _full['new_class'] = BullbaNewFullScreenView
+    return BullbaNewFullScreenView
+
+
+def new_view_opens(path, state, fallback):
+    """The player's full screen in the trial's view: True when it is on its way (or already was), False: the old one is to
+    open - this one failed, now or before in this session."""
+    if new_view_opening() is not None:
+        LOG.info('Bullba Replays full screen (new view): already opening')
+        return True
+    if _full.get('new_failed'): return False
+    step, view = 'client classes', None
+    try:
+        view_class = new_view_class()
+        from frameworks.wulf import ViewFlags, WindowFlags, WindowLayer
+        from gui.impl.gen import R
+        from gui.impl.lobby.common.browser_view import makeSettings
+        from gui.impl.pub.lobby_window import LobbyWindow
+        step = 'view'
+        fragment = full_fragment(state, True, True)
+        view = view_class(R.views.lobby.common.BrowserView(), makeSettings(
+            url=page_url(path, fragment), webHandlers=web_handlers(), isClosable=False, allowRightClick=True,
+            viewFlags=ViewFlags.VIEW, restoreBackground=True))
+        step = 'window'
+        window = LobbyWindow(wndFlags=WindowFlags.WINDOW | WindowFlags.WINDOW_FULLSCREEN, content=view, layer=WindowLayer.FULLSCREEN_WINDOW)
+        _full['state'], _full['window'], _fragments[REPLAYS] = state, REPLAYS, fragment
+        _full['trial'] = {'view': view, 'fallback': fallback, 'since': time.time()}
+        step = 'battle events'
+        new_view_battle(True)
+        step = 'load'
+        LOG.info('Bullba Replays full screen (new view): opening (%s)', state or 'no battle')
+        window.load()
+        step = 'wait timer'
+        new_view_look(view)
+        return True
+    except Exception as error:
+        why = '%s: %s' % (type(error).__name__, error)
+        if view is not None and _full['view'] is view:      # it stood already, the window is gone: the old one is opened from there
+            new_view_failed(view, step, why)
+            return True
+        new_view_drop(view, step, why)
+        return False
+
+
+def new_view_missing(view):
+    """The first step the view has not reached, in words; None: the page is on the screen by all the client knows."""
+    if _full['view'] is not view: return 'view'
+    model = view.getViewModel()
+    for name, getter in NEW_VIEW_STATES:
+        state = getattr(model, getter)()
+        state = str(getattr(state, 'value', state))
+        if state != 'loaded': return '%s (%s)' % (name, state)
+    return None
+
+
+def new_view_look(view):
+    """A look at the opening view every NEW_VIEW_LOOK s, FULLSCREEN_WAIT at most."""
+    def run():
+        trial = _full.get('trial')
+        if not trial or trial['view'] is not view: return       # left, closed or failed since
+        try: missing = new_view_missing(view)
+        except Exception as error: missing = 'states (%s: %s)' % (type(error).__name__, error)
+        waited = time.time() - trial['since']
+        if missing is None:
+            _full['trial'] = None       # the battle's events stay with the view
+            LOG.info('Bullba Replays full screen (new view): the page is shown, %.1f s after it was asked for', waited)
+        elif trial['looks'] >= FULLSCREEN_WAIT / NEW_VIEW_LOOK: new_view_failed(view, missing, 'not there in %d s' % int(FULLSCREEN_WAIT))
+        else: new_view_look(view)
+    import BigWorld
+    _full['trial']['looks'] = _full['trial'].get('looks', 0) + 1
+    BigWorld.callback(NEW_VIEW_LOOK, run)
+
+
+def new_view_drop(view, step, why):
+    """The view given up: one line, everything of it away. It is not tried again until it is chosen again."""
+    LOG.warning('Bullba Replays full screen (new view) failed at step %s (%s); the old full screen opens, and does until '
+                'the new one is chosen again or the game is restarted', step, why)
+    _full['new_failed'] = True
+    if view is None: return
+    fullscreen_gone(view)
+    try: close_full_view(view)
+    except Exception as error: LOG.warning('Bullba Replays full screen (new view), step close: %s: %s', type(error).__name__, error)
+
+
+def new_view_failed(view, step, why):
+    """It failed after it was asked for: the old full screen opens on the state the page last told. The window is gone once
+    the view stood, so then a failure of the old one too opens the window."""
+    trial, stood = _full.get('trial'), _full['view'] is view
+    fallback = stood or bool(trial and trial['view'] is view and trial['fallback'])
+    new_view_drop(view, step, why)
+    enter_fullscreen(_full['state'], fallback=fallback, window=_full['window'])
+
+
+def new_view_over(view):
+    """The bookkeeping of a view that goes."""
+    if not is_new_view(view) or _full['view'] is not view and new_view_opening() is not view: return
+    _full['trial'] = None
+    new_view_battle(False)
+
+
+def close_full_view(view):
+    """Either full-screen view away. The trial's: its window with it (View.destroyWindow), and its browser, should the view
+    have gone without deleting it."""
+    if not is_new_view(view):
+        view.destroy()
+        return
+    browser_id = getattr(view, '_Browser__browserId', None)
+    view.destroyWindow()
+    if not browser_id: return
+    from helpers import dependency
+    from skeletons.gui.game_control import IBrowserController
+    controller = dependency.instance(IBrowserController)
+    if controller.getBrowser(browser_id) is not None: controller.delBrowser(browser_id)
+
+
+def new_view_leave(*_):
+    """A battle begins: nothing of ours stays over it. The old view goes with the hangar's own views; this one is a window."""
+    try:
+        view = _full['view'] if is_new_view(_full['view']) else new_view_opening()
+        if view is None: return
+        if _full['view'] is view: leave_fullscreen(None, close=True, now=True)
+        else:
+            fullscreen_gone(view)
+            close_full_view(view)
+        LOG.info('Bullba Replays full screen (new view): closed: a battle begins or the hangar goes')
+    except Exception:
+        LOG.exception('Bullba Replays full screen (new view) could not be closed as the hangar goes')
+
+
+def new_view_battle(on):
+    """Heard while the view is there. (The client's Event adds a listener once and removes only one it has.)"""
+    if not on and not _full.get('battle_heard'): return
+    from PlayerEvents import g_playerEvents
+    for name in NEW_VIEW_BATTLE:
+        event = getattr(g_playerEvents, name)
+        if on: event += new_view_leave
+        else: event -= new_view_leave
+    _full['battle_heard'] = on

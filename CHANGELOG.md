@@ -2,6 +2,15 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.73 (2026-12-23)
+
+- Replays, in the game: Settings > Load > picture size (100, 90 or 75 %) draws the page with fewer pixels and lets the game stretch it to the same place; 100 % is the default.
+- Replays, in the game: Settings > Load > pictures a second (60, 40 or 30) sends the game fewer new pictures while something moves; the battle's clock, the camera and the mouse keep their speed.
+- Replays, in the game: the cost readout shows the game's own frames a second (game fps), and while it is on game.log gets a line every 3 seconds with the frame rates, the picture's size, the camera and what is drawn.
+- Replays, in the game, a trial: Settings > Load > full screen by opens the full screen in the game's newer way of showing a web page instead of the old one, to compare the two with Measure. The old way stays the default and opens by itself when the new one does not; picture size has no effect in the new one.
+- Replays: Measure has two more rows, only the lower half of the picture changing and only two thin strips at its top and bottom edges, and says whether it ran in the window, in full screen or in full screen by the new view. The sentence under the table gives the measured times only.
+- Replays: a scene in which nothing moves is no longer drawn over and over while the cost readout is on, after a shot view was opened, or when the battle is paused while a tree falls or a shell bounces; the readout then says "still, not drawn" and keeps the figures of the last pictures. In the Bullba Hits program or a web browser, a window you are not working in stops drawing a still scene altogether half a minute after the last change; a playing battle goes on.
+
 ## 1.72 (2026-12-23)
 
 - When the game's own browser refuses to open Bullba Hits or Bullba Replays (a game without a modpack), the window no longer stays on "loading content": the mod offers to open the page in the Bullba Hits program, or in your web browser when the program is not installed.

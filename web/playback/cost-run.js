@@ -11,8 +11,15 @@
      facts()    { w, h, tris, calls, vehicles } of the last drawn frame
      show(i, p) a phase began; send(msg) to the mod; done(rows, why) once: the rows, or null and why it stopped
    run.start(); every page frame run.frame(now, gap) -> what to do with this frame: 'draw' | 'clear' (one plain colour
-   over the whole canvas) | 'dot' (a 32 px element changed, no drawing) | 'none' (nothing at all); inside a drawn frame
-   run.part('shadows'), run.part('view'), run.part(null) at its end; run.stop(why). */
+   over the whole canvas) | 'dot', 'half', 'strips' (elements over the standing scene changed, no drawing: areas) | 'none'
+   (nothing at all); inside a drawn frame
+   run.part('shadows'), run.part('view'), run.part(null) at its end; run.stop(why).
+   Two more, for the page in the game (23.12): picks - which page frames draw the scene when fewer pictures a second are
+   chosen (Settings > Load), and Live - the running figures of the cost readout, a span every BEAT ms:
+   BullbaCostRun.Live(o) -> live; o: id() a new run's word, send(msg) to the mod (its step 'live', cost_run.py), later(fn, ms),
+   facts() the view's figures at the span's end, read() -> Promise of the mod's answer { run, n, game }, show(game or null).
+   Every page frame live.frame(now, gap, on); live.drew() a picture drawn; live.moved(ms) an interval of the pointer's
+   samples in a drag; live.stop(why). */
 (function (root) {
   'use strict';
   // hide: the layers left out; scale: of the canvas's sides; way: what the frames do instead of drawing the scene
@@ -24,6 +31,8 @@
     { id: 'map', name: 'no objects, ground', hide: ['visual', 'objects', 'terrain'] },
     { id: 'half', name: '3D at 50 %', scale: 0.5 },
     { id: 'plain', name: 'plain colour only', way: 'clear' },
+    { id: 'halfplain', name: 'plain colour, half the area', way: 'half' },
+    { id: 'strips', name: 'two thin strips', way: 'strips' },
     { id: 'dot', name: 'small change only', way: 'dot' },
     { id: 'second', name: '30 pictures/s', way: 'second' },
     { id: 'still', name: 'nothing changes', way: 'none' },
@@ -33,13 +42,57 @@
   var SETTLE = 700, MEASURE = 2000, STALL = 150, SETTLE_MAX = 4000, DRAIN = 4000, MAX_QUERIES = 240;
   // the battle time one phase plays, with a margin (s)
   var SPAN = (SETTLE + MEASURE) / 1000 + 0.8;
-  // a difference of the game's frame time under this share of it is never called one, however alike the two "as now" are
-  var NOISE_MIN = 0.03;
 
   // the page's own quantile (playback.js quant), the mod's too (cost_run.py quant); null of nothing
   function quant(a, q) { if (!a.length) return null; var s = a.slice().sort(function (x, y) { return x - y; }); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; }
   function mean(a) { return a.length ? a.reduce(function (x, y) { return x + y; }, 0) / a.length : null; }
   function r2(v) { return v == null || !isFinite(v) ? null : Math.round(v * 100) / 100; }
+
+  // the parts of a w x h page that change while the scene stands, each [left, top, width, height]: a 32 px square, the lower
+  // half, or 8 px along the top edge and 8 px along the bottom one - little changed, but the box round both is the whole page
+  var DOT = 32, STRIP = 8;
+  function areas(way, w, h) {
+    if (way === 'dot') return [[0, 0, DOT, DOT]];
+    if (way === 'half') { var top = Math.floor(h / 2); return [[0, top, w, h - top]]; }
+    if (way === 'strips') return [[0, 0, w, STRIP], [0, h - STRIP, w, STRIP]];
+    return [];
+  }
+  // which view the figures are of, in cost_run.py's words (view_words)
+  function viewWords(full, fresh) { return !full ? 'window' : fresh ? 'full screen new view' : 'full screen'; }
+
+  // whether page frame `n` (counted one by one) draws the scene at `rate` pictures a second of the browser's 60: evenly, 40 =
+  // two of three, 30 = every second one. A page frame that itself took as long as a picture may (gap, ms) always does
+  function picks(n, rate, gap) {
+    return !(rate < 60) || gap >= 1000 / rate - 1 || Math.floor((n + 1) * rate / 60) > Math.floor(n * rate / 60);
+  }
+
+  // BEAT: ms a span; READ: the mod's file looked at so long after a span was sent
+  var BEAT = 3000, READ = 1000;
+  function Live(o) { this.o = o; this.run = null; }
+  Live.prototype.frame = function (now, gap, on) {
+    if (!on) { this.stop('the readout rests'); return; }
+    if (this.run === null) { this.run = this.o.id(); this.n = 0; this.o.send({ step: 'live', run: this.run, n: 0 }); this.open(now); return; }
+    this.gaps.push(gap);
+    if (now - this.since < BEAT) return;
+    var self = this, run = this.run, sum = this.gaps.reduce(function (a, b) { return a + b; }, 0);
+    this.n++;
+    this.o.send(Object.assign({ step: 'live', run: run, n: this.n, pageFps: r2(1000 * this.gaps.length / sum), pics: r2(1000 * this.drawn / sum),
+      moves: this.moves.length, moveP50: r2(quant(this.moves, 0.5)), moveP95: r2(quant(this.moves, 0.95)), moveMax: r2(quant(this.moves, 1)) }, this.o.facts()));
+    this.open(now);
+    this.o.later(function () {
+      if (self.run !== run) return;
+      // an answer to one of the last two spans; an older one: the mod is behind or silent
+      function told(v) { if (self.run === run) self.o.show(v && v.run === run && self.n - v.n < 2 ? v.game : null); }
+      self.o.read().then(told, function () { told(null); });
+    }, READ);
+  };
+  Live.prototype.open = function (now) { this.since = now; this.gaps = []; this.moves = []; this.drawn = 0; };
+  Live.prototype.drew = function () { if (this.run !== null) this.drawn++; };
+  Live.prototype.moved = function (ms) { if (this.run !== null) this.moves.push(ms); };
+  Live.prototype.stop = function (why) {
+    if (this.run === null) return;
+    this.o.send({ step: 'stop', run: this.run, why: why }); this.run = null; this.o.show(null);
+  };
 
   function Run(o) {
     this.o = o; this.at = -1; this.state = 'idle'; this.rows = []; this.waiting = []; this.queries = []; this.fences = [];
@@ -76,7 +129,7 @@
     var way = this.phase.way || 'draw';
     if (way === 'second') return this.n % 2 ? 'draw' : 'none';
     // the scene drawn twice first: the picture that then stands still is the scene, not the phase before
-    if (way === 'dot' || way === 'none') return this.n <= 2 ? 'draw' : way;
+    if (way !== 'draw' && way !== 'clear') return this.n <= 2 ? 'draw' : way;
     return way;
   };
   // the parts of one drawn frame, each in a GPU query of its own (two in a row: queries of this kind cannot nest)
@@ -172,23 +225,20 @@
   }
   function pct(v) { v = Math.round(v); return (v < 0 ? '−' + -v : v) + ' %'; }
   function index(id) { for (var i = 0; i < PHASES.length; i++) if (PHASES[i].id === id) return i; return -1; }
-  // what the game's frame time says: nothing changing against now = all the player costs the game; a plain new picture of
-  // full size against nothing changing = the hand-over; the rest is the drawing of the scene. '' without the game's figures
+  // the sentence under the table: the game's frame times side by side, no word of why. '' without the game's figures
+  var TOLD = [['plain', 'with a plain colour alone'], ['halfplain', 'with its lower half changing'], ['strips', 'with two thin strips changing'], ['still', 'with nothing changing']];
   function conclusion(rows, games) {
-    var m = measured(rows, games), b = base(m), still = m.of(index('still')), plain = m.of(index('plain'));
-    if (!m.game || !b || still == null || plain == null) return '';
-    var noise = Math.max(b.noise, NOISE_MIN * b.now), all = b.now - still, hand, k = 100 / b.now;
-    if (all <= noise) return 'There is no clear difference: with nothing new to show the game\'s frame time stays the same within the noise (' + pct(noise * k) + ').';
-    hand = Math.max(0, Math.min(all, plain - still));
-    function part(v) { return v <= noise ? 'less than ' + pct(Math.ceil(noise * k)) : 'about ' + pct(v * k); }
-    return 'Handing the picture to the game costs ' + part(hand) + ' of the game\'s frame time; drawing the scene ' + part(all - hand) + '.';
+    var m = measured(rows, games), b = base(m);
+    if (!m.game || !b) return '';
+    var said = TOLD.map(function (x) { var v = m.of(index(x[0])); return v == null ? '' : ', ' + v.toFixed(1) + ' ms ' + x[1]; }).join('');
+    return 'The game\u2019s frame time (median): ' + b.now.toFixed(1) + ' ms as set now' + said + '. The two measurements as set now differ by ' + b.noise.toFixed(1) + ' ms.';
   }
   function n1(v) { return v == null ? '-' : v.toFixed(1); }
   function pair(a, b, d) { return a == null ? '-' : a.toFixed(d) + ' / ' + b.toFixed(d); }
   // the table as words: { head: [[text, tooltip]...], rows: [[cell...]...], note }
   function table(rows, games) {
     var m = measured(rows, games), b = base(m), last = PHASES.length - 1;
-    var head = [['measured with', 'Measured with\nWhat was left out while this row was measured, the rest as set now.\n• each row plays the same 2 seconds of the battle\n• 3D at 50 %: half the width and height\n• plain colour only: a new picture of full size with nothing drawn in it\n• small change only: the picture stands, a 32 px square changes\n• nothing changes: the page shows no new picture at all'],
+    var head = [['measured with', 'Measured with\nWhat was left out while this row was measured, the rest as set now.\n• each row plays the same 2 seconds of the battle\n• 3D at 50 %: half the width and height\n• plain colour only: a new picture of full size with nothing drawn in it\n• plain colour, half the area: the picture stands, its lower half changes colour\n• two thin strips: the picture stands, 8 px along the top edge and 8 px along the bottom edge change\n• small change only: the picture stands, a 32 px square changes\n• nothing changes: the page shows no new picture at all'],
       ['game fps', 'Game fps\nHow many frames a second the game itself drew: what you see.\n• - : not in the game, or the game did not answer'],
       ['page / pictures', 'Page / pictures\nHow many frames a second the page ran, and how many new pictures of the scene it drew in them.'],
       ['GPU ms', 'GPU ms\nThe graphics card\'s time for one picture: shadow maps + the view, on average.\n• taken by the card\'s own clock: when the card is full, the game\'s work in between may be counted in'],
@@ -204,7 +254,7 @@
     }) };
   }
 
-  var api = { PHASES: PHASES, SETTLE: SETTLE, MEASURE: MEASURE, STALL: STALL, SETTLE_MAX: SETTLE_MAX, DRAIN: DRAIN, SPAN: SPAN, Run: Run, quant: quant, figures: figures, conclusion: conclusion, table: table };
+  var api = { PHASES: PHASES, SETTLE: SETTLE, MEASURE: MEASURE, STALL: STALL, SETTLE_MAX: SETTLE_MAX, DRAIN: DRAIN, SPAN: SPAN, BEAT: BEAT, READ: READ, picks: picks, areas: areas, viewWords: viewWords, Live: Live, Run: Run, quant: quant, figures: figures, conclusion: conclusion, table: table };
   root.BullbaCostRun = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

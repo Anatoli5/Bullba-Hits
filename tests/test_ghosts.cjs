@@ -90,7 +90,7 @@ function page(vs) {
   const box = { PlaybackBattle: PB, T, t: 0, vehicles: [], fp: null, layers: { vehicles: new T.Group() }, drawn: [], TEAM_COLOR: { own: 0xe0b44a, ally: 0x58b04a, enemy: 0xc8463c },
     heightAt: (x, z) => 0.1 * z, tmpEuler: new T.Euler(0, 0, 0, 'YXZ'), aimRaw: false, aimOut: [0, 0, 0, 0, 0],
     markerSprite: () => ({ canvas: {}, tex: { dispose() {} }, bar: new T.Sprite() }), drawMarker(r, hp, o) { box.drawn.push(o.words); },
-    renderer: { getDrawingBufferSize() {} }, outlineView: { value: null }, HOVER_MS: 200, drag: null, requestRender() {}, pickVehicle: () => null, outlined: [], outline(r, c) { box.outlined.push([r, c]); },
+    renderer: { getDrawingBufferSize() {} }, outlineView: { value: null }, OUTLINE_PX: 2, outlinePx: {}, ratioSet: 1, HOVER_MS: 200, drag: null, requestRender() {}, pickVehicle: () => null, outlined: [], outline(r, c) { box.outlined.push([r, c]); },
     shotView: null, hoverPlain: false, sightVehicle: () => null, outlineColor: (role) => role, cssColour: () => '', Math, Number, Infinity, NaN };
   vm.createContext(box);
   vm.runInContext('var hoverAt = null, hoverTile = null, hovered = null, hoverSeen = 0, followSrc = null, followAt = null;\n' + GHOSTS + '\n' +

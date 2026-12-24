@@ -5,7 +5,11 @@ what each part of it costs (web/playback/cost-run.js; the page commands 'playbac
 The page says when a phase begins and ends; FrameRun takes both on the game thread as the command arrives and stamps every
 frame of the game between them (a BigWorld.callback(0) chain that lives only while a run is on). The page's figures of the
 phase come a little later ('row') and go on with the game's to the export thread: one log line a phase (line) and, with the
-last one, data/cost-run.js for the page's table - the mod cannot call into a page (presentation.notify_page)."""
+last one, data/cost-run.js for the page's table - the mod cannot call into a page (presentation.notify_page).
+
+The same counter runs while the page's cost readout is on (23.12, step 'live'): the page's word every few seconds ends one
+span and begins the next; each span is one log line (live_line) and data/cost-live.js, from which the readout takes the
+game's frames a second. Never beside a measured run: its first phase takes the counter over, a live word meanwhile is not heard."""
 from __future__ import absolute_import
 import logging
 import re
@@ -16,6 +20,7 @@ CLOCK = getattr(time, 'perf_counter', None) or time.clock     # time.clock: the 
 SILENCE = 10.0          # s without a word from the page: it is gone, the chain ends
 PHASES_MAX = 32
 DATA_KEY, DATA_NAME = 'costRun', 'cost-run.js'
+LIVE_KEY, LIVE_NAME = 'costLive', 'cost-live.js'
 
 
 def quant(values, q):
@@ -48,6 +53,7 @@ class FrameRun(object):
     def __init__(self, callback, put, in_battle=lambda: False, clock=CLOCK):
         self.callback, self.put, self.in_battle, self.clock = callback, put, in_battle, clock
         self.run = None         # the page's word for its run, None: none is on
+        self.live = False       # that run is the cost readout's own, not a measured one
         self.looping = False    # a callback is out: never two chains
 
     def word(self, report):
@@ -57,17 +63,17 @@ class FrameRun(object):
         if step == 'stop':
             if self.run is not None and run == self.run: self.stop('the page: %s' % text(report.get('why')))
             return
+        if step == 'live':
+            if run: self.beat(run, report, now)
+            return
         if not run or isinstance(phase, bool) or not isinstance(phase, int) or not 0 <= phase < PHASES_MAX: return
         if step == 'begin':
             if self.in_battle(): return
-            if run != self.run: self.run, self.games = run, {}
+            if run != self.run: self.run, self.games, self.live = run, {}, False
             self.open, self.stamps = phase, []
         if run != self.run: return      # a row or an end of a run that was ended here
         self.heard = now
-        if step == 'begin':
-            if not self.looping:
-                self.looping = True
-                self.callback(self.tick)
+        if step == 'begin': self.begin()
         elif step == 'end' and self.open == phase:
             self.games[phase] = frames(self.stamps)
             self.open, self.stamps = None, []
@@ -77,6 +83,22 @@ class FrameRun(object):
                 report['games'] = [[i, self.games[i]] for i in sorted(self.games)]
                 self.run = None
             self.put(report)
+
+    def begin(self):
+        if self.looping: return
+        self.looping = True
+        self.callback(self.tick)
+
+    def beat(self, run, report, now):
+        """The cost readout's word: the frames since its last one go on with the page's figures; its first word only begins."""
+        if self.in_battle() or self.run is not None and not self.live: return
+        self.heard = now
+        if run != self.run:
+            self.run, self.live, self.open, self.stamps = run, True, 'live', []
+            self.begin()
+            return
+        game, self.stamps = frames(self.stamps), self.stamps[-1:]
+        self.put(dict(report, run=run, game=game))
 
     def tick(self):
         """A frame of the game."""
@@ -96,7 +118,8 @@ class FrameRun(object):
     def stop(self, why):
         """The run is over before its last row (the page's stop, its window closed, a battle, silence)."""
         if self.run is None: return
-        LOG.info('Playback cost run %s ended early: %s', self.run, why)
+        if self.live: LOG.info('Playback cost live ended: %s', why)
+        else: LOG.info('Playback cost run %s ended early: %s', self.run, why)
         self.run = None
 
 
@@ -113,19 +136,45 @@ def words(values, form='%.1f'):
     return '/'.join('-' if v is None else form % v for v in values)
 
 
+def game_words(game):
+    """The game's own frames of a phase or a span."""
+    if not game: return 'game frames not counted'
+    return 'game %.1f frames/s (p50/p95/longest %s ms; most often %s)' % (
+        game['fps'], words([game['p50'], game['p95'], game['longest']]),
+        ', '.join('%d ms x%d' % (ms, n) for ms, n in game.get('common') or []) or '-')
+
+
+def view_words(report):
+    """The view the page ran in ('by': which of the game's two views the full screen stood in, presentation.FULL_SCREENS)."""
+    if report.get('full') is not True: return 'window'
+    return 'full screen new view' if report.get('by') == 'new' else 'full screen'
+
+
+def readers(report):
+    """(ms, whole): the report's figures as words - 'a/b', '-' for one not known - and as whole numbers."""
+    return lambda *keys: words([number(report, k) for k in keys]), lambda key: int(number(report, key) or 0)
+
+
 def line(report):
     """The log line of one phase: the game's figures and the page's together."""
-    game = report.get('game')
-    def ms(*keys): return words([number(report, k) for k in keys])
-    def whole(key): return int(number(report, key) or 0)
+    ms, whole = readers(report)
     return ('Playback cost run %s on %s: %s: %s, page %s frames/s (p50/p95/longest %s ms), pictures %s/s, GPU shadows %s + view %s ms '
             '(mean a picture), finished after %s ms (p50/p95), JS %s ms (p50/p95), of it the step with the shadows %s; %dx%d, '
             '%d triangles, %d draw calls, %d vehicles in sight, %s' % (
-                text(report.get('run')), text(report.get('map')) or '?', text(report.get('name')) or '?',
-                'game %.1f frames/s (p50/p95/longest %s ms; most often %s)' % (
-                    game['fps'], words([game['p50'], game['p95'], game['longest']]),
-                    ', '.join('%d ms x%d' % (ms, n) for ms, n in game.get('common') or []) or '-')
-                if game else 'game frames not counted',
+                text(report.get('run')), text(report.get('map')) or '?', text(report.get('name')) or '?', game_words(report.get('game')),
                 ms('pageFps'), ms('pageP50', 'pageP95', 'pageMax'), ms('pics'), ms('gpuShadows'), ms('gpuView'), ms('doneP50', 'doneP95'),
                 ms('jsP50', 'jsP95'), ms('stepP50', 'stepP95'), whole('w'), whole('h'), whole('tris'), whole('calls'), whole('vehicles'),
-                'full screen' if report.get('full') is True else 'window'))
+                view_words(report)))
+
+
+def live_line(report):
+    """The log line of one span of the cost readout. The size: the pixels drawn, of the page's own size; the camera in the
+    game's axes (x east, y up, z north), its look turned from north to the east and up (degrees)."""
+    ms, whole = readers(report)
+    moved = whole('moves')
+    return ('Playback cost live on %s: %s, page %s frames/s, pictures %s/s; %dx%d of %dx%d, picture size %d %%, %d pictures/s chosen, '
+            '%s; camera %s, distance %s m, yaw/pitch %s; %d triangles, %d draw calls, %d vehicles in sight; pointer %s' % (
+                text(report.get('map')) or '?', game_words(report.get('game')), ms('pageFps'), ms('pics'), whole('w'), whole('h'),
+                whole('pageW'), whole('pageH'), whole('picture'), whole('rate'), view_words(report), ms('x', 'y', 'z'), ms('dist'),
+                ms('yaw', 'pitch'), whole('tris'), whole('calls'), whole('vehicles'),
+                '%d intervals in drags (p50/p95/longest %s ms)' % (moved, ms('moveP50', 'moveP95', 'moveMax')) if moved else 'not dragged'))

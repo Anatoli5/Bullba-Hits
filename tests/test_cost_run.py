@@ -87,6 +87,73 @@ class FrameRun(unittest.TestCase):
         self.assertEqual(game.next, [])
 
 
+class Live(unittest.TestCase):
+    """The cost readout's running figures on the same counter."""
+    def test_a_span_ends_at_each_word_and_the_next_begins(self):
+        game = Game()
+        game.word('live', n=0)
+        for _ in range(151): game.frame(.02)
+        game.word('live', n=1, tris=5)
+        for _ in range(100): game.frame(.03)
+        game.word('live', n=2)
+        self.assertEqual([(r['n'], r['game']['fps'], r['game']['longest']) for r in game.rows], [(1, 50.0, 20.0), (2, 33.33, 30.0)])
+        self.assertEqual(game.rows[0]['tris'], 5)
+        self.assertEqual(len(game.next), 1, 'one chain')
+        with self.assertLogs('local.armor_inspector', level=logging.INFO) as logs: game.word('stop', why='the readout rests')
+        self.assertEqual(logs.records[0].getMessage(), 'Playback cost live ended: the page: the readout rests')
+        game.frame(.02)
+        self.assertEqual(game.next, [], 'and the chain ends')
+
+    def test_never_beside_a_measured_run(self):
+        game = Game()
+        game.word('live', run='v1')
+        game.word('begin', 0)
+        for _ in range(11): game.frame(.01)
+        game.word('live', run='v1', n=1)
+        game.word('live', run='v2')
+        game.word('stop', run='v1')
+        self.assertEqual(game.rows, [])
+        game.word('end', 0)
+        game.word('row', 0, last=True)
+        self.assertEqual((len(game.rows), game.rows[0]['game']['fps']), (1, 100.0))
+        game.word('live', run='v2')
+        self.assertEqual(len(game.next), 1, 'the readout begins again after it, on the same chain')
+
+    def test_silence_and_a_battle_end_it(self):
+        for end in ('silence', 'battle'):
+            game = Game()
+            game.word('live')
+            with self.assertLogs('local.armor_inspector', level=logging.INFO):
+                game.battle = end == 'battle'
+                game.frame(.02 if game.battle else cost_run.SILENCE + .1)
+            self.assertEqual(game.next, [], end)
+        game.battle = True
+        game.word('live')
+        self.assertEqual(game.next, [], 'none begins in a battle')
+
+    def test_line_and_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stand = type('Stand', (), {'folder': folder})()
+            game = {'fps': 44.0, 'p50': 24.0, 'p95': 40.0, 'longest': 61.5, 'common': [[25, 70], [17, 40]]}
+            row = {'kind': 'cost', 'step': 'live', 'run': 'v1', 'n': 4, 'map': '34_redshire', 'full': True, 'pageFps': 60.0, 'pics': 40.0, 'w': 1920, 'h': 1080,
+                   'pageW': 2560, 'pageH': 1440, 'picture': 75, 'rate': 40, 'x': -10.5, 'y': 30.0, 'z': 200.25, 'dist': 35.0, 'yaw': -90.0, 'pitch': -12.5,
+                   'tris': 1200000, 'calls': 900, 'vehicles': 12, 'moves': 60, 'moveP50': 16.7, 'moveP95': 33.0, 'moveMax': 51.0, 'game': game}
+            with self.assertLogs('local.armor_inspector', level=logging.INFO) as logs:
+                exporter.Exporter.playback_report(stand, row)
+                exporter.Exporter.playback_report(stand, dict(row, game=None, moves=0, dist=None, full=False))
+            self.assertEqual(logs.records[0].getMessage(),
+                             'Playback cost live on 34_redshire: game 44.0 frames/s (p50/p95/longest 24.0/40.0/61.5 ms; most often 25 ms x70, 17 ms x40), '
+                             'page 60.0 frames/s, pictures 40.0/s; 1920x1080 of 2560x1440, picture size 75 %, 40 pictures/s chosen, full screen; '
+                             'camera -10.5/30.0/200.2, distance 35.0 m, yaw/pitch -90.0/-12.5; 1200000 triangles, 900 draw calls, 12 vehicles in sight; '
+                             'pointer 60 intervals in drags (p50/p95/longest 16.7/33.0/51.0 ms)')
+            self.assertIn('game frames not counted', logs.records[1].getMessage())
+            self.assertIn('distance - m', logs.records[1].getMessage())
+            self.assertIn('window; camera', logs.records[1].getMessage())
+            self.assertTrue(logs.records[1].getMessage().endswith('pointer not dragged'))
+            self.assertEqual(exporter.read_data_file(str(Path(folder) / 'data' / 'cost-live.js')), {'run': 'v1', 'n': 4, 'game': None})
+            self.assertFalse((Path(folder) / 'data' / 'cost-run.js').exists())
+
+
 class Report(unittest.TestCase):
     def test_line_and_file(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -102,6 +169,12 @@ class Report(unittest.TestCase):
                              '(p50/p95), JS 4.0/6.0 ms (p50/p95), of it the step with the shadows 2.0/3.0; 2560x1440, 1200000 triangles, 900 draw calls, '
                              '12 vehicles in sight, full screen')
             self.assertEqual(exporter.read_data_file(str(Path(folder) / 'data' / 'cost-run.js')), {'run': 'r1', 'games': [[1, game]]})
+
+    def test_the_view_it_ran_in(self):
+        for fields, words in ((dict(full=False, by='new'), 'window'), (dict(full=True), 'full screen'), (dict(full=True, by='old'), 'full screen'),
+                              (dict(full=True, by='new'), 'full screen new view')):
+            self.assertTrue(cost_run.line(dict(ROW, **fields)).endswith('vehicles in sight, ' + words), fields)
+            self.assertIn(', %s; camera' % words, cost_run.live_line(dict(ROW, **fields)))
 
     def test_nothing_known(self):
         text = cost_run.line({'run': 'r1', 'name': '<b>x', 'gpuView': None, 'game': None})

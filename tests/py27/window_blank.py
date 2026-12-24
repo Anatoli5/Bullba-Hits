@@ -43,6 +43,9 @@ Checked:
   7. (19.11, 'one mod, two entries') the replay viewer's own window (presentation.REPLAYS, playback.html): its own
      browser id and trace; opening it, re-navigating it to a battle and closing it leave Hits' window as it was (not
      re-navigated, its trace, its 'follow'), and opening Hits leaves the viewer as it was.
+  8. (23.12, BACKLOG 244) the replay viewer's picture drawn smaller (picture_size.py) under the client's Python: the page's
+     'pictureSize' resizes the viewer's browser alone, on the next tick; the mouse with it; back at 100 % the bitmap is asked
+     for again; closed, nothing of it is left.
 
 The first 16 of these checks were the red test of 03.10 (8 red on 3de626e: nothing listened, nothing written).
 
@@ -133,6 +136,7 @@ class FakeWebBrowser(object):
         self.inside = 0          # the engine is calling one of this browser's events right now
         self.reentered = 0       # calls into the engine made from inside such a call
         self.sizes = []
+        self.moves = []
         for name in self.EVENTS: setattr(self, name, Event())
 
     def report(self, name, *args):
@@ -154,6 +158,8 @@ class FakeWebBrowser(object):
     def updateSize(self, size):
         self.sizes.append(tuple(size))
         return 'engine'
+
+    def browserMove(self, x, y, z): self.moves.append((x, y, z))
 
     def refresh(self, ignoreCache=True): pass
 
@@ -416,7 +422,7 @@ def nothing_left(web, view, what):
     """Nothing of the mod on this browser, this view, the view's class or the controller."""
     left = []
     if web is not None:
-        own = [n for n in ('updateSize', 'invalidateView') if n in vars(web)]
+        own = [n for n in ('updateSize', 'invalidateView', 'browserMove') if n in vars(web)]
         if own: left.append('browser attributes %s' % own)
         for name in ('onReady', 'onLoadStart', 'onLoadEnd', 'onResized', 'onTextureStateChanged'):
             mine = [h for h in getattr(web, name, []) if getattr(h, '__name__', '') == 'handler']
@@ -773,6 +779,44 @@ try:
         controller.delBrowser(hits.id)
         presentation.set_page_follows(False)
         nothing_left(None, None, 'and nothing is left of the two windows')
+
+        # ---- (8) the viewer's picture drawn smaller; the file it is remembered in stays in the stand's own folder
+        presentation.VIEW_MODE_FILE = os.path.join(temp, 'replays-view.json')
+        kept, timers[:] = timers[:], []
+        presentation.open_in_game(viewer, 'host=game')
+        hits = controller.getBrowser(presentation._browser_id)
+        controller.ready(hits.id)
+        presentation.open_in_game(player, 'host=game', window=presentation.REPLAYS)
+        rid = presentation.window_id(presentation.REPLAYS)
+        rweb = controller.getBrowser(rid)
+        del timers[:]           # the stand keeps both windows: close_other's timer is not of this part
+        rview = Browser()
+        rview.init(rid)
+        rview.setBrowserSize(2000, 1000, 1)
+        hits_sizes = list(hits.sizes)
+        def picture(percent):
+            presentation._handle_web_command(Command(action='pictureSize', percent=percent), None)
+        picture(75)
+        check(rweb.sizes[-1] == (2000, 1000, 1), 'nothing from inside the page\'s command', rweb.sizes[-1])
+        fire(lambda d: d == 0)
+        rweb.browserMove(100, 200, 0)
+        rweb.browserMove(0, 0, -3)
+        check(rweb.sizes[-1] == (1500, 750, .75) and rweb.moves[-2:] == [(75, 150, 0), (0, 0, -3)] and hits.sizes == hits_sizes
+              and 'browserMove' not in vars(hits), 'the viewer\'s browser alone gets the smaller size, its mouse with it',
+              (rweb.sizes[-1], rweb.moves[-2:]))
+        rweb.report('onResized', 1500, 750)
+        picture(100)
+        fire(lambda d: d == 0)
+        rweb.report('onResized', 2000, 1000)
+        rweb.browserMove(100, 200, 0)
+        check(rweb.sizes[-1] == (2000, 1000, 1) and rview.flash[-1] == ('resize', 0, 0) and rweb.moves[-1] == (100, 200, 0),
+              'back at 100 %: the whole size, the bitmap asked for again', (rweb.sizes[-1], rview.flash[-3:]))
+        picture(75)
+        fire(lambda d: d == 0)
+        controller.delBrowser(rid)
+        controller.delBrowser(hits.id)
+        nothing_left(rweb, rview, 'nothing of it on the closed viewer\'s browser')
+        timers[:] = kept
 
         # ---- a client without these events and calls: the window still opens, each gap is said once ----
         del logs.records[:]

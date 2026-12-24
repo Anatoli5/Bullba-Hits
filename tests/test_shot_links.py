@@ -26,7 +26,7 @@ class ShotLinks(unittest.TestCase):
         urls, closed = [], []
         ns = dict(re=re, os=os, pathname2url=pathname2url, _page_entry=0, _paths={}, _fragments={},
                   _viewer={}, _full={'window':'replays','view':SimpleNamespace(getBrowser=lambda:SimpleNamespace(navigate=urls.append))},
-                  fullscreen_open=lambda:True, close_other=closed.append, REPLAYS='replays')
+                  fullscreen_open=lambda:True, close_other=closed.append, fit_pictures=lambda:None, is_new_view=lambda view:False, REPLAYS='replays')
         exec(compile(tree, 'presentation-routing', 'exec'), ns)
         command = SimpleNamespace(custom_parameters=dict(at=1010,attacker=7,target=9,focus=7,shotId='101',shotIndex=1))
         shot = ns['viewer_shot'](command)

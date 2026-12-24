@@ -41,7 +41,7 @@ function page() {
     follow: null, followed: [], under: null, renders: 0,
     setFollow(r) { box.follow = r; }, followFromList(r) { box.followed.push(r); box.follow = r; },
     smoothCam: () => true, requestRender() { box.renders++; }, dragDirect: () => false, move() {}, camSnap() {},
-    pickVehicle: (x, y, exact) => (exact ? box.aimed : box.under), aimed: null, tileState: (r) => (r.dead ? 'dead' : 'world'),
+    ratioSet: 1, pickVehicle: (x, y, exact) => (exact ? box.aimed : box.under), aimed: null, tileState: (r) => (r.dead ? 'dead' : 'world'),
     fpEnter() {},
   };
   vm.createContext(box);

@@ -434,7 +434,7 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     ['set-camera', 'Camera and shot view', ['mouse-smoothing', 'sv-shell-clock', 'impact-color', 'rng-sv-gear-bright', 'rng-sv-gear-alpha', 'rng-sv-gear-fill']],
     ['set-vehicles', 'Vehicles', ['sel-vcolor', 'rng-vbright', 'sw-mini', 'sw-last', 'sw-halo', 'rng-halo-all', 'rng-halo', 'rng-halo-shade', 'rng-halo-reach', 'rng-halo-grad']],
     ['set-map', 'Map', ['sw-light', 'rng-light', 'sel-relief', 'sw-grain', 'rng-grain', 'rng-water', 'sw-haze', 'sel-haze-reach', 'rng-haze-k', 'sel-outside']],
-    ['set-load', 'Load', ['sw-cost', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sel-crowns', 'rng-detail', 'sw-decals', 'sel-extent', 'sw-far', 'rng-far-flora']],
+    ['set-load', 'Load', ['sw-cost', 'sel-picture', 'sel-full-by', 'sel-rate', 'sw-shadows', 'sel-shadowq', 'sel-shadowd', 'sel-crowns', 'rng-detail', 'sw-decals', 'sel-extent', 'sw-far', 'rng-far-flora']],
     ['set-surroundings', 'Surroundings', ['sel-fog-look', 'sel-sky', 'rng-fog', 'rng-fog-start', 'rng-fog-grad', 'rng-fog-height', 'rng-fog-sky', 'rng-fog-bright', 'rng-sky-bright', 'rng-sky-hor', 'rng-sky-mix']],
     ['set-panels', 'Panels', ['rng-panel-a', 'rng-tile-k', 'rng-flag-a', 'rng-flag-s', 'flag-side', 'ui-style']],
     ['set-replays', 'Replays', ['replay-limit-on', 'replay-limit']]];
