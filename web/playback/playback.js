@@ -4615,7 +4615,7 @@
   // 23.12 (BACKLOG 244): in the game every new picture of the page costs the game time by its pixels - fewer pixels (the mod
   // resizes the browser's picture: presentation.fit_pictures; the page sees it as its pixel ratio, followRatio) and fewer
   // pictures (frameBody). Only there: outside the game the rows are not shown and neither does anything
-  // 'auto' (23.12, the default in the game): the rate goes by the game's own frames a second (cost-run.js AutoRate), heard
+  // 30 is the default (24.12, the user: auto looks torn). 'auto' (23.12): the rate goes by the game's own frames a second (cost-run.js AutoRate), heard
   // over the readout's counter (costLive), which then runs with the readout off too - only while something moves
   var picRate = 60, picFrame = 0, autoRate = null, AUTO_REST = 3000;
   $('sel-picture').onchange = function () {
@@ -7284,11 +7284,13 @@
     // 23.12, version 13: pictures a second goes by itself in the game ("auto"); 1.73 stored its default 60 with every save,
     // which cannot be told from a choice - dropped once; a 40 or 30 was chosen and stays
     if (v && !(box.v >= 13) && v['sel-rate'] === '60') { v = Object.assign({}, v); delete v['sel-rate']; }
+    // 24.12, version 14: 30 by default (the user: auto looks torn); 1.74 and 1.75 stored their default 'auto' with every save
+    if (v && !(box.v >= 14) && v['sel-rate'] === 'auto') { v = Object.assign({}, v); delete v['sel-rate']; }
     if (v) { v = Object.assign({}, v); Object.keys(v).forEach(function (k) { if (/^ly-/.test(k) || k === 'rng-marker-a' || k === 'sw-destr' || k === 'sw-delay' || k === 'rng-sky-haze') delete v[k]; }); }
     return v;
   }
   // end settingsRead
-  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 13,
+  var settingStore = BullbaSettings.bind({ key: 'bullba-playback-settings', version: 14,
     read: settingsRead,
     extra: function () { var o = surroundSets ? { sets: surroundSets } : {}; o.fogLook = fogLooks.wanted(); return o; },
     // a control the MOD owns (data-mod-setting: the replay limit) is shown from its file, never remembered or reset here

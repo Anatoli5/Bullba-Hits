@@ -2,6 +2,12 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.76 (2026-12-24)
+
+- The installer (Setup.exe) no longer stops with an error when a Bullba Hits or Bullba Replays window is open: the window goes on, and the new program is there the next time you open it.
+- Replays, in the game: Settings > Load > pictures a second is 30 by default now, it was auto. Auto stays as a choice; a stored auto was the old default and becomes 30 once. A 60 or 40 you chose stays.
+- Replays, in the game: the window size buttons in Settings now change the open window in the trial window too (window by: game's new view). Before, a new size was taken only when the window next opened.
+
 ## 1.75 (2026-12-24)
 
 - Replays, in the game, a trial: Settings > Load > window by opens the window of Bullba Replays in the game's newer way of showing a web page, to compare the two with Measure. The page has the same size as in the old window. For now it is a plain window: move it by its title bar, close it by its cross; it opens in the middle each time, takes a new size when it next opens, and closes when you enter a queue or a battle. The old way stays the default and opens by itself when the new one does not.

@@ -59,8 +59,18 @@ function stand(scale) {
 
   S.scale = 2; S.said.length = 0; S.sizes.length = 0; S.on['self.onScaleUpdated'](); S.run();
   ok(S.sizes[0] === '2359x1335' && S.asked[1] === '601,2355,1267,2' && names() === 'onSized', 'another interface scale: the frame grows, the page keeps its pixels', S.sizes);
+  // another size while it is open (the page's size buttons), twice before the first one is laid out
+  S.scale = 1; S.said.length = 0; S.sizes.length = 0;
+  S.model.setup = JSON.stringify({ title: 'Bullba Replays 1.76', width: 2355, height: 877 }); S.looks[0]();
+  S.model.setup = JSON.stringify({ title: 'Bullba Replays 1.76', width: 1740, height: 662 }); S.on['viewEnv.onDataChanged'](); S.run();
+  ok(S.sizes[S.sizes.length - 1] === '1742x696' && S.sizes.filter((s) => s === '2357x911').length === 1, 'the last size asked wins, the one before it stops', S.sizes);
+  ok(names() === 'onSized' && S.said[0][1].laid === '1742x696', 'told once', S.said);
+  ok(picture.style.width === '1740px' && S.asked[S.asked.length - 1] === '601,1740,662,1' && /1740_662/.test(picture.style.backgroundImage), 'the page\'s picture has the new size', S.asked);
+  ok(S.nodes.page.children.length === 1 && S.nodes.cover.style.display === 'none', 'the same picture, never covered again');
+  const asked = S.asked.length; S.looks[0](); S.run();
+  ok(S.asked.length === asked && names() === 'onSized', 'the same word again: nothing');
   S.model.setup = ''; S.model.id = 0; S.looks[0]();
-  ok(S.asked.length === 2, 'an emptied model changes nothing');
+  ok(S.asked.length === asked, 'an emptied model changes nothing');
 
   const E = stand(1); await E.start();
   E.model.setup = '{'; E.looks[0](); E.looks[0]();

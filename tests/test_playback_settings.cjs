@@ -67,7 +67,9 @@ ok(!('sw-far' in read({ v: 10, fogLook: null, values: { 'sw-far': false } })) &&
   ok(!('rng-detail' in a) && a['rng-far-flora'] === '0' && !('sw-far-flora' in a) && !('rng-far-flora' in b) && c['rng-detail'] === '100' && c['rng-far-flora'] === '40', 'version 12: object detail, the far forest'); }
 // version 13 (23.12): 1.73 wrote its default 60 pictures a second with every save - not a choice, dropped once; 40 and 30 were chosen
 { const rate = (v, x) => read({ v, fogLook: null, values: { 'sel-rate': x } })['sel-rate'];
-  ok(rate(12, '60') === undefined && rate(12, '40') === '40' && rate(12, '30') === '30' && rate(13, '60') === '60' && rate(13, 'auto') === 'auto', 'version 13: a stored 60 of 1.73 is not a choice'); }
+  ok(rate(12, '60') === undefined && rate(12, '40') === '40' && rate(12, '30') === '30' && rate(13, '60') === '60', 'version 13: a stored 60 of 1.73 is not a choice');
+  // version 14 (24.12): 30 by default; the auto that 1.74 and 1.75 wrote with every save goes once, a chosen rate stays
+  ok(rate(13, 'auto') === undefined && rate(13, '40') === '40' && rate(13, '30') === '30' && rate(14, 'auto') === 'auto' && rate(14, '60') === '60', 'version 14: a stored auto of 1.74 is not a choice'); }
 ok(read(null) === null && read({ v: 5 }) === null, 'no box, no values');
 const stored = { v: 5, values: { 'sw-smooth-cam': false } }; read(stored);
 ok(stored.values['sw-smooth-cam'] === false, 'the parsed box itself is not changed');
@@ -429,8 +431,8 @@ for (const file of ['web/playback.html', 'web/index.html']) {
     const taken = !!tag && (NAMED.indexOf(id) >= 0 || (inside.indexOf(tag) >= 0 && !/data-mod-setting|data-shared-setting/.test(tag)));
     ok(n === 1 && taken, id + ': on the page once, one of the store\'s controls', { n, tag });
   }
-  ok(/version: 13,/.test(pb), 'the store\'s version 13 (23.12: pictures a second by itself)');
-  ok(/<select id="sel-rate"><option value="auto" selected>/.test(html) && ['60', '40', '30'].every((v) => html.includes('<option value="' + v + '">' + v + '</option>')), 'pictures a second: auto by default, 60, 40, 30');
+  ok(/version: 14,/.test(pb), 'the store\'s version 14 (24.12: 30 pictures a second by default)');
+  ok(html.includes('<select id="sel-rate"><option value="60">60</option><option value="40">40</option><option value="30" selected>30</option><option value="auto">auto</option></select>'), 'pictures a second: 30 by default, 60, 40, auto');
   ok(/data-in-game hidden><label title="Hangar behind full screen&#10;/.test(html) && /<select id="sel-hangar"><option value="on" selected>drawn<\/option><option value="off">not drawn<\/option>/.test(html), 'the hangar behind the full screen: in the game only, drawn by default');
   ok(/data-in-game hidden><label title="Window by \(trial\)&#10;/.test(html) && /<select id="sel-window-by"><option value="old" selected>/.test(html), 'the window by the game\'s old or new view: in the game only, the old by default');
   ok(/data-mod-setting/.test(tagOf('replay-limit-on')) && /data-mod-setting/.test(tagOf('replay-limit')) && /data-shared-setting/.test(tagOf('impact-color')) &&

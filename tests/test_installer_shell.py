@@ -139,6 +139,7 @@ class OptionalParts(unittest.TestCase):
             line_page = build_installer.files_line(page, viewer, 'ignoreversion uninsneveruninstall', build_installer.digest(page))
             self.assertTrue(line_app.endswith('; Tasks: program'), line_app)
             self.assertIn("Check: NotSame('" + app + "'", line_app)
+            self.assertIn("BeforeInstall: SetAside('" + app + "')", line_app)
             self.assertNotIn('Tasks:', line_page); self.assertNotIn('NotSame', line_page)
             files_iss = Path(tmp) / 'files.iss'
             files_iss.write_text(line_app + '\n' + line_page, encoding='utf-8-sig')

@@ -18,12 +18,12 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import build_installer as bi
 import client_version
 MODS = 'mods/' + client_version.VERSION
-OLD1, OLD2 = ('mods/' + v for v in client_version.PREVIOUS)
+OLD1, OLD2 = ('mods/' + v for v in client_version.PREVIOUS[:2])
 
 src = SCRATCH / 'src'; (src / 'generated').mkdir(parents=True)
 shutil.copy(ROOT / 'installer/ArmorInspector.iss', src)
 shutil.copy(ROOT / 'installer/armor-inspector.ico', src)
-for name in ('build.iss', 'checks.iss', 'files.iss'):
+for name in ('build.iss', 'checks.iss', 'files.iss', 'tasks.iss'):
     shutil.copy(ROOT / 'installer/generated' / name, src / 'generated')
 manifest = json.loads((ROOT / 'installer/generated/payload-manifest.json').read_text(encoding='utf-8'))
 prefix = 'mods\\configs\\local.armor_inspector\\'
@@ -113,6 +113,27 @@ for rel, digest in before.items():
 fresh = new_mod.exists() and (cfg / 'Viewer.html').read_bytes() != b'old viewer'
 ok &= fresh
 print(('ok ' if fresh else 'FAIL ') + 'new recorder and viewer installed')
+# BACKLOG 215: the program's window is open, so Windows holds app/BullbaHits.exe, and this build brings another one. A
+# system tool without a window stands in for the old program.
+held = put('mods/configs/local.armor_inspector/app/BullbaHits.exe', Path(os.environ['SystemRoot'], 'System32/PING.EXE').read_bytes())
+shipped_exe = manifest[prefix + 'app\\BullbaHits.exe']['sha256']
+window = subprocess.Popen([str(held), '-n', '120', '127.0.0.1'], stdout=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+try:
+    r = subprocess.run([str(exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=' + str(game), '/TASKS=program',
+                        '/TESTPROCESSNAME=NoSuchGame.exe', '/LOG=' + str(SCRATCH / 'held.log')], capture_output=True, text=True, timeout=300)
+    swapped = r.returncode == 0 and hashlib.sha256(held.read_bytes()).hexdigest() == shipped_exe
+    ok &= swapped
+    print(('ok ' if swapped else 'FAIL ') + 'a program file held by its open window is replaced (exit %d)' % r.returncode)
+    alive = window.poll() is None
+    ok &= alive
+    print(('ok ' if alive else 'FAIL ') + 'the open window goes on running')
+finally:
+    window.kill(); window.wait()
+r = subprocess.run([str(exe), '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/DIR=' + str(game), '/TASKS=program',
+                    '/TESTPROCESSNAME=NoSuchGame.exe', '/LOG=' + str(SCRATCH / 'after.log')], capture_output=True, text=True, timeout=300)
+swept = r.returncode == 0 and not backups.exists()
+ok &= swept
+print(('ok ' if swept else 'FAIL ') + 'the program file set aside is gone after the next install')
 print('installer folder now:', sorted(p.name for p in (cfg / 'installer').iterdir()) if (cfg / 'installer').exists() else None)
 print('ALL OK' if ok else 'SOME FAILED')
 if ok: shutil.rmtree(SCRATCH, ignore_errors=True)

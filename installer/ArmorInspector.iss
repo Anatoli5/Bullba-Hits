@@ -207,6 +207,21 @@ begin
     end;
 end;
 
+// [Files] BeforeInstall of the shell's files: a file its open window holds cannot be written over, but Windows lets it be
+// renamed (BACKLOG 215). It goes into our installer\backups folder and the window runs on from it; [InstallDelete]
+// removes it at the next install. A file nobody holds is deleted here, as Setup itself would do.
+procedure SetAside(const Relative: String);
+var Path, Folder: String;
+begin
+  Path := ExpandConstant('{app}\') + Relative;
+  if not FileExists(Path) then Exit;
+  SetFileAttributes(Path, $80);
+  if DeleteFile(Path) then Exit;
+  Folder := ExpandConstant('{app}\mods\configs\local.armor_inspector\installer\backups\in-use-') + GetDateTimeString('yyyymmdd-hhnnss', #0, #0);
+  if ForceDirectories(Folder) and RenameFile(Path, Folder + '\' + ExtractFileName(Path)) then
+    Log('Held by an open window, set aside: ' + Path);
+end;
+
 // [Files] Check of the hangar panel's packages: no version of the package (file name beginning) in the folder or below it.
 // A modpack puts them into subfolders of its own (net.openwg\), where onlyifdoesntexist does not look.
 function NoPackageIn(const Folder, Prefix: String): Boolean;

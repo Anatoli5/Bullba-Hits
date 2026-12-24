@@ -11,7 +11,9 @@ in the game - no window of the client or of a mod was found that holds a web pag
   window    gui.impl.pub.WindowImpl(WindowFlags.WINDOW) on the old window's layer, in the default windows area (move, center),
             the main window its parent - as WG's OfferBannerWindow and the settings windows of Bullba Angles and Countdown
   size      the page gets the pixels the old window gives it at the step of Settings; the layout puts its frame round them and
-            sizes the view (viewEnv.resizeViewPx). A step changed while it is open waits for the next opening
+            sizes the view (viewEnv.resizeViewPx). A step changed while it is open is told to the
+            layout, which lays itself out anew; the engine sizes the page by the picture's new address (a guess, as in WG's
+            layouts when the game's window changes)
   mouse     the engine passes it to the page by the picture's data-browser-id (a guess: no Python of the client does it); buttons
             and keys go through WebBrowser.handleKeyEvent while the browser has the focus, given and taken as the mouse enters
             and leaves. A button held as it leaves keeps the focus until it is up, else the page would never hear it go up. The
@@ -178,10 +180,7 @@ class NewWindow(object):
             step = 'client classes'
             view_class, window_class = classes()
             step = 'size'
-            self.step = host._window_step if host._window_step is not None else host.WINDOW_STEP_DEFAULT
-            scale = host.stage_size()[2]
-            self.size = tuple(int(round(v * scale)) for v in host.window_size(self.step))
-            setup = json.dumps({'title': host.window_title(host.REPLAYS), 'width': self.size[0], 'height': self.size[1]})
+            setup = self.sizes(host._window_step if host._window_step is not None else host.WINDOW_STEP_DEFAULT)
             step = 'view'
             host.page_loading(True)
             self.path, self.fragment = path, fragment
@@ -202,6 +201,22 @@ class NewWindow(object):
         except Exception as error:
             self.drop(step, '%s: %s' % (type(error).__name__, error))
             return False
+
+    def sizes(self, step):
+        """Takes the size of this step; the layout's word on it."""
+        host, scale = self.host, self.host.stage_size()[2]
+        self.step, self.size = step, tuple(int(round(v * scale)) for v in host.window_size(step))
+        return json.dumps({'title': host.window_title(host.REPLAYS), 'width': self.size[0], 'height': self.size[1]})
+
+    def resize(self, step):
+        """The open window to the size of this step (presentation.set_window_step); on_sized puts it into the middle again."""
+        if self.view is None or step == self.step: return
+        try:
+            self.view.getViewModel().setSetup(self.sizes(step))
+            self.due = self.clicks < CLICKS
+            LOG.info('%s: size step %d of %d asked: page %dx%d px', WHO, step + 1, self.host.WINDOW_STEPS, self.size[0], self.size[1])
+        except Exception as error:
+            LOG.warning('%s, step resize: %s: %s; the new size applies at the next opening', WHO, type(error).__name__, error)
 
     def missing(self):
         """The first step not reached yet."""
@@ -312,7 +327,7 @@ class NewWindow(object):
     def on_moved(self, args): self.due = self.clicks < CLICKS
 
     def on_sized(self, args):
-        """The layout has its size (again after the game's window changed): into the middle of the screen."""
+        """The layout has its size (again after another size was chosen or the game's window changed): into the middle of the screen."""
         first, self.sized = self.sized is None, dict((key, args.get(key)) for key in ('scale', 'left', 'top', 'laid', 'picture'))
         window = self.window
         if window.isHidden(): window.show()

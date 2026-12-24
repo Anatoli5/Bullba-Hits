@@ -2,7 +2,7 @@
  * page the game's browser draws. Runs in the game's Gameface engine beside new_window.py, which holds everything that decides.
  *
  * In:  window.model - the client's browser model (id, browserState, pageState, texState) and `setup`: JSON {title, width, height},
- *      the page in screen pixels.
+ *      the page in screen pixels; told anew when the player chooses another size (the page's size buttons).
  * Out: its commands - onSized({scale, left, top, laid, picture}), onEnter / onLeave (the mouse over the page), onPress({x, y}) (a
  *      button down in the page, its place in it), onMoved, onClose, onSay({text}).
  *
@@ -13,7 +13,7 @@
 (function (root) {
   'use strict';
   var BAR = 32, MOVE = 16, NONE = -1;       // rem; the event's number; an id not given yet reads 0 or this
-  var engine = null, setup = null, picture = null, path = '', open = false, moving = false, border = 1;
+  var engine = null, given = '', setup = null, picture = null, path = '', open = false, moving = false, border = 1, laying = 0;
   var $ = function (id) { return document.getElementById(id); };
 
   function command(name, args) {
@@ -39,7 +39,7 @@
   /* The document is given the view's size too: a page of Bullba Angles whose html and body were left to themselves was loaded and
    * could not be seen. The engine may take the size a frame or two late, so it is said again. */
   function layout() {
-    var k = scale(), bar = Math.round(BAR * k), nodes = [document.documentElement, document.body], again = 3;
+    var k = scale(), bar = Math.round(BAR * k), nodes = [document.documentElement, document.body], again = 3, turn = ++laying;
     border = Math.max(1, Math.round(k));
     var width = setup.width + 2 * border, height = setup.height + bar + 2 * border;
     nodes.forEach(function (node) { node.style.width = width + 'px'; node.style.height = height + 'px'; });
@@ -48,6 +48,7 @@
     place($('page'), border, border + bar, setup.width, setup.height);
     if (picture) show();
     (function size() {
+      if (turn !== laying) return;            // laid out anew meanwhile
       root.viewEnv.resizeViewPx(width, height);
       if (again--) frames(1, size); else tell();
     }());
@@ -76,8 +77,9 @@
   function sync() {
     var model = root.model;
     if (!model) return;
-    if (!setup && model.setup) {
-      setup = JSON.parse(model.setup);
+    if (model.setup && model.setup !== given) {
+      given = model.setup;
+      setup = JSON.parse(given);
       $('title').textContent = setup.title;
       layout();
     }

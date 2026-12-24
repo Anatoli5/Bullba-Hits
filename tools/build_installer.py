@@ -55,10 +55,10 @@ def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 def files_line(source,relative,flags,sha256):
     """One generated [Files] line (relative with '\\'). The shell's files (app\\) are installed only with the program
     task and only when the game folder lacks these bytes (NotSame in the .iss): a running window holds its exe, and the
-    same bytes need no copy."""
+    same bytes need no copy. Other bytes: the held file is set aside first (SetAside)."""
     extra=''
     if relative.startswith(APP.replace('/','\\')):
-        extra='; Check: NotSame(\''+relative+'\', \''+sha256+'\'); Tasks: '+PROGRAM_TASK
+        extra='; Check: NotSame(\''+relative+'\', \''+sha256+'\'); BeforeInstall: SetAside(\''+relative+'\'); Tasks: '+PROGRAM_TASK
     elif 'onlyifdoesntexist' in flags and relative.endswith('.wotmod'):
         folder,_,name=relative.rpartition('\\')
         extra='; Check: NoPackage(\''+folder+'\', \''+third_party.package_prefix(name)+'\')'

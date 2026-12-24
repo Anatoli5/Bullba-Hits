@@ -205,6 +205,30 @@ class NewWindow(test_new_view.NewView):
         self.assertTrue(view.browser.urls[0].endswith('#host=game&by=new&battle=b2'))
         self.assertEqual(len(self.windows), 1)
 
+    def test_a_size_button_sizes_the_open_window(self):
+        """The user, 24.12: the size buttons did nothing in the new window. The page tells its step at every load too."""
+        view = self.stand()
+        window, model = self.windows[-1], view.getViewModel()
+        first = model.values[7]
+        self.say(action='windowSize', step=presentation.WINDOW_STEP_DEFAULT)
+        self.assertIs(model.values[7], first)       # the step it has: nothing is laid out anew
+        with self.assertLogs(LOG, level='INFO') as logs: self.say(action='windowSize', step=5)
+        setup, size = json.loads(model.values[7]), tuple(presentation.window_size(5))
+        self.assertEqual((setup['width'], setup['height'], setup['title']), size + (json.loads(first)['title'],))
+        self.assertIn('size step 6 of 7 asked: page %dx%d px' % size, logs.output[-1])
+        window.size = (size[0] + 2, size[1] + 34)
+        self.tell('onSized', scale=1, left=1, top=33, laid='', picture='')
+        self.assertEqual(window.position, ((2560 - window.size[0]) / 2.0, (1440 - window.size[1]) / 2.0))
+        self.assertEqual((len(self.windows), view.browser.urls, self.trial.step), (1, [], 5))       # the same window, page not loaded anew
+        # one that cannot be sized stays as it is, and the next opening takes the step
+        with patch.object(model, 'setSetup', side_effect=RuntimeError('gone')), self.assertLogs(LOG, level='WARNING'):
+            self.say(action='windowSize', step=2)
+        self.assertIs(self.trial.view, view)
+        self.trial.close('test', now=True)
+        self.say(action='windowSize', step=6)
+        self.ask()
+        self.assertEqual(json.loads(self.windows[-1].content.getViewModel().values[7])['width'], presentation.window_size(6)[0])
+
     def test_a_late_browser_goes_to_the_last_address(self):
         self.quick = False
         self.ask()

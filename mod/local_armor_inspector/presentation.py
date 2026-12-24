@@ -935,9 +935,10 @@ def window_open(window=HITS):
 
 def set_window_step(step):
     """The pages' step of the window's size (BACKLOG 171: one stored step for both pages, web/topline.js): kept for the
-    next open, and each open window takes it now (WindowTrace.resize) unless it already has it."""
+    next open, and each open window takes it now (WindowTrace.resize, NewWindow.resize) unless it already has it."""
     global _window_step
     _window_step = step
+    _new_window.resize(step)
     for window in (HITS, REPLAYS):
         trace = window_trace(window)
         if trace is None or trace.closed or trace.step == step or not window_open(window): continue
