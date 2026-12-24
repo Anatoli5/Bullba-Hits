@@ -4625,6 +4625,10 @@
   $('sel-full-by').onchange = function () {
     if (host.canSend()) host.send('bullba_hits', { action: 'fullScreenBy', by: this.value }).catch(function (e) { console.warn('Bullba Hits fullScreenBy failed: ' + e.message); });
   };
+  // the same choice for the window (new_window.py), taken when it next opens
+  $('sel-window-by').onchange = function () {
+    if (host.canSend()) host.send('bullba_hits', { action: 'windowBy', by: this.value }).catch(function (e) { console.warn('Bullba Hits windowBy failed: ' + e.message); });
+  };
   // what stands behind the full screen (presentation.py, hangar_draw.py): the game's hangar drawn as always, or not
   $('sel-hangar').onchange = function () {
     if (host.canSend()) host.send('bullba_hits', { action: 'hangarDrawn', on: this.value !== 'off' }).catch(function (e) { console.warn('Bullba Hits hangarDrawn failed: ' + e.message); });
@@ -5689,13 +5693,13 @@
   // hears the same answers, without the lines while the readout is off. Not during the cost run; the mod ends it in a battle
   function vehiclesInSight() { return vehicles.filter(function (v) { return v.visible; }).length; }
   function costSend(msg) {
-    if (host.canSend()) host.send('bullba_hits', { action: 'playbackReport', report: Object.assign({ kind: 'cost', map: battle && battle.meta.map, full: fullOn(), by: FULL_NEW ? 'new' : 'old' }, msg) }).catch(function () {});
+    if (host.canSend()) host.send('bullba_hits', { action: 'playbackReport', report: Object.assign({ kind: 'cost', map: battle && battle.meta.map, full: fullOn(), by: NEW_VIEW ? 'new' : 'old' }, msg) }).catch(function () {});
   }
   // the view as it is: the picture's pixels and the page's own, what was chosen, the camera in the game's axes (its look in
   // degrees: from north to the east, up), what was drawn. No distance where no orbit holds the camera
   function costView() {
     var c = renderer.domElement, r = renderer.info.render, p = camera.position, d = camera.getWorldDirection(new T.Vector3()), n1 = function (v) { return +v.toFixed(1); };
-    return { w: c.width, h: c.height, pageW: window.innerWidth, pageH: window.innerHeight, picture: FULL_NEW ? 100 : +$('sel-picture').value, rate: picRate, auto: !!autoRate,
+    return { w: c.width, h: c.height, pageW: window.innerWidth, pageH: window.innerHeight, picture: NEW_VIEW ? 100 : +$('sel-picture').value, rate: picRate, auto: !!autoRate,
       x: n1(p.x), y: n1(p.y), z: n1(-p.z), dist: fp || camHeld ? null : n1(cam.dist), yaw: n1(Math.atan2(d.x, -d.z) * 180 / Math.PI), pitch: n1(Math.asin(Math.max(-1, Math.min(1, d.y))) * 180 / Math.PI),
       tris: r.triangles, calls: r.calls, vehicles: vehiclesInSight() };
   }
@@ -5784,7 +5788,7 @@
         costRun = null; $('cost-measure').textContent = 'Measure';
         if (!rows) { $('cost-run').hidden = true; brStack(); if (/^error/.test(why)) costShow('The measurement stopped: ' + why); return; }
         costShow('Reading the game\u2019s own frames...');
-        games().then(function (g) { if (!costRun) costShow('Measured at ' + size + ', ' + CR.viewWords(fullOn(), FULL_NEW) + (picRate < 60 ? ', every picture drawn (60 a second)' : '') + (host.canSend() && !g ? ' \u00b7 the game\u2019s own frames did not come' : ''), CR.table(rows, g)); });
+        games().then(function (g) { if (!costRun) costShow('Measured at ' + size + ', ' + CR.viewWords(fullOn(), NEW_VIEW) + (picRate < 60 ? ', every picture drawn (60 a second)' : '') + (host.canSend() && !g ? ' \u00b7 the game\u2019s own frames did not come' : ''), CR.table(rows, g)); });
       } });
     $('cost-measure').textContent = 'Stop';
     try { run.start(); } catch (e) { run.stop('error: ' + e.message); throw e; }
@@ -7029,9 +7033,9 @@
   // there, so what it shows travels in the fragment the mod gives it: battle, time, camera, speed, play/pause, the followed
   // vehicle, the open shots panel (viewState; restoreView applies it once the battle is built). In that view (#view=full)
   // the page has its own close button; Esc leaves the full screen (the page's key, and the view's own Esc in the mod).
-  // 23.12 (BACKLOG 244): #by=new beside it - the trial's view of the game (presentation.new_view_opens); both words are the
-  // mod's and stay in every address the page gives itself
-  var FULL_VIEW = params.view === 'full', FULL_NEW = FULL_VIEW && params.by === 'new', FULL_WORDS = FULL_VIEW ? 'view=full&' + (FULL_NEW ? 'by=new&' : '') : '';
+  // 23.12 (BACKLOG 244): #by=new - the trial's view of the game, of the full screen (presentation.new_view_opens) or of the
+  // window (new_window.py); both words are the mod's and stay in every address the page gives itself
+  var FULL_VIEW = params.view === 'full', NEW_VIEW = params.by === 'new', FULL_WORDS = (FULL_VIEW ? 'view=full&' : '') + (NEW_VIEW ? 'by=new&' : '');
   function viewState() {
     // 21.12 (the Maps list): an opened map - its arena and mode, and the camera
     if (MAPV) return BullbaMapList.address(MAPV) + (battle ? '&cam=' + camWords() : '');
@@ -7116,6 +7120,10 @@
   fullLook();
   // what only the game gives (Settings > Load: picture size, pictures a second; the readout's game fps) shown only there
   [].forEach.call(document.querySelectorAll('[data-in-game]'), function (el) { el.hidden = !host.canSend(); });
+  // the trial's window: where in the page a button went down, beside where the game had its mouse (new_window.py say_click)
+  if (NEW_VIEW && !FULL_VIEW && host.canSend()) document.addEventListener('pointerdown', function (e) {
+    host.send('bullba_hits', { action: 'windowClick', report: { x: Math.round(e.clientX), y: Math.round(e.clientY), w: window.innerWidth, h: window.innerHeight } }).catch(function () {});
+  }, true);
   // the stored window step (one for both pages, web/topline.js) told to the mod once at the start, as Hits does
   if (host.canSend()) host.send('bullba_hits', { action: 'windowSize', step: BullbaTopLine.windowStep() }).catch(function () {});
   // Opened with no battle (the viewer's own button): round 14 (the user, 19.11) - one list only, the selector at the top;

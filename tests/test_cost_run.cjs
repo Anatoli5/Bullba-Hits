@@ -56,7 +56,7 @@ function stand(over) {
   ok(CR.PHASES.map((p) => p.id).join().includes('plain,halfplain,strips,dot,'), 'the half and the strips after the plain colour');
   ok([['halfplain', 'half'], ['strips', 'strips']].every(([id, way]) => S.ways[id].slice(0, 2).every((w) => w === 'draw') && S.ways[id].slice(2).every((w) => w === way) && rows[idx(id)].pics === 0), 'half and strips: the scene stands, only they change');
   ok(CR.areas('half', 400, 201).join() === '0,100,400,101' && CR.areas('strips', 400, 200).join('|') === '0,0,400,8|0,192,400,8' && CR.areas('dot', 9, 9).join() === '0,0,32,32' && !CR.areas(undefined, 400, 200).length, 'the lower half; 8 px at either edge');
-  ok([CR.viewWords(false, false), CR.viewWords(true, false), CR.viewWords(true, true)].join() === 'window,full screen,full screen new view', 'the view in words');
+  ok([CR.viewWords(false, false), CR.viewWords(true, false), CR.viewWords(true, true), CR.viewWords(false, true)].join() === 'window,full screen,full screen new view,window new view', 'the view in words');
   ok(Math.abs(rows[idx('second')].pics - 31.25) < 1 && Math.abs(rows[idx('second')].gpuFrame - 2.5) < 0.1, 'every second frame drawn: half the GPU a page frame', rows[idx('second')]);
 }
 {
@@ -215,7 +215,7 @@ async function glue() {
   const words = (e) => (e.textContent || '') + (e.children || []).map(words).join('|');
   const box = { console, Math, Date, Promise, Object, setTimeout, BullbaCostRun: CR, T: { Color: function () {}, Vector3: function () {} }, performance: { now: () => box.clock }, clock: 0,
     $: (id) => els[id] || (els[id] = el()), document: { createElement: el, createTextNode: (x) => ({ textContent: x }), body, addEventListener: (n, f) => { on[n] = f; }, hidden: false },
-    window: { innerWidth: 400, innerHeight: 200, addEventListener: (n, f) => { on[n] = f; } }, brStack() {}, requestRender() {}, shadowDirty() {}, setFollow(r) { box.follow = r; }, togglePlay() { box.playing = !box.playing; }, fullOn: () => true, FULL_NEW: false,
+    window: { innerWidth: 400, innerHeight: 200, addEventListener: (n, f) => { on[n] = f; } }, brStack() {}, requestRender() {}, shadowDirty() {}, setFollow(r) { box.follow = r; }, togglePlay() { box.playing = !box.playing; }, fullOn: () => true, NEW_VIEW: false,
     battle: { meta: { map: '34_redshire' } }, benchBusy: false, sheetOn: null, shotView: { active: () => box.shot }, shot: false, t: 299.5, tEnd: 300, playing: false, speed: 4, follow: null,
     cam: { yaw: 1, dist: 35.04 }, camGoal: { yaw: 1 }, shadowsOn: true, castShadows(v) { box.shadowsOn = v; cast.push(v); }, vehicles: [{ visible: true }, { visible: false }], timerExt: null,
     layers: { terrain: { visible: true }, visual: { visible: true }, objects: { visible: false }, trees: { visible: true }, bushes: { visible: true }, vehicles: { visible: true } },

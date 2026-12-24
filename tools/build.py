@@ -42,6 +42,17 @@ def run_check():
     return summary
 
 
+def gameface_files(paths=None):
+    """{path in the wotmod: file} of the trial window's Gameface layout (mod/gameface; new_window.py): the layout itself and
+    gen_resources, by which the client knows it as R.mods.bullba_hits.views.BrowserWindow. `paths`: the tracked files, as below."""
+    out={}
+    for path in git('ls-files','--','mod/gameface').split() if paths is None else paths:
+        name=path[len('mod/gameface/'):]
+        out['res/gui/gen_resources/'+name.replace('.gen_resources','') if name.endswith('.gen_resources.json')
+            else 'res/gui/gameface/mods/'+name]=ROOT/path
+    return out
+
+
 def build(skip_check=False):
     commit=clean_commit()
     checked={'skipped':True,'reason':'--skip-check'} if skip_check else run_check()
@@ -60,6 +71,7 @@ def build(skip_check=False):
     files['res/gui/maps/bullba_hits/modsListApi.png']=(ROOT/'web/menu-icon.png').read_bytes()
     # The replay viewer's own mods-list button (19.11): mod_local_armor_inspector.REPLAYS_MOD_ID.
     files['res/gui/maps/bullba_hits/replaysListApi.png']=(ROOT/'web/replays-icon.png').read_bytes()
+    files.update((name,path.read_bytes()) for name,path in gameface_files().items())
     # The tracked sources only (audit QA-18): a local .py left in mod/ would otherwise ship. The tree is clean, so
     # the list is the commit's.
     for source in sorted(ROOT/p for p in git('ls-files','--','mod/*.py').split() if p):

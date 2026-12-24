@@ -20,6 +20,7 @@ def package():
     sources=[ROOT/n for n in ('README.md','CHANGELOG.md','THIRD_PARTY.md')]
     sources.extend((ROOT/'licenses').glob('*'))
     sources.extend((ROOT/'mod').rglob('*.py'))
+    sources.extend(p for p in (ROOT/'mod/gameface').rglob('*') if p.is_file())
     sources.append(ROOT/'dist'/('local.armor_inspector_'+VERSION+'.wotmod'))
     sources.extend(third_party.collect())  # the hangar panel packages, see THIRD_PARTY.md
     files=[]

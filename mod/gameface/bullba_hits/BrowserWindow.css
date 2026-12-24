@@ -1,0 +1,20 @@
+/* The trial window's frame round Bullba Replays (BrowserWindow.js; mod/local_armor_inspector/new_window.py). Drawn by the
+ * game's Gameface engine, not by a browser: flex and absolute places only (no grid, gap, calc), 1rem = the interface scale in
+ * pixels. The script writes the sizes of the window, the bar and the page in pixels: the page's are the browser's own. */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { background: transparent; overflow: hidden; }
+body { font-family: Warhelios, "Segoe UI", Arial, sans-serif; }
+.window { position: absolute; left: 0; top: 0; overflow: hidden; background-color: #0f1318; }
+.bar { position: absolute; display: flex; flex-direction: row; align-items: center; justify-content: space-between;
+  background-color: #1a2028; cursor: grab; }
+.bar.moving { cursor: grabbing; }
+.title { margin-left: 12rem; font-size: 15rem; line-height: 20rem; color: #d8dee6; white-space: nowrap; }
+.close { position: relative; width: 30rem; height: 30rem; cursor: pointer; }
+.close:hover { background-color: #7a2a24; }
+.stroke { position: absolute; left: 7rem; top: 14rem; width: 16rem; height: 2rem; background-color: #d8dee6; }
+.stroke.a { transform: rotate(45deg); }
+.stroke.b { transform: rotate(-45deg); }
+.page { position: absolute; overflow: hidden; background-color: #0f1318; }
+.picture { position: absolute; left: 0; top: 0; background-size: 100% 100%; }
+.cover { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; align-items: center;
+  justify-content: center; background-color: #0f1318; font-size: 18rem; color: #8a96a3; }

@@ -157,9 +157,8 @@ def game_words(game):
 
 
 def view_words(report):
-    """The view the page ran in ('by': which of the game's two views the full screen stood in, presentation.FULL_SCREENS)."""
-    if report.get('full') is not True: return 'window'
-    return 'full screen new view' if report.get('by') == 'new' else 'full screen'
+    """The view the page ran in ('by': which of the game's two views it stood in, presentation.FULL_SCREENS)."""
+    return ('full screen' if report.get('full') is True else 'window') + (' new view' if report.get('by') == 'new' else '')
 
 
 def readers(report):

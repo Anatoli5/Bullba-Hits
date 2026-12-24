@@ -13,7 +13,7 @@ try:
 except ImportError:
     import queue
 
-VERSION = '1.74'
+VERSION = '1.75'
 VIEWER_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'Viewer.html')
 # The 3D replay viewer's own entry (19.11, the user's 'one mod, two entries'): its page, its mods-list button and icon.
 PLAYBACK_PATH = os.path.join('mods', 'configs', 'local.armor_inspector', 'web', 'playback.html')
@@ -2429,6 +2429,7 @@ def fini():
         presentation.set_upload_request(None, None)
         # The open window's trace (blue window, 03.10): its listeners and wrappers leave the client's objects.
         presentation.close_window_trace()
+        presentation.close_new_window()
     except Exception: LOG.exception('Page export command cleanup failed')
     try:
         from local_armor_inspector import presentation

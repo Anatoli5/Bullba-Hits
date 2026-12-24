@@ -1,0 +1,11 @@
+[
+    {
+        "type": "Layout",
+        "id": "R.mods.bullba_hits.views.BrowserWindow",
+        "path": "coui://gui/gameface/mods/bullba_hits/BrowserWindow.html",
+        "parameters": {
+            "entrance": "BrowserWindow",
+            "impl": "gameface"
+        }
+    }
+]

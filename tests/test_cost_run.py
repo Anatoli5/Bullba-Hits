@@ -204,7 +204,7 @@ class Report(unittest.TestCase):
             self.assertEqual(exporter.read_data_file(str(Path(folder) / 'data' / 'cost-run.js')), {'run': 'r1', 'games': [[1, game]]})
 
     def test_the_view_it_ran_in(self):
-        for fields, words in ((dict(full=False, by='new'), 'window'), (dict(full=True), 'full screen'), (dict(full=True, by='old'), 'full screen'),
+        for fields, words in ((dict(full=False, by='new'), 'window new view'), (dict(full=False, by='old'), 'window'), (dict(full=True), 'full screen'), (dict(full=True, by='old'), 'full screen'),
                               (dict(full=True, by='new'), 'full screen new view')):
             self.assertTrue(cost_run.line(dict(ROW, **fields)).endswith('vehicles in sight, ' + words), fields)
             self.assertIn(', %s; camera' % words, cost_run.live_line(dict(ROW, **fields)))

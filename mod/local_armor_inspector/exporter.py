@@ -45,7 +45,7 @@ STAND_CHANGED = tuple(getattr(_client_code, 'STAND_CHANGED', ()))
 STAND_CLIENT = getattr(_client_code, 'STAND_CLIENT', None)
 
 LOG = logging.getLogger('local.armor_inspector')
-VERSION = '1.74'
+VERSION = '1.75'
 # A resource the page's map build asks for by name (request_map_raw 'need'), and the most of them in one asking.
 MAP_RESOURCE = re.compile(r'^[0-9a-z_][0-9a-z_ .()&+\'/-]{1,250}\Z')
 MAP_NEED_MOST = 2000

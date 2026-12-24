@@ -59,7 +59,7 @@
     return [];
   }
   // which view the figures are of, in cost_run.py's words (view_words)
-  function viewWords(full, fresh) { return !full ? 'window' : fresh ? 'full screen new view' : 'full screen'; }
+  function viewWords(full, fresh) { return (full ? 'full screen' : 'window') + (fresh ? ' new view' : ''); }
 
   // whether page frame `n` (counted one by one) draws the scene at `rate` pictures a second of the browser's 60: evenly, 40 =
   // two of three, 30 = every second one, 20 a third, 15 a fourth. A page frame that itself took as long as a picture may (gap, ms) always does
