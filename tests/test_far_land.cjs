@@ -67,7 +67,22 @@ function gameFog(g, c, p) {
       });
       assert.strictEqual((s.match(/uniform[^;]*\buSfSun\b[^;]*;/g) || []).length, 1);
     });
-    assert.ok(/uSfX\.w > 0\.5 \) col = sfGame\( col, c, w \);/.test(js) && /FOG_U\.uSfSun/.test(js));
+    assert.ok(/uSfX\.w > 0\.5 \) col = sfGame\( mix\( col, a\.yzw, a\.x \), c, w \);/.test(js) && /FOG_U\.uSfSun/.test(js));
+  });
+  // 24.12, the user: the game's fog for the distance, our own close by
+  await ok('game + near fog: the game\'s fog over layers of ours, thick just beyond the border, gone farther out, in the game\'s colour', () => {
+    const R = S.looks(), U = S.uniforms(); R.pick(S.NEAR); assert.strictEqual(R.wanted(), S.NEAR);
+    const o = S.setLook(U, R.drawn(), { on: true, sky: null });
+    assert.ok(o.game && o.fog && U.uSfX.value[3] === 1 && U.uSfX.value[2] === 2 && U.uSfX.value[0] > 0, 'both at once');
+    S.setLook(U, R.drawn(), { on: false, sky: null }); assert.ok(U.uSfX.value[3] === 0 && U.uSfX.value[0] === 0, 'both off with the surroundings');
+    const F = S.lookFog(R.drawn()), at = (d) => S.fogAt({ ar, y0: 0 }, [500 + d, 0, 0], F).total;
+    assert.ok(at(-10) === 0 && at(150) > 0.6 && at(600) > 0.5 && at(5000) === 0 && at(20000) === 0, 'none on the map, none far out');
+    // no ring of clear ground between the two, also under the thinnest fog of the game's maps (Prokhorovka's)
+    const thin = S.gameHaze({ D: 0.0004, H: 1, F: 0.004, S: 100 }), hid = [200, 600, 1000, 1500, 2000, 3000, 4000, 5000, 8000].map((d) => 1 - (1 - at(d)) * Math.exp(-S.hazeOD(thin, ar, [500, 60, 0], [d, -60, 0], true)));
+    assert.ok(Math.min(...hid) > 0.5, hid.map((v) => v.toFixed(2)).join(' '));
+    S.setLook(U, S.GAME_LOOK, { on: true, sky: null }); assert.ok(U.uSfX.value[2] === 0 && U.uSfX.value[0] === 0, 'the look game itself as it was');
+    const col = S.gameColours(G, [0.5, 0.6, 0.7]).color.map((v) => { const t = String(+v); return t; }).join(', ');
+    assert.ok(S.FOG_GLSL({ ar, y0: 0, E: S.gameHaze(G), game: G, band: [0.5, 0.6, 0.7] }).indexOf('hz = uSfX.w > 0.5 ? vec3( ' + col + ' ) : lookHor(') > 0, 'a layer without a tint: the game\'s fog\'s colour');
   });
 
   if (!fs.existsSync(path.join(CLIENT, 'res/packages/05_prohorovka.pkg'))) { console.log('SKIP the far forest: no client in ' + CLIENT); console.log('# ' + passed + ' passed'); return; }

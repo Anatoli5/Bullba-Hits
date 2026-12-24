@@ -2,6 +2,11 @@
 
 All notable changes to Bullba Hits, newest first. Client: World of Tanks PC NA 2.4.2.2 from 1.56 on, 2.4.2.1 from 1.47 on, 2.4.2.0 from 1.35 on, 2.4.1.1 from 1.05 on, 2.4.1.0 from 1.02 on, 2.4.0.2 from 0.9.3 on, 2.4.0.1 #950 from 0.7.6, 2.4.0.0 #945 before.
 
+## 1.77 (2026-12-24)
+
+- Replays: a new fog look, game + near fog: the game's own fog for the distance, with fog of ours just beyond the map's border, where the game's is thin; it fades out farther away and takes the colour of the game's fog.
+- Replays: the fog editor has a new switch, game's fog: it lays the game's own fog over any look of yours. The haze on the sky is then the game's too. The look game opens in the editor with this near fog as its start.
+
 ## 1.76 (2026-12-24)
 
 - The installer (Setup.exe) no longer stops with an error when a Bullba Hits or Bullba Replays window is open: the window goes on, and the new program is there the next time you open it.

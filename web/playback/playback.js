@@ -213,9 +213,11 @@
       'vec3 surApply( vec3 col ) {',   // 22.12: the look "game" (uSfX.w): the game's own fog in place of the haze and the layers
       ' vec3 c = vec3( cameraPosition.x, cameraPosition.y, - cameraPosition.z ), w = vec3( vHazeW.x, vHazeW.y, - vHazeW.z ), p = c + w;',  // game axes (the root mirrors z)
       ' vec3 behind = sfBehind( normalize( w ) );',
-      ' if ( uSfX.w > 0.5 ) col = sfGame( col, c, w );',
-      ' else if ( uSfMap.x > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w, uSfMap.y, uSfMap.z ) ) );',   // 30.11 after 1.45: its reach and strength
-      ' vec4 a = sfAt( c, w ); col = mix( col, a.yzw, a.x );',
+      // 24.12: a look's layers lie under the game's fog (it is over the whole way from the camera), else over the map's haze
+      ' vec4 a = sfAt( c, w );',
+      ' if ( uSfX.w > 0.5 ) col = sfGame( mix( col, a.yzw, a.x ), c, w );',
+      ' else { if ( uSfMap.x > 0.5 ) col = mix( col, behind, 1.0 - exp( - hazeOD( c, w, uSfMap.y, uSfMap.z ) ) );',   // 30.11 after 1.45: its reach and strength
+      '  col = mix( col, a.yzw, a.x ); }',
       ' float dOut = fogOut( p.xz );',
       ' return mix( col, behind, uSfMap.w > 0.5 ? smoothstep( ' + num(farFade[0]) + ', ' + num(farFade[1]) + ', dOut ) : smoothstep( ' + num(fade[0]) + ', ' + num(fade[1]) + ', dOut ) ); }',
       '#endif', ''].join('\n');
@@ -293,8 +295,8 @@
   // tag is removed after each load. No file (every other player): the load fails silently each second (a console
   // line only), the list stays hidden and nothing changes. The logic (a new stamp, the conversion, the slot chosen) is
   // sky.js looks(); the list Settings > Surroundings > fog look (#sel-fog-look, always shown since 19.12): default (the
-  // built-in look, sky.js DEFAULT_LOOK - nothing chosen), custom (the sliders), game (22.12: the game's own fog, sky.js GAME_LOOK), then a slot per look of the file. The
-  // choice is kept in the settings box beside the values (field fogLook: null = default, 'custom', 'game', or a slot number;
+  // built-in look, sky.js DEFAULT_LOOK - nothing chosen), custom (the sliders), game (22.12: the game's own fog, sky.js GAME_LOOK), near (24.12: game + near fog, NEAR_LOOK), then a slot per look of the file. The
+  // choice is kept in the settings box beside the values (field fogLook: null = default, 'custom', 'game', 'near', or a slot number;
   // the list's slot options come only with the file, after restore); while the default or a file look is drawn, the
   // controls it replaces - the fog sliders and the sky group - are greyed out; a slot gone from the file draws the
   // default again (the list shows default), and comes back by itself when the slot is marked again
@@ -307,9 +309,9 @@
   }
   function fogLookList() {
     var el = $('sel-fog-look'), ns = fogLooks.slots(), w = fogLooks.wanted(), on = !!fogLooks.drawn();
-    while (el.options.length > 3) el.remove(3);   // default, custom, game stay
+    while (el.options.length > 4) el.remove(4);   // default, custom, game, game + near fog stay
     ns.forEach(function (n) { var o = document.createElement('option'); o.value = String(n); o.textContent = 'slot ' + n; el.appendChild(o); });
-    el.value = !on ? BullbaSky.CUSTOM : w === BullbaSky.GAME ? w : w != null && ns.indexOf(w) >= 0 ? String(w) : '';
+    el.value = !on ? BullbaSky.CUSTOM : w === BullbaSky.GAME || w === BullbaSky.NEAR ? w : w != null && ns.indexOf(w) >= 0 ? String(w) : '';
     FOG_LOOK_SET.forEach(function (id) { $(id).disabled = on; });
     fogEditState();
   }
@@ -369,8 +371,9 @@
     if (ar) { end(mapData.box, 'map'); end(c && [c[0], c[2], c[3], c[5]], 'near'); end(r && [r[0], r[2], r[3], r[5]], 'far'); }
     return out;
   }
-  // the colour a layer without a tint has: the horizon's of the sky drawn (sky.js lookHor)
-  function fogEditHorizon() {
+  // the colour a layer without a tint has: the horizon's of the sky drawn (sky.js lookHor), under the game's fog (byGame) that fog's
+  function fogEditHorizon(byGame) {
+    if (byGame && FOG_CFG && FOG_CFG.game) return BullbaSky.gameColours(FOG_CFG.game, FOG_CFG.band).color;
     if (skyMode === 'off') return BullbaSky.BLACK;
     var d = BullbaSky.DRAWN.band, k = skyU.uSkyMix.value;
     return skyMode === 'game' && SKY_GAME ? d.map(function (v, i) { return v + (SKY_GAME.band[i] - v) * k; }) : d;
@@ -379,7 +382,7 @@
   function fogEditState() {
     var b = $('fog-edit'), on = !!skyMesh && $('sw-surround').checked;
     b.setAttribute('aria-disabled', String(!on));
-    var words = 'Fog editor\nOpens the curves of this fog look over the bottom of the scene.' + (on ? '\n\u2022 default, custom, game: the first change makes a new slot\n\u2022 game: starts from the default, the game\'s fog has no curves'
+    var words = 'Fog editor\nOpens the curves of this fog look over the bottom of the scene.' + (on ? '\n\u2022 default, custom, game, game + near fog: the first change makes a new slot\n\u2022 game: starts from game + near fog'
       : '\n\u2022 Off now: turn on the surroundings switch in the top line');
     if (b.feWords !== words) { b.feWords = words; b.title = words; }
     if (fogEdit) fogEdit.sync();
@@ -408,7 +411,7 @@
     if (skyTexture) skyU.uSkyV.value.x = BullbaSky.eyeV(o.raise, mapData.sky);
     scene.background = skyOn ? null : new T.Color().setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);  // round 12: no sky = black, the pale fill is gone
     scene.fog.color.setRGB(SKY_COL.black[0], SKY_COL.black[1], SKY_COL.black[2], T.SRGBColorSpace);   // the linear fog's; the own mode takes its colours from the look
-    if (skyOn || hazeOn || (o.fog && (o.fog.ceil > 0 || o.fog.band > 0))) { scene.fog.near = -1; scene.fog.far = 1; }
+    if (skyOn || hazeOn || o.game || (o.fog && (o.fog.ceil > 0 || o.fog.band > 0))) { scene.fog.near = -1; scene.fog.far = 1; }
     else { scene.fog.near = 700; scene.fog.far = 2600; }
   }
   // the read-outs beside the sliders of Settings > Surroundings and the haze strength (also before the map is built:

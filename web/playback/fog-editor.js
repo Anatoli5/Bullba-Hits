@@ -2,7 +2,7 @@
    preview page outputs/preview/fog.html, whose two graphs these are). A strip over the bottom of the scene, opened by the
    curve button beside Settings > Surroundings > fog look; the scene changes at once. All the fog's maths is sky.js's.
    BullbaFogEditor.addPoint / movePoint / removePoint / addLayer / removeLayer -> the edits of a look's F values, in place
-   BullbaFogEditor.model(o)  -> what is edited: a slot's own version, or a start (default, custom, game) that becomes a new
+   BullbaFogEditor.model(o)  -> what is edited: a slot's own version, or a start (default, custom, game, game + near fog) that becomes a new
                                 slot with the first change
    BullbaFogEditor.keeper(o) -> the own looks kept: this browser's copy at once and one file for the game and the program,
                                 looks/own.js beside looks/fog.js (that one is the preview page's: never written here)
@@ -51,7 +51,7 @@
     var m = { open: false, slot: null, work: null, layer: 0, point: -1, drag: null };
     function target() { var w = o.looks.wanted(); return typeof w === 'number' && o.looks.entry(w) ? w : null; }
     function load() {
-      var n = target(), e = n != null ? o.looks.entry(n) : S.lookFile(o.looks.wanted() === S.GAME ? S.fileLook(S.DEFAULT_LOOK) : o.looks.drawn() || o.sliders(), 0), t = JSON.stringify(e);
+      var n = target(), e = n != null ? o.looks.entry(n) : S.lookFile(o.looks.wanted() === S.GAME ? S.fileLook(S.NEAR_LOOK) : o.looks.drawn() || o.sliders(), 0), t = JSON.stringify(e);
       if (m.work && n === m.slot && t === raw) return;
       if (!m.work || n !== m.slot) { m.layer = 0; m.point = -1; }
       raw = t; m.slot = n; m.work = e;
@@ -195,7 +195,7 @@
     function two(x) { return (+x).toFixed(2); }
     // a tint: its swatch opens the palette, the slider its strength; at full strength the brightness beside it does nothing
     function tint(title, get, set, bright, brightEl) {
-      function shown(F) { var t = get(F); return t.t || S.rgbHex(o.horizon().map(function (c) { return c * bright(F); })); }
+      function shown(F) { var t = get(F); return t.t || S.rgbHex(o.horizon(!!m.work.game).map(function (c) { return c * bright(F); })); }
       var sw = button('fe-swatch', title + '\nChooses the colour mixed into the natural one.\n\u2022 The slider beside it: how strongly', '', function () {
         if (pal && pal.of === sw) { palette(null); return; }
         palette(sw, shown(m.work.fog), function (hex) { m.change(function (F) { set(F, hex, get(F).k || 1); }); });
@@ -263,14 +263,23 @@
       var l = el('div', 'fe-row', title), t = el('span', 'fe-label'); t.textContent = label; l.appendChild(t);
       items.forEach(function (n) { l.appendChild(n); }); box[where].appendChild(l);
     }
-    var hazeB = null;
+    // 24.12: over the look's fog the game's own; the haze on the sky is then the game's, so its block is off
+    var game = el('input', '', 'Game\'s fog\nLays the game\'s own fog of this map over this look\'s layers.\n\u2022 The game\'s fog is thin close by and thick far away; the layers fill in where it is thin\n\u2022 The haze on the sky is then the game\'s too: Horizon haze is off');
+    game.type = 'checkbox'; game.setAttribute('aria-label', 'Game\'s fog');
+    game.onchange = function () { m.change(function (F, L) { if (game.checked) L.game = true; else delete L.game; }); };
+    row('ground', 'game\'s fog', game.title, [game]);
+    var hazeB = null, hazeSet = [];
     ROWS.forEach(function (r) {
       var s = S.F_SCALARS.filter(function (f) { return f.key === r[1]; })[0];
       var it = slider(s.min, s.max, r[3], r[5], function (F) { return F[r[1]]; }, function (F, L, v) { F[r[1]] = v; }, function (v) { return (+v).toFixed(r[3] >= 1 ? 0 : r[3] >= 0.1 ? 1 : 2) + r[4]; });
       if (r[1] === 'hazeB') hazeB = it[0];
+      if (r[0] === 'haze') hazeSet.push(it[0]);
       row(r[0], r[2], r[5], it);
     });
-    row('haze', 'tint', 'Haze tint\nThe haze\'s own colour and how strong it is.', tint('Haze tint', function (F) { return { t: F.hazeT, k: F.hazeTk }; }, function (F, t, k) { F.hazeT = t; F.hazeTk = k; }, function (F) { return F.hazeB; }, hazeB));
+    var hazeTint = tint('Haze tint', function (F) { return { t: F.hazeT, k: F.hazeTk }; }, function (F, t, k) { F.hazeT = t; F.hazeTk = k; }, function (F) { return F.hazeB; }, hazeB);
+    row('haze', 'tint', 'Haze tint\nThe haze\'s own colour and how strong it is.', hazeTint);
+    hazeSet.push(hazeTint[0], hazeTint[1]);
+    shows.push(function (F, L) { game.checked = !!L.game; hazeSet.forEach(function (n) { n.disabled = !!L.game || n === hazeB && F.hazeTk >= 1; }); });
     var sky = el('select', '', 'Sky\nWhat is drawn round the map.\n\u2022 Game: the map\'s own sky picture; a map without one shows the drawn sky'); sky.setAttribute('aria-label', 'Sky');
     S.CHOICES.forEach(function (c) { var q = el('option'); q.value = q.textContent = c; sky.appendChild(q); });
     sky.onchange = function () { m.change(function (F, L) { L.sky.choice = sky.value; }); };
@@ -297,9 +306,9 @@
       }
       if (!m.open) { o.render(); return; }
       var F = m.work.fog, n = m.slot, w = o.looks.wanted(), to = m.dropTo();
-      name.textContent = n != null ? 'slot ' + n : (w === S.GAME || w === S.CUSTOM ? w : 'default') + ' \u2192 slot ' + o.looks.free();
+      name.textContent = n != null ? 'slot ' + n : (w === S.NEAR ? 'game + near fog' : w === S.GAME || w === S.CUSTOM ? w : 'default') + ' \u2192 slot ' + o.looks.free();
       say(name, n != null ? 'The look edited\nA slot of the fog look list; every change is kept at once.'
-        : 'The look edited\nIt is not changed itself: the first change makes a new slot from it.' + (w === S.GAME ? '\n\u2022 The game\'s fog has no curves: the new slot starts from the default' : ''));
+        : 'The look edited\nIt is not changed itself: the first change makes a new slot from it.' + (w === S.GAME ? '\n\u2022 The game\'s fog alone has no curves: the new slot starts from game + near fog' : ''));
       var as = m.layer + ':' + F.layers.map(function (l) { return l.on ? 1 : 0; }).join('');
       if (as !== tabsAs) { tabsAs = as; tabs.replaceChildren.apply(tabs, F.layers.map(function (l, i) {
         var b = button('fe-tab' + (l.on ? '' : ' off'), 'Layer ' + 'ABCD'[i] + '\nChooses the layer to edit.', '', function () { m.layer = i; m.point = -1; paint(true); });

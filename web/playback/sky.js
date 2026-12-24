@@ -289,7 +289,8 @@
   // The route to the shaders (the two fog floats were full): shared uniform objects - every value a Float32Array, which
   // three.js's uniform cloning passes on by reference, so one write reaches every material. uSfP[F_LAYERS x F_POINTS]
   // the points (distance, amount, 1 / height or 0 = no limit), uSfL[F_LAYERS] per layer (point count, on, brightness,
-  // tint strength), uSfT[F_LAYERS] the layers' tints, uSfX (ceiling, view range, layer count, 22.12: 1 = the game's own fog), uSfS the sky band (tan of
+  // tint strength), uSfT[F_LAYERS] the layers' tints, uSfX (ceiling, view range, layer count, 22.12: 1 = the game's own fog, 24.12: with
+  // the layers under it if the look has some), uSfS the sky band (tan of
   // its height, strength, exponent), uSfH the band's tint (rgb, strength), uSfLook (0 off / 1 drawn / 2 game, the
   // picture's share, the sky's brightness, the haze brightness), uSfMap (the map's haze on, its reach everywhere, its
   // strength, the far relief shown), uSfSun the way to the sun (game axes; playback.js setSun)
@@ -297,6 +298,9 @@
     var u = function (n) { return { value: new Float32Array(n) }; };
     return { uSfP: u(4 * F_LAYERS * F_POINTS), uSfL: u(4 * F_LAYERS), uSfT: u(3 * F_LAYERS), uSfX: u(4), uSfS: u(4), uSfH: u(4), uSfLook: u(4), uSfMap: u(4), uSfSun: u(3) };
   }
+  // 24.12 (the user: the game's fog is right for the distance, close by there is hardly any - his own fog there): is the game's own
+  // fog in the look - alone (fog 'game') or over the look's layers (the mark game: true; its haze on the sky is then the game's)
+  function ofGame(look) { return !!look && (look.fog === 'game' || look.game === true); }
   // the F values a look draws, or null (no fog)
   function lookFog(look) {
     var v = (look && look.values) || {}, m = look && look.fog;
@@ -322,11 +326,12 @@
       put(U.uSfT.value, 3 * li, tintRgb(l && l.t));
       for (var pi = 0; pi < F_POINTS; pi++) { var p = l && l.pts[pi]; put(U.uSfP.value, 4 * (li * F_POINTS + pi), [p ? p[0] : 0, p ? p[1] : 0, p && p[2] < H_NONE ? 1 / p[2] : 0, 0]); }
     }
-    put(U.uSfX.value, 0, [F ? F.ceil : 0, F ? F.view : 0, L.length, on && look.fog === 'game' ? 1 : 0]);
+    var byGame = on && ofGame(look);
+    put(U.uSfX.value, 0, [F ? F.ceil : 0, F ? F.view : 0, L.length, byGame ? 1 : 0]);
     put(U.uSfS.value, 0, F ? [Math.tan(F.bandH * Math.PI / 180), F.band, Math.pow(4, 1 - 2 * F.soft), 0] : [1, 0, 1, 0]);
     var hc = tintRgb(F && F.hazeT); put(U.uSfH.value, 0, [hc[0], hc[1], hc[2], F && F.hazeT ? F.hazeTk : 0]);
     put(U.uSfLook.value, 0, [m === 'game' ? 2 : m === 'drawn' ? 1 : 0, mix, skyB, F ? F.hazeB : 0]);
-    return { choice: choice, natural: natural, mode: m, skyB: skyB, mix: mix, raise: raise, far: look.far !== false, fog: F };
+    return { choice: choice, natural: natural, mode: m, skyB: skyB, mix: mix, raise: raise, far: look.far !== false, fog: F, game: byGame };
   }
   // what is not part of a look: the map's own haze (Settings > Map) and whether the far relief is shown (the rim fade's range)
   function setMap(U, o) { put(U.uSfMap.value, 0, [o.haze ? 1 : 0, o.reach ? 1 : 0, clampR(o.k, HAZE_K), o.far ? 1 : 0]); }
@@ -344,13 +349,17 @@
   // one look of the file -> the look setLook / drawLook take
   function fileLook(l) {
     var s = (l && l.sky) || {}, f = l && l.fog && typeof l.fog === 'object' ? l.fog : null;
-    return { fog: f ? 'F' : 'off', sky: s.choice, skyB: s.bright, raise: s.horizon, mix: s.share, far: !!(l && l.far), values: f ? { F: f } : {} };
+    var o = { fog: f ? 'F' : 'off', sky: s.choice, skyB: s.bright, raise: s.horizon, mix: s.share, far: !!(l && l.far), values: f ? { F: f } : {} };
+    if (l && l.game === true) o.game = true;   // 24.12: under the game's own fog
+    return o;
   }
   // the way back (22.12, the page's own looks: web/playback/fog-editor.js): any look as one of the file's, its fog as F's
   // values made usable (the sliders' by presetF; none, or the game's own fog: null)
   function lookFile(look, slot) {
-    return { slot: slot, fog: lookFog(look), sky: { choice: CHOICES.indexOf(look.sky) >= 0 ? look.sky : DEFAULT, bright: clampR(look.skyB, BRIGHT),
+    var o = { slot: slot, fog: lookFog(look), sky: { choice: CHOICES.indexOf(look.sky) >= 0 ? look.sky : DEFAULT, bright: clampR(look.skyB, BRIGHT),
       horizon: clampR(look.raise, RAISE), share: clampR(look.mix, MIX) }, far: look.far !== false };
+    if (ofGame(look)) o.game = true;
+    return o;
   }
   // the built-in look (19.12.2026, the owner: a player who turns Surroundings on must see a good look at once, not the
   // black sky of the sliders' starting values): drawn while nothing is chosen in Settings > Surroundings > fog look
@@ -365,11 +374,17 @@
   // 22.12: the choice "game": the game's own fog of the map (its numbers, FOG_GLSL sfGame) under its own sky; sky
   // brightness and the rest as the built-in look's
   var GAME = 'game', GAME_LOOK = { fog: 'game', sky: 'game', skyB: 0.65, raise: 0, mix: 1, far: true, values: {} };
-  // the reader's state: the file's looks by slot and the choice (wanted: null = the built-in look, CUSTOM = the sliders, GAME,
+  // 24.12: the choice "game + near fog": the same with fog of ours just beyond the border, in the game's fog's colour, gone where
+  // the game's own thickens. The layers are the built-in look's two low ones (the user's), low, so hills rise out of them, and going slowly: gone at 2 km they left a ring of clear ground before the game's
+  var NEAR = 'near', NEAR_LOOK = { slot: 0, game: true, fog: { ceil: 0.9, view: 0, band: 0.93, bandH: 4.5, soft: 0.28, hazeB: 0.65, hazeT: '', hazeTk: 0,
+    layers: [{ on: true, b: 0.65, t: '', k: 0, pts: [[0, 0, 5], [20, 0.84, 5], [1000, 0.7, 5], [5000, 0, 5]] },
+      { on: true, b: 0.65, t: '', k: 0, pts: [[0, 0, 35], [150, 0.79, 35], [1000, 0.55, 35], [5000, 0, 35]] }] },
+    sky: { choice: 'game', bright: 0.65, horizon: 0, share: 1 }, far: true };
+  // the reader's state: the file's looks by slot and the choice (wanted: null = the built-in look, CUSTOM = the sliders, GAME, NEAR,
   // a slot number - remembered even while the file lacks it).
   //   receive(data) -> { list: the list of slots changed, redraw: the look to draw changed } (an unknown version, a
   //                    stamp already read, a malformed file: nothing changes)
-  //   pick(null | '' | 'custom' | 'game' | slot) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look
+  //   pick(null | '' | 'custom' | 'game' | 'near' | slot) -> the same answer for a choice; slots() -> [slot numbers]; drawn() -> the look
   //                    to draw, or null = the sliders ('custom'); nothing chosen, or a chosen slot not in the file: the
   //                    built-in look (fileLook(DEFAULT_LOOK))
   // 22.12: the player's OWN looks (made in the page's fog editor, kept by fog-editor.js), in the file's shape: one with a
@@ -383,7 +398,7 @@
     function ownSlots() { return Object.keys(own).map(Number).sort(function (a, b) { return a - b; }); }
     function slots() { return order.concat(ownSlots().filter(function (n) { return !byslot[n]; })); }
     function key() { var l = drawn(); return l ? JSON.stringify(l) : ''; }
-    function drawn() { return wanted === CUSTOM ? null : wanted === GAME ? GAME_LOOK : wanted != null && look(wanted) ? look(wanted) : fileLook(DEFAULT_LOOK); }
+    function drawn() { return wanted === CUSTOM ? null : wanted === GAME ? GAME_LOOK : wanted === NEAR ? fileLook(NEAR_LOOK) : wanted != null && look(wanted) ? look(wanted) : fileLook(DEFAULT_LOOK); }
     function change(fn) { var k0 = key(), o0 = slots().join(); fn(); return { list: slots().join() !== o0, redraw: key() !== k0 }; }
     return {
       receive: function (d) {
@@ -394,7 +409,7 @@
         });
       },
       pick: function (slot) {
-        return change(function () { wanted = slot === CUSTOM || slot === GAME ? slot : slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot); });
+        return change(function () { wanted = slot === CUSTOM || slot === GAME || slot === NEAR ? slot : slot == null || slot === '' || !(Math.round(+slot) > 0) ? null : Math.round(+slot); });
       },
       setOwn: function (list) {
         return change(function () {
@@ -426,7 +441,7 @@
       'vec4 sfAt( vec3 c, vec3 w ) {',
       ' vec3 p = c + w; float r = sfRoundOut( p.xz );',
       ' if ( uSfX.x <= 0.0 || r <= 0.0 ) return vec4( 0.0 );',   // none inside the border
-      ' float hh = p.y - ' + y0 + ', L = length( w ), sy = abs( w.y ), keep = 1.0, first = 1.0; vec3 bb = vec3( 0.0 ), hz = lookHor( uSfLook.x, uSfLook.y, 1.0 );',
+      ' float hh = p.y - ' + y0 + ', L = length( w ), sy = abs( w.y ), keep = 1.0, first = 1.0; vec3 bb = vec3( 0.0 ), hz = ' + (g ? 'uSfX.w > 0.5 ? ' + v3(GC.color) + ' : ' : '') + 'lookHor( uSfLook.x, uSfLook.y, 1.0 );',   // 24.12: under the game's fog its colour, no seam
       ' for ( int l = 0; l < ' + F_LAYERS + '; l ++ ) {',
       '  if ( float( l ) >= uSfX.z ) break;',
       '  vec4 ly = uSfL[ l ];',
@@ -484,5 +499,5 @@
     F_LAYERS: F_LAYERS, F_POINTS: F_POINTS, H_NONE: H_NONE, LAYER_B: LAYER_B, F_SCALARS: F_SCALARS, MIN_GAP: MIN_GAP, GAP_K: GAP_K, gap: gap, bounds: bounds,
     tintRgb: tintRgb, tintOf: tintOf, rgbHex: rgbHex, tintFix: tintFix, cleanLayers: cleanLayers, fValues: fValues, presetF: presetF, roundOut: roundOut, fogOut: fogOut, fCurve: fCurve,
     fogAt: fogAt, hazeAt: hazeAt, uniforms: uniforms, lookFog: lookFog, setLook: setLook, setMap: setMap, sliderLook: sliderLook,
-    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, lookFile: lookFile, looks: looks, GAME: GAME, GAME_LOOK: GAME_LOOK, gameHaze: gameHaze, gameColours: gameColours, DEFAULT_LOOK: DEFAULT_LOOK, CUSTOM: CUSTOM };
+    LOOKS_VERSION: LOOKS_VERSION, fileLook: fileLook, lookFile: lookFile, looks: looks, GAME: GAME, GAME_LOOK: GAME_LOOK, NEAR: NEAR, NEAR_LOOK: NEAR_LOOK, ofGame: ofGame, gameHaze: gameHaze, gameColours: gameColours, DEFAULT_LOOK: DEFAULT_LOOK, CUSTOM: CUSTOM };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -46,16 +46,16 @@ await ok('layers: up to ' + S.F_LAYERS + ', never none', () => {
   while (E.removeLayer(F, 0)); assert.strictEqual(F.layers.length, 1);
 });
 await ok('a look: to what drawLook takes and back unchanged', () => {
-  [L3, L5].forEach(l => assert.deepStrictEqual(S.lookFile(S.fileLook(l), l.slot), l));
+  [L3, L5, Object.assign({}, L3, { game: true })].forEach(l => assert.deepStrictEqual(S.lookFile(S.fileLook(l), l.slot), l));
 });
 await ok('open and close: nothing made', () => {
-  [null, 'custom', 'game', 3].forEach(w => {
+  [null, 'custom', 'game', 'near', 3].forEach(w => {
     const { R, log, m } = setup(); R.pick(w); m.start(); m.sync(); m.close();
     assert.deepStrictEqual([R.own(), R.slots(), log.touched, log.picked, R.wanted()], [[], [3, 5], [], [], w], String(w));
   });
 });
 await ok('default, custom, game: the first change makes the next free slot from what is drawn', () => {
-  [[null, S.fileLook(S.DEFAULT_LOOK)], ['custom', SLIDERS], ['game', S.fileLook(S.DEFAULT_LOOK)]].forEach(([w, from]) => {
+  [[null, S.fileLook(S.DEFAULT_LOOK)], ['custom', SLIDERS], ['game', S.fileLook(S.NEAR_LOOK)], ['near', S.fileLook(S.NEAR_LOOK)]].forEach(([w, from]) => {
     const { R, log, m } = setup([Object.assign({}, L5, { slot: 7 })]); R.pick(w); m.start();
     m.change(F => { F.ceil = 0.5; });
     assert.deepStrictEqual(log.picked, [8], 'above the file\'s and the own numbers');
@@ -148,6 +148,11 @@ await ok('the strip: opens, a click on the line adds a point, a drag moves it, D
   named('Layer tint').onclick(); const pal = strip.children[strip.children.length - 1]; assert.strictEqual(pal.children.length, 66); pal.children[1].onclick(); assert.ok(R.entry(3).fog.layers[0].k === 1);
   const esc = () => { const e = { key: 'Escape', preventDefault() {}, stopPropagation() { e.stopped = true; } }; winOn.keydown.forEach(f => f(e)); fire(doc, 'keydown', e); return !!e.stopped; };
   assert.ok(esc() && !strip.hidden, 'Esc: the palette first');
+  // the game's fog over this look: kept in the slot, the haze on the sky the game's meanwhile, and back again unchanged
+  const was = copy(R.entry(3)), sw = all.filter(n => n.type === 'checkbox' && n.attrs['aria-label'] === 'Game\'s fog')[0], hs = all.filter(n => /^Haze (strength|height|softness|brightness|tint)/.test(n.title || n.attrs['aria-label'] || '') && (n.tagName === 'INPUT' || n.tagName === 'BUTTON'));
+  assert.ok(hs.length === 6 && hs.every(n => !n.disabled) && !sw.checked);
+  sw.checked = true; sw.onchange(); assert.ok(R.entry(3).game === true && R.drawn().game === true && hs.every(n => n.disabled));
+  sw.checked = false; sw.onchange(); assert.deepStrictEqual(R.entry(3), was); assert.ok(hs.every(n => !n.disabled));
   const drop = named('Revert the look'); drop.onclick(); assert.ok(R.isOwn(3), 'asks'); drop.onclick(); assert.ok(!R.isOwn(3));
   assert.ok(esc() && strip.hidden && !root.classes.has('fog-edit')); assert.ok(!esc(), 'closed: Esc is the page\'s');
   assert.deepStrictEqual(log.picked, []);

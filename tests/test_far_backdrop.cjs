@@ -222,8 +222,8 @@ ok('Settings > Surroundings: the sky\'s and the fog\'s sliders with sky.js\'s ra
   assert.ok(/surApply\( gl_FragColor\.rgb \)/.test(js) && /var FOG_U = BullbaSky\.uniforms\(\);/.test(js) &&
     /Object\.keys\(T\.ShaderLib\)\.forEach\(function \(k\) \{ Object\.assign\(T\.ShaderLib\[k\]\.uniforms, FOG_U\); \}\);/.test(js), 'the chunk reads the shared uniforms');
   assert.ok(js.indexOf('var FOG_U = BullbaSky.uniforms();') < js.indexOf('function setupHaze()'), 'given before any program is made');
-  assert.ok(/vec4 a = sfAt\( c, w \); col = mix\( col, a\.yzw, a\.x \);/.test(js), 'the fog in its layers\' colour');
-  assert.ok(/vec3 behind = sfBehind\( normalize\( w \) \);/.test(js) && /else if \( uSfMap\.x > 0\.5 \) col = mix\( col, behind, 1\.0 - exp\( - hazeOD\( c, w, uSfMap\.y, uSfMap\.z \) \) \)/.test(js), 'the haze into what lies behind');
+  assert.ok(/vec4 a = sfAt\( c, w \);/.test(js) && /' col = mix\( col, a\.yzw, a\.x \); \}'/.test(js.replace(/ {2}col/g, ' col')), 'the fog in its layers\' colour');
+  assert.ok(/vec3 behind = sfBehind\( normalize\( w \) \);/.test(js) && /else \{ if \( uSfMap\.x > 0\.5 \) col = mix\( col, behind, 1\.0 - exp\( - hazeOD\( c, w, uSfMap\.y, uSfMap\.z \) \) \)/.test(js), 'the haze into what lies behind');
   // the sky sphere: the look's haze band
   assert.ok(/sc \*= uSkyB;/.test(js) && /gl_FragColor = vec4\( sfSky\( sc, vec3\( sd\.x, sd\.y, - sd\.z \) \), 1\.0 \);/.test(js), 'the sphere under the haze band');
   assert.strictEqual((js.match(/BullbaSky\.FOG_GLSL\(FOG_CFG\)/g) || []).length, 2, 'the one fog in both shaders');
